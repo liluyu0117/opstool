@@ -1,0 +1,156 @@
+<script setup>
+import { computed, onMounted, onBeforeUnmount, ref, nextTick, watch } from 'vue'
+import { store, go, closeModal, closeCtx, handleCtxItem, loadConnections, openModal } from './store.js'
+import { ui, toast, answerAsk } from './ui.js'
+import HomeView from './views/HomeView.vue'
+import DevView from './views/DevView.vue'
+import OpsView from './views/OpsView.vue'
+import ToolsView from './views/ToolsView.vue'
+import SettingsView from './views/SettingsView.vue'
+import NewConnWizard from './components/NewConnWizard.vue'
+import ConnEditModal from './components/ConnEditModal.vue'
+import ShareModal from './components/ShareModal.vue'
+import ShareCenterModal from './components/ShareCenterModal.vue'
+import DockerModal from './components/DockerModal.vue'
+import NoteModal from './components/NoteModal.vue'
+
+const views = { home: HomeView, dev: DevView, ops: OpsView, tools: ToolsView, settings: SettingsView }
+const currentView = computed(() => views[store.page] || HomeView)
+const navs = [
+  { key: 'home', label: '首页' },
+  { key: 'dev', label: '开发' },
+  { key: 'ops', label: '运维' },
+  { key: 'tools', label: '工具箱' },
+  { key: 'settings', label: '设置' }
+]
+
+const ctxStyle = computed(() => {
+  if (!store.ctx) return {}
+  const x = Math.max(6, Math.min(store.ctx.x, window.innerWidth - 244))
+  const y = Math.max(6, Math.min(store.ctx.y, window.innerHeight - 380))
+  return { left: x + 'px', top: y + 'px' }
+})
+const ctxSubSide = computed(() => (store.ctx && store.ctx.x > window.innerWidth - 470 ? 'left' : 'right'))
+
+const askValue = ref('')
+const askInput = ref(null)
+watch(() => ui.ask, (v) => {
+  if (!v) return
+  askValue.value = v.kind === 'text' ? (v.value || '') : ''
+  nextTick(() => {
+    if (askInput.value) {
+      askInput.value.focus()
+      askInput.value.select()
+    }
+  })
+})
+function answerAskOk() {
+  if (!ui.ask) return
+  answerAsk(ui.ask.kind === 'confirm' ? true : askValue.value)
+}
+
+function onKey(e) {
+  if (e.key !== 'Escape') return
+  if (ui.ask) answerAsk(null)
+  else if (store.ctx) closeCtx()
+  else if (store.modal) closeModal()
+}
+
+onMounted(() => {
+  loadConnections().catch((e) => toast(e.message, 'error'))
+  document.addEventListener('keydown', onKey)
+  document.addEventListener('click', closeCtx)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onKey)
+  document.removeEventListener('click', closeCtx)
+})
+</script>
+
+<template>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand" style="cursor: pointer" @click="go('home')">
+        <div class="brand-mark">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 8l4 4-4 4M12 16h7" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">OpsTool</div>
+          <div class="brand-sub">开发运维工作台</div>
+        </div>
+      </div>
+      <nav class="topnav">
+        <button v-for="n in navs" :key="n.key" :class="{ active: store.page === n.key }" @click="go(n.key)">{{ n.label }}</button>
+      </nav>
+      <div class="top-actions">
+        <span class="env-pill"><span class="dot ok"></span> 本地模式</span>
+        <button class="btn btn-ghost btn-sm" @click="openModal({ type: 'share-center', tab: 'mine' })">⇄ 共享中心</button>
+        <div class="avatar" title="本地用户">本</div>
+      </div>
+    </header>
+
+    <main>
+      <component :is="currentView" :key="store.page" />
+    </main>
+
+    <NewConnWizard v-if="store.modal?.type === 'conn-wizard'" />
+    <ConnEditModal v-if="store.modal?.type === 'conn-edit'" :conn-id="store.modal.connId" />
+    <ShareModal v-if="store.modal?.type === 'share'" :conn-id="store.modal.connId" />
+    <ShareCenterModal v-if="store.modal?.type === 'share-center'" :initial-tab="store.modal.tab || 'mine'" />
+    <DockerModal v-if="store.modal?.type === 'docker'" :docker-id="store.modal.dockerId" />
+    <NoteModal v-if="store.modal?.type === 'note'" :note-type="store.modal.noteType" :parent-id="store.modal.parentId" />
+
+    <div v-if="ui.ask" class="modal-mask" style="z-index: 430" @click.self="answerAsk(null)">
+      <div class="modal" style="width: 440px">
+        <div class="modal-head">
+          <h3>{{ ui.ask.title }}</h3>
+          <button class="btn btn-ghost btn-sm" @click="answerAsk(null)">✕</button>
+        </div>
+        <div class="modal-body" style="gap: 10px">
+          <div v-if="ui.ask.kind === 'confirm'" style="font-size: 13px; color: var(--text); white-space: pre-wrap; line-height: 1.6">{{ ui.ask.message }}</div>
+          <input
+            v-else
+            ref="askInput"
+            class="input"
+            v-model="askValue"
+            :placeholder="ui.ask.placeholder || ''"
+            @keydown.enter.prevent="answerAskOk"
+            @keydown.esc.prevent="answerAsk(null)"
+          />
+        </div>
+        <div class="modal-foot">
+          <button class="btn" @click="answerAsk(null)">取消</button>
+          <button class="btn btn-primary" @click="answerAskOk">{{ ui.ask.okLabel || '确定' }}</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="store.ctx" class="ctx-menu" :style="ctxStyle" @click.stop>
+      <template v-for="(it, i) in store.ctx.items" :key="i">
+        <div v-if="it.sep" class="ctx-sep"></div>
+        <div v-else-if="it.submenu" class="ctx-sub-wrap">
+          <button class="ctx-item" :class="it.cls" :disabled="it.disabled">
+            <span class="ci-ico">{{ it.icon || '' }}</span><span class="flex1">{{ it.label }}</span><span class="ctx-sub-arrow">▸</span>
+          </button>
+          <div class="ctx-sub" :class="'to-' + ctxSubSide">
+            <button v-for="(s, j) in it.submenu" :key="j" class="ctx-item" :class="s.cls" :disabled="s.disabled" @click.stop="handleCtxItem(s)">
+              <span class="ci-ico">{{ s.icon || '' }}</span><span>{{ s.label }}</span>
+            </button>
+          </div>
+        </div>
+        <button v-else class="ctx-item" :class="it.cls" :disabled="it.disabled" @click.stop="handleCtxItem(it)">
+          <span class="ci-ico">{{ it.icon || '' }}</span><span>{{ it.label }}</span>
+        </button>
+      </template>
+    </div>
+
+    <div class="toast-stack">
+      <div v-for="t in ui.toasts" :key="t.id" class="toast" :class="'toast-' + t.type">
+        <span class="toast-dot"></span><span>{{ t.message }}</span>
+      </div>
+    </div>
+  </div>
+</template>

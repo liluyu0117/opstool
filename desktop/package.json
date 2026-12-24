@@ -1,0 +1,85 @@
+{
+  "name": "opstool-desktop",
+  "productName": "OpsTool",
+  "version": "0.2.0",
+  "description": "OpsTool 开发运维工作台",
+  "main": "main.js",
+  "private": true,
+  "author": {
+    "name": "OpsTool",
+    "email": "opstool@example.com"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win --x64 --publish never",
+    "dist:mac": "electron-builder --mac --publish never"
+  },
+  "build": {
+    "appId": "com.opstool.desktop",
+    "productName": "OpsTool",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.js",
+      "icon.ico",
+      "package.json"
+    ],
+    "asar": true,
+    "extraResources": [
+      {
+        "from": "build-resources/jre",
+        "to": "jre"
+      },
+      {
+        "from": "build-resources/app.jar",
+        "to": "app.jar"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "icon.ico",
+      "artifactName": "OpsTool-Setup-${version}-win-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "OpsTool",
+      "artifactName": "OpsTool-Setup-${version}-win-${arch}.${ext}"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.developer-tools",
+      "identity": null,
+      "artifactName": "OpsTool-${version}-mac-${arch}.${ext}"
+    },
+    "dmg": {
+      "title": "OpsTool ${version}",
+      "artifactName": "OpsTool-${version}-mac-${arch}.${ext}"
+    }
+  }
+}

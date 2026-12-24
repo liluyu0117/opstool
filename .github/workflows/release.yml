@@ -1,0 +1,103 @@
+name: Release Build
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win
+            arch: x64
+            artifact_glob: desktop/release/OpsTool-Setup-*-win-*.exe
+          - os: macos-15-intel
+            platform: mac
+            arch: x64
+            artifact_glob: desktop/release/OpsTool-*-mac-x64.dmg
+          - os: macos-15
+            platform: mac
+            arch: arm64
+            artifact_glob: desktop/release/OpsTool-*-mac-arm64.dmg
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build backend jar
+        working-directory: backend
+        run: mvn -B -DskipTests package
+
+      - name: Prepare desktop resources (jar + bundled JRE via jlink)
+        shell: bash
+        run: |
+          mkdir -p desktop/build-resources
+          cp backend/target/ops-tool.jar desktop/build-resources/app.jar
+          jlink \
+            --add-modules java.base,java.compiler,java.datatransfer,java.xml,java.prefs,java.desktop,java.instrument,java.logging,java.management,java.security.sasl,java.naming,java.rmi,java.management.rmi,java.net.http,java.scripting,java.security.jgss,java.transaction.xa,java.sql,java.sql.rowset,java.xml.crypto,java.se,jdk.charsets,jdk.crypto.ec,jdk.crypto.cryptoki,jdk.localedata,jdk.unsupported,jdk.zipfs \
+            --strip-debug --no-man-pages --no-header-files --compress=2 \
+            --output desktop/build-resources/jre
+          ls -la desktop/build-resources
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build Windows installer (NSIS)
+        if: matrix.platform == 'win'
+        working-directory: desktop
+        run: npx electron-builder --win --x64 --publish never
+
+      - name: Build macOS installer (DMG)
+        if: matrix.platform == 'mac'
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --mac --${{ matrix.arch }} --publish never
+
+      - name: Upload installers to GitHub Release (tag push)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.artifact_glob }}
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+
+      - name: Upload installers as workflow artifacts (manual run)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpsTool-${{ matrix.platform }}-${{ matrix.arch }}
+          path: ${{ matrix.artifact_glob }}

@@ -1,0 +1,25 @@
+# Java / Maven
+backend/target/
+*.class
+
+# Node
+node_modules/
+
+# Frontend build output (generated into backend static resources by vite build)
+backend/src/main/resources/static/
+
+# Desktop build artifacts / generated resources
+desktop/build-resources/
+desktop/release/
+desktop/out/
+
+# Local packaging output & dependencies cache
+dist/
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+*.log

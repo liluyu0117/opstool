@@ -1,0 +1,6 @@
+import { createApp } from 'vue'
+import App from './App.vue'
+import './style.css'
+import { tip } from './tooltip'
+
+createApp(App).directive('tip', tip).mount('#app')
