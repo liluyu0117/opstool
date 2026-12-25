@@ -5,6 +5,10 @@ import { toast, copyText, fmtSize, askText, askConfirm } from '../ui.js'
 import { openCtx } from '../store.js'
 import DropSelect from './DropSelect.vue'
 import JsonTree from './JsonTree.vue'
+import PanelResizer from './PanelResizer.vue'
+import { usePanelWidth } from '../resize.js'
+
+const sideW = usePanelWidth('api-side', 260, 180, 520)
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 const methodOptions = METHODS.map((m) => ({ label: m, value: m }))
@@ -809,7 +813,7 @@ function copyVal(v, label) {
 <template>
   <div class="api-root">
     <!-- left: saved / history -->
-    <aside class="api-side">
+    <aside class="api-side" :style="{ width: sideW + 'px', flex: '0 0 ' + sideW + 'px' }">
       <div class="api-side-tabs">
         <button :class="{ active: sideTab === 'saved' }" @click="sideTab = 'saved'">已保存接口 <span class="cnt">{{ saved.items.length }}</span></button>
         <button :class="{ active: sideTab === 'history' }" @click="sideTab = 'history'">历史记录 <span class="cnt">{{ history.length }}</span></button>
@@ -878,6 +882,7 @@ function copyVal(v, label) {
         </div>
       </template>
     </aside>
+    <PanelResizer v-model="sideW" :min="180" :max="520" :default-width="260" />
 
     <!-- right: request + response -->
     <section class="api-main">
