@@ -5,7 +5,7 @@
 //   - 导出：Postman Collection v2.1、OpenAPI 3.0（JSON / YAML）、OpsTool 备份文件
 // 所有解析与生成都在前端完成，再通过 /api/api-request/import 合并到「已保存接口」。
 import yaml from 'js-yaml'
-import { downloadText, fileStamp } from './exporters.js'
+import { downloadText, fileStamp, safeFileName } from './exporters.js'
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 const HTTP_METHOD_KEYS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options']
@@ -1115,28 +1115,33 @@ export function buildOpsToolBackup(groups, items) {
   }
 }
 
-export function exportApiData(kind, groups, items) {
+export function exportApiData(kind, groups, items, nameHint = '') {
   const stamp = fileStamp()
+  const hint = String(nameHint || '').trim() ? '-' + safeFileName(String(nameHint).trim(), 'api') : ''
   if (kind === 'postman') {
     const data = buildPostmanCollection(groups, items)
-    downloadText(`opstool-api-postman-${stamp}.json`, JSON.stringify(data, null, 2), 'application/json;charset=utf-8')
-    return { count: (items || []).length, filename: `opstool-api-postman-${stamp}.json` }
+    const filename = `opstool-api${hint}-postman-${stamp}.json`
+    downloadText(filename, JSON.stringify(data, null, 2), 'application/json;charset=utf-8')
+    return { count: (items || []).length, filename }
   }
   if (kind === 'openapi-json') {
     const data = buildOpenApi3(groups, items)
-    downloadText(`opstool-api-openapi-${stamp}.json`, JSON.stringify(data, null, 2), 'application/json;charset=utf-8')
-    return { count: (items || []).length, filename: `opstool-api-openapi-${stamp}.json` }
+    const filename = `opstool-api${hint}-openapi-${stamp}.json`
+    downloadText(filename, JSON.stringify(data, null, 2), 'application/json;charset=utf-8')
+    return { count: (items || []).length, filename }
   }
   if (kind === 'openapi-yaml') {
     const data = buildOpenApi3(groups, items)
     const text = yaml.dump(data, { noRefs: true, lineWidth: -1, noCompatMode: true })
-    downloadText(`opstool-api-openapi-${stamp}.yaml`, text, 'application/x-yaml;charset=utf-8')
-    return { count: (items || []).length, filename: `opstool-api-openapi-${stamp}.yaml` }
+    const filename = `opstool-api${hint}-openapi-${stamp}.yaml`
+    downloadText(filename, text, 'application/x-yaml;charset=utf-8')
+    return { count: (items || []).length, filename }
   }
   if (kind === 'opstool') {
     const data = buildOpsToolBackup(groups, items)
-    downloadText(`opstool-api-backup-${stamp}.json`, JSON.stringify(data, null, 2), 'application/json;charset=utf-8')
-    return { count: (items || []).length, filename: `opstool-api-backup-${stamp}.json` }
+    const filename = `opstool-api${hint}-backup-${stamp}.json`
+    downloadText(filename, JSON.stringify(data, null, 2), 'application/json;charset=utf-8')
+    return { count: (items || []).length, filename }
   }
   throw new Error('不支持的导出格式')
 }

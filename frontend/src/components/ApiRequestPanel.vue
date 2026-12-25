@@ -127,6 +127,7 @@ const optModal = ref(false)
 const saveBusy = ref(false)
 const fileInput = ref(null)
 const importing = ref(false)
+const importTargetGroup = ref('')
 
 function loadVars() {
   try {
@@ -484,10 +485,19 @@ function savedAreaCtx(ev) {
     { label: '刷新接口列表', icon: '⟳', action: () => loadSaved().then(() => toast('已刷新接口列表', 'success')).catch(() => {}) }
   ])
 }
+function folderImportMenu(g) {
+  return [
+    { label: '导入文件…（自动识别格式）', icon: '📂', action: () => pickImportFile(g.name) },
+    { label: '从 URL 导入（Swagger / OpenAPI）', icon: '🌐', action: () => importFromUrl(g.name) }
+  ]
+}
 function folderCtx(ev, g) {
   const items = [
     { label: '在此目录新建接口', icon: '＋', action: () => newRequestInGroup(g.name) },
-    { label: '新建目录…', icon: '📁', action: () => promptNewGroup() }
+    { label: '新建目录…', icon: '📁', action: () => promptNewGroup() },
+    { sep: true },
+    { label: '导入接口到此目录', icon: '📥', submenu: folderImportMenu(g) },
+    { label: '导出此目录', icon: '📤', submenu: exportFormatMenu(() => folderItems(g.name), g.name) }
   ]
   if (g.custom) {
     items.push({ sep: true })
@@ -508,6 +518,10 @@ function folderMoreMenu(ev, g) {
   const items = [
     { label: '在此目录新建接口', icon: '＋', action: () => newRequestInGroup(g.name) },
     { label: '新建目录…', icon: '📁', action: () => promptNewGroup() },
+    { sep: true },
+    { label: '导入接口到此目录', icon: '📥', submenu: folderImportMenu(g) },
+    { label: '导出此目录', icon: '📤', submenu: exportFormatMenu(() => folderItems(g.name), g.name) },
+    { sep: true },
     { label: '刷新接口列表', icon: '⟳', action: () => loadSaved().then(() => toast('已刷新接口列表', 'success')).catch(() => {}) }
   ]
   if (g.custom) {
@@ -598,6 +612,7 @@ function savedCtx(ev, it) {
     { label: '重命名接口', icon: '✎', action: () => renameSaved(it) },
     { label: '复制接口', icon: '⧉', action: () => duplicateSaved(it) },
     { label: '移动到目录', icon: '📁', submenu: moves },
+    { label: '导出此接口', icon: '📤', submenu: exportFormatMenu(() => [it], it.name) },
     { sep: true },
     { label: '删除接口', icon: '✕', cls: 'danger', action: () => deleteSaved(it) }
   ])
@@ -827,6 +842,37 @@ function copyVal(v, label) {
 }
 
 /* ---------- 导入 / 导出 ---------- */
+function folderItems(gname) {
+  return (saved.items || []).filter((it) => (it.group || '默认') === gname)
+}
+function exportFormatMenu(getItems, nameHint) {
+  const run = (kind) => () => doExportItems(kind, getItems(), nameHint)
+  return [
+    { label: 'Postman Collection (v2.1)', icon: '📦', action: run('postman') },
+    { label: 'OpenAPI 3.0 (JSON)', icon: '📄', action: run('openapi-json') },
+    { label: 'OpenAPI 3.0 (YAML)', icon: '📄', action: run('openapi-yaml') },
+    { sep: true },
+    { label: 'OpsTool 备份 (JSON)', icon: '💾', action: run('opstool') }
+  ]
+}
+function doExportItems(kind, items, nameHint) {
+  const list = items || []
+  if (!list.length) {
+    toast('没有可导出的接口', 'info')
+    return
+  }
+  const groups = []
+  for (const it of list) {
+    const g = it.group || '默认'
+    if (!groups.includes(g)) groups.push(g)
+  }
+  try {
+    const r = exportApiData(kind, groups, list, nameHint || '')
+    toast(`已导出 ${r.count} 个接口：${r.filename}`, 'success', 3500)
+  } catch (e) {
+    toast(e.message || '导出失败', 'error', 4000)
+  }
+}
 function apiImportMenu(ev) {
   const rect = ev.currentTarget ? ev.currentTarget.getBoundingClientRect() : null
   openCtx(ev, [
@@ -847,8 +893,9 @@ function apiExportMenu(ev) {
     { label: '导出 OpsTool 备份 (JSON)', icon: '💾', action: () => doExport('opstool'), disabled: noItems }
   ], rect ? { anchorRect: rect } : {})
 }
-function pickImportFile() {
+function pickImportFile(targetGroup) {
   if (!fileInput.value) return
+  importTargetGroup.value = String(targetGroup || '').trim()
   fileInput.value.value = ''
   fileInput.value.click()
 }
@@ -861,14 +908,22 @@ async function onImportFileChange(ev) {
       return
     }
     const text = await f.text()
-    await handleImportText(text, f.name)
+    await handleImportText(text, f.name, importTargetGroup.value)
   } catch (e) {
     toast(e.message || '读取文件失败', 'error', 5000)
   } finally {
+    importTargetGroup.value = ''
     if (ev.target) ev.target.value = ''
   }
 }
-async function handleImportText(text, filename) {
+function expandFolder(name) {
+  const ci = collapsedGroups.value.indexOf(name)
+  if (ci >= 0) {
+    collapsedGroups.value.splice(ci, 1)
+    persistCollapsed()
+  }
+}
+async function handleImportText(text, filename, targetGroup) {
   if (importing.value) return
   let res
   try {
@@ -877,17 +932,30 @@ async function handleImportText(text, filename) {
     toast(e.message || '解析失败', 'error', 6000)
     return
   }
-  const customGroups = res.groups.filter((g) => g !== '默认').length
-  const summary = `识别到 ${res.label}：共 ${res.items.length} 个接口${customGroups ? '、' + customGroups + ' 个目录' : ''}。是否导入到「已保存接口」？（同名同目录同请求的接口会自动跳过）`
-  if (!(await askConfirm(summary, '导入接口'))) return
+  const target = String(targetGroup || '').trim()
+  let reqGroups = res.groups
+  let reqItems = res.items
+  if (target) {
+    reqItems = res.items.map((it) => ({ ...it, group: target }))
+    reqGroups = target === '默认' ? ['默认'] : ['默认', target]
+  }
+  let summary
+  if (target) {
+    summary = `识别到 ${res.label}：共 ${res.items.length} 个接口。是否全部导入到目录「${target}」？（同名同请求的接口会自动跳过）`
+  } else {
+    const customGroups = res.groups.filter((g) => g !== '默认').length
+    summary = `识别到 ${res.label}：共 ${res.items.length} 个接口${customGroups ? '、' + customGroups + ' 个目录' : ''}。是否导入到「已保存接口」？（同名同目录同请求的接口会自动跳过）`
+  }
+  if (!(await askConfirm(summary, target ? '导入到目录「' + target + '」' : '导入接口'))) return
   importing.value = true
   try {
-    const out = await api.post('/api/api-request/import', { groups: res.groups, items: res.items })
+    const out = await api.post('/api/api-request/import', { groups: reqGroups, items: reqItems })
     saved.groups = out.groups && out.groups.length ? out.groups : saved.groups
     saved.items = out.items || saved.items
     sideTab.value = 'saved'
     sideQ.value = ''
-    const msg = `已导入 ${out.imported} 个接口` + (out.skipped ? `（跳过 ${out.skipped} 个重复接口）` : '')
+    if (target) expandFolder(target)
+    const msg = (target ? `已将 ${out.imported} 个接口导入到目录「${target}」` : `已导入 ${out.imported} 个接口`) + (out.skipped ? `（跳过 ${out.skipped} 个重复接口）` : '')
     toast(msg, 'success', 4000)
   } catch (e) {
     toast(e.message || '导入失败', 'error', 5000)
@@ -895,30 +963,22 @@ async function handleImportText(text, filename) {
     importing.value = false
   }
 }
-async function importFromUrl() {
-  const input = await askText('从 URL 导入', '', 'https://example.com/openapi.json 或 Swagger 文档地址')
+async function importFromUrl(group) {
+  const target = String(group || '').trim()
+  const input = await askText(target ? '从 URL 导入到「' + target + '」' : '从 URL 导入', '', 'https://example.com/openapi.json 或 Swagger 文档地址')
   const u = String(input || '').trim()
   if (!u) return
   try {
     toast('正在下载文档…', 'info', 2000)
     const out = await api.post('/api/api-request/fetch-url', { url: u })
     const fn = u.split('?')[0].split('#')[0].split('/').pop() || 'openapi.json'
-    await handleImportText(out.text || '', fn)
+    await handleImportText(out.text || '', fn, target)
   } catch (e) {
     toast(e.message || '下载失败', 'error', 5000)
   }
 }
 function doExport(kind) {
-  if (!saved.items.length) {
-    toast('还没有可导出的接口', 'info')
-    return
-  }
-  try {
-    const r = exportApiData(kind, saved.groups, saved.items)
-    toast(`已导出 ${r.count} 个接口：${r.filename}`, 'success', 3500)
-  } catch (e) {
-    toast(e.message || '导出失败', 'error', 4000)
-  }
+  doExportItems(kind, saved.items, '')
 }
 </script>
 
