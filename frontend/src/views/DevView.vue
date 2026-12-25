@@ -294,8 +294,41 @@ function auditTimeFull(ms) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 
-function toggleAuditItem(rec) {
-  sqlAudit.expandedId = sqlAudit.expandedId === rec.id ? '' : rec.id
+const selectedAudit = computed(() => sqlAudit.selected || null)
+const showAuditDetail = computed(() => store.devLeftTab === 'audit' && !!selectedAudit.value)
+
+function selectAuditItem(rec) {
+  sqlAudit.selected = rec
+}
+
+function canOpenAuditInQuery(rec) {
+  if (!rec || !rec.sql) return false
+  const c = findConn(rec.connId)
+  return !!(c && c.type === 'MYSQL')
+}
+
+function openAuditInQuery(rec) {
+  const c = rec ? findConn(rec.connId) : null
+  if (!c) {
+    toast('对应连接已不存在，无法在查询中打开', 'info')
+    return
+  }
+  if (c.type !== 'MYSQL') {
+    toast('仅支持在 MySQL 查询中打开', 'info')
+    return
+  }
+  if (!(store.devTabs || []).includes(c.id)) store.devTabs.push(c.id)
+  activateTab(c.id)
+  sqlAudit.selected = null
+  store.devLeftTab = 'conn'
+  sqlLib.pendingQuery = {
+    connId: c.id,
+    db: rec.database || '',
+    sql: rec.sql || '',
+    title: '审计 · ' + (rec.source || 'SQL'),
+    scriptId: '',
+    nonce: Date.now()
+  }
 }
 
 async function confirmClearAudit() {
@@ -520,8 +553,8 @@ onMounted(async () => {
                 v-for="rec in auditFiltered"
                 :key="rec.id"
                 class="audit-item"
-                :class="{ active: sqlAudit.expandedId === rec.id, fail: !rec.success }"
-                @click="toggleAuditItem(rec)"
+                :class="{ active: sqlAudit.selected && sqlAudit.selected.id === rec.id, fail: !rec.success }"
+                @click="selectAuditItem(rec)"
               >
                 <div class="audit-top">
                   <span class="audit-src">{{ rec.source || '查询' }}</span>
@@ -533,22 +566,8 @@ onMounted(async () => {
                   <span v-if="rec.database" class="audit-db">{{ rec.database }}</span>
                   <span class="audit-stat">{{ rec.elapsedMs }} ms<template v-if="rec.success && rec.rows"> · {{ rec.rows }} 行</template><template v-if="rec.success && rec.affected"> · 影响 {{ rec.affected }} 行</template></span>
                 </div>
-                <div class="audit-sql" :class="{ full: sqlAudit.expandedId === rec.id }">{{ rec.sql || '（无 SQL）' }}</div>
-                <div v-if="rec.error && sqlAudit.expandedId !== rec.id" class="audit-err">{{ rec.error }}</div>
-                <div v-if="sqlAudit.expandedId === rec.id" class="audit-detail" @click.stop>
-                  <pre class="audit-fullsql">{{ rec.sql || '（无 SQL）' }}</pre>
-                  <div v-if="rec.error" class="audit-detail-err">{{ rec.error }}</div>
-                  <div class="audit-detail-rows">
-                    <span>时间：{{ auditTimeFull(rec.at) }}</span>
-                    <span v-if="rec.host">地址：{{ rec.host }}</span>
-                    <span>耗时：{{ rec.elapsedMs }} ms</span>
-                    <span v-if="rec.success">返回 {{ rec.rows }} 行 · 影响 {{ rec.affected }} 行</span>
-                  </div>
-                  <div class="audit-detail-actions">
-                    <button class="btn btn-sm" @click="copyText(rec.sql || '', 'SQL')">复制 SQL</button>
-                    <button class="btn btn-sm" @click="sqlAudit.expandedId = ''">收起</button>
-                  </div>
-                </div>
+                <div class="audit-sql">{{ rec.sql || '（无 SQL）' }}</div>
+                <div v-if="rec.error" class="audit-err">{{ rec.error }}</div>
               </div>
             </template>
           </div>
@@ -562,7 +581,36 @@ onMounted(async () => {
       </template>
 
       <section class="main-panel">
-        <div v-show="store.devLeftTab !== 'sql'" class="dev-conn-wrap">
+        <div v-if="showAuditDetail" class="audit-view">
+          <div class="av-head">
+            <div class="av-title">
+              <span class="audit-src">{{ selectedAudit.source || '查询' }}</span>
+              <span class="audit-status" :class="selectedAudit.success ? 'ok' : 'bad'">{{ selectedAudit.success ? '执行成功' : '执行失败' }}</span>
+              <span class="av-sub">{{ auditTimeFull(selectedAudit.at) }}</span>
+            </div>
+            <div class="av-actions">
+              <button class="btn btn-sm" @click="copyText(selectedAudit.sql || '', 'SQL')">复制 SQL</button>
+              <button v-if="canOpenAuditInQuery(selectedAudit)" class="btn btn-sm" @click="openAuditInQuery(selectedAudit)">在查询中打开</button>
+              <button class="btn btn-sm" title="关闭详情" @click="sqlAudit.selected = null">关闭</button>
+            </div>
+          </div>
+          <div class="av-meta">
+            <div class="av-meta-item"><span class="av-k">来源</span><span class="av-v">{{ selectedAudit.source || '查询' }}</span></div>
+            <div class="av-meta-item"><span class="av-k">连接</span><span class="av-v">{{ selectedAudit.connName || '未知连接' }}</span></div>
+            <div class="av-meta-item"><span class="av-k">地址</span><span class="av-v mono">{{ selectedAudit.host || '-' }}</span></div>
+            <div class="av-meta-item"><span class="av-k">数据库</span><span class="av-v mono">{{ selectedAudit.database || '-' }}</span></div>
+            <div class="av-meta-item"><span class="av-k">耗时</span><span class="av-v mono">{{ selectedAudit.elapsedMs }} ms</span></div>
+            <div class="av-meta-item"><span class="av-k">返回 / 影响</span><span class="av-v mono">{{ selectedAudit.rows }} 行 / {{ selectedAudit.affected }} 行</span></div>
+            <div class="av-meta-item"><span class="av-k">执行时间</span><span class="av-v mono">{{ auditTimeFull(selectedAudit.at) }}</span></div>
+            <div v-if="!selectedAudit.success" class="av-meta-item av-meta-err"><span class="av-k">错误信息</span><span class="av-v">{{ selectedAudit.error || '执行失败' }}</span></div>
+          </div>
+          <div class="av-sql-head">
+            <span>SQL 语句</span>
+            <span class="hint">{{ (selectedAudit.sql || '').length }} 字符</span>
+          </div>
+          <pre class="av-sql">{{ selectedAudit.sql || '（无 SQL）' }}</pre>
+        </div>
+        <div v-show="store.devLeftTab !== 'sql' && !showAuditDetail" class="dev-conn-wrap">
         <template v-if="(store.devTabs || []).length">
           <div class="conn-tabs">
             <button

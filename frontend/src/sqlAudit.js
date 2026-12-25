@@ -12,7 +12,7 @@ export const sqlAudit = reactive({
   q: '',
   source: 'all',
   status: 'all',
-  expandedId: '',
+  selected: null, // record currently shown in the right-side detail view
   error: ''
 })
 
@@ -43,7 +43,7 @@ export async function clearSqlAudit() {
   await api.del('/api/sql-audit')
   sqlAudit.items = []
   sqlAudit.total = 0
-  sqlAudit.expandedId = ''
+  sqlAudit.selected = null
 }
 
 export function auditSourceOptions(items) {
