@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { store } from '../store.js'
 import DevTools from '../components/DevTools.vue'
 import NotesPanel from '../components/NotesPanel.vue'
@@ -8,42 +8,25 @@ import { usePanelWidth } from '../resize.js'
 
 const toolsW = usePanelWidth('tools-side', 212, 160, 420)
 
-// The toolbox sidebar can be folded into a slim icon rail in ANY category (not only 云笔记).
-// Collapsed state is remembered; switching to 云笔记 auto-collapses it once (until the user expands it),
-// and leaving 云笔记 restores the sidebar if it was only auto-collapsed.
+// The toolbox sidebar can be folded into a slim icon rail in ANY category (including 云笔记).
+// It only collapses when the user clicks «; the choice is remembered across reloads.
 const RAIL_KEY = 'ops_tools_rail_collapsed'
 const railCollapsed = ref((() => {
   try { return localStorage.getItem(RAIL_KEY) === '1' } catch (e) { return false }
 })())
-let autoCollapsed = false
 const railMode = computed(() => railCollapsed.value)
 
 function persistRail() {
   try { localStorage.setItem(RAIL_KEY, railCollapsed.value ? '1' : '0') } catch (e) { /* ignore */ }
 }
 function collapseRail() {
-  autoCollapsed = false
   railCollapsed.value = true
   persistRail()
 }
 function expandRail() {
-  autoCollapsed = false
   railCollapsed.value = false
   persistRail()
 }
-watch(() => store.toolCat, (k, old) => {
-  if (k === 'notes') {
-    if (!railCollapsed.value) {
-      railCollapsed.value = true
-      autoCollapsed = true
-      persistRail()
-    }
-  } else if (old === 'notes' && autoCollapsed) {
-    railCollapsed.value = false
-    autoCollapsed = false
-    persistRail()
-  }
-})
 
 // the 开发 tool list can be folded by clicking the active 开发 header again
 const devListOpen = ref(true)
