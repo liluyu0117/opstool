@@ -10,6 +10,7 @@ OpsTool 是一个本地运行的开发 / 运维一体化桌面工作台（Window
 - **开发页**：连接列表移至顶部工具栏，支持多连接同时打开各自保留工作台状态。
 - **工具箱**：JSON 解析、Git/正则备忘录、正则测试、URL 计时、文件信息、端口查杀、Chmod、Cron、Diff、WebSocket/SSE 演示；云笔记（Markdown/空白文档/协同表格，目录树，可拖拽分栏）。
 - **连接管理**：MySQL / Redis / SSH，本地 AES-GCM 加密存储凭据；数据保存在 `~/.opstool/`（`connections.json`、`notes.json`、`sql_library.json`、`shares.json` 等）。
+- **云盘同步（坚果云 WebDAV）**：在「设置 → 共享与同步」配置坚果云账号与应用密码，可将 **云笔记 / SQL 库 / 连接信息** 一键同步到云盘（远程目录默认 `OpsTool`，包含 `notes.json`、`sql_library.json`、`connections.json`、`manifest.json`）；支持从云盘**合并恢复**（云盘较新则更新本地、本地较新保留本地、云盘独有新增、本地独有保留，冲突列出并保留本地；恢复前自动备份到 `~/.opstool/backups/restore-<时间>/`）。跨设备恢复连接时密码会用备份携带的密钥解密后再以本机密钥重新加密。
 
 ## 目录结构
 
@@ -20,6 +21,12 @@ desktop/    Electron 桌面壳（main.js 启动内置 JRE 的 jar，并打开应
 prototype/  早期交互原型（静态 HTML）
 .github/workflows/release.yml  发布流水线
 ```
+
+## 云盘同步（坚果云 WebDAV）使用说明
+
+1. 坚果云网页端 → 账户信息 → 安全选项 → 第三方应用管理 → 添加应用，获得**应用密码**（不是登录密码）。
+2. OpsTool 打开「设置 → 共享与同步 → 云盘同步（坚果云 WebDAV）」：WebDAV 地址保持 `https://dav.jianguoyun.com/dav/`，填写坚果云登录邮箱与应用密码，远程目录默认 `OpsTool`。
+3. 点击「测试连接」验证；点击「同步到云盘」上传备份；点击「从云盘恢复（合并）」下载并按上述合并规则恢复。
 
 ## 本地开发
 

@@ -21,6 +21,23 @@ public final class CryptoUtil {
     private final SecretKey key;
     private final SecureRandom random = new SecureRandom();
 
+    private CryptoUtil(SecretKey key) {
+        this.key = key;
+    }
+
+    /** Build a decryptor from a Base64 key (used when restoring cloud-synced connections encrypted on another device). */
+    public static CryptoUtil fromBase64(String b64) {
+        if (b64 == null || b64.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            byte[] raw = Base64.getDecoder().decode(b64.trim());
+            return new CryptoUtil(new SecretKeySpec(raw, "AES"));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     public CryptoUtil(Path keyFile) {
         try {
             if (Files.exists(keyFile)) {

@@ -13,10 +13,12 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -259,6 +261,174 @@ public class SqlLibraryStore {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("imported", count);
         return out;
+    }
+
+    /**
+     * Merge cloud SQL library data into local scripts.
+     * - remote-only scripts are added; local-only scripts are kept
+     * - same id: larger updatedAt wins for fields; versions & executions are unioned
+     * - categories are unioned
+     */
+    public synchronized Map<String, Object> mergeFromRemote(Map<String, Object> remote) {
+        int added = 0;
+        int updated = 0;
+        int keptLocal = 0;
+        int unchanged = 0;
+        List<String> conflicts = new ArrayList<>();
+        if (remote != null) {
+            if (remote.get("categories") instanceof List<?> list) {
+                for (Object o : list) {
+                    String c = str(o).trim();
+                    if (!c.isEmpty() && !categories.contains(c)) {
+                        categories.add(c);
+                    }
+                }
+            }
+            for (Map<String, Object> rs : loadScripts(remote.get("scripts"))) {
+                String id = str(rs.get("id"));
+                if (id.isEmpty()) {
+                    continue;
+                }
+                Map<String, Object> rn = normalizeScript(rs);
+                Map<String, Object> ls = find(id);
+                if (ls == null) {
+                    scripts.add(rn);
+                    added++;
+                    continue;
+                }
+                long lt = num(ls.get("updatedAt"));
+                long rt = num(rn.get("updatedAt"));
+                List<Map<String, Object>> localVersions = listOf(ls.get("versions"));
+                List<Map<String, Object>> localExecs = listOf(ls.get("executions"));
+                List<Map<String, Object>> mergedVersions = mergeVersions(localVersions, listOf(rn.get("versions")));
+                List<Map<String, Object>> mergedExecs = mergeExecutions(localExecs, listOf(rn.get("executions")));
+                boolean historyChanged = mergedVersions.size() != localVersions.size() || mergedExecs.size() != localExecs.size();
+                boolean sameFields = sameScriptFields(ls, rn);
+                if (rt > lt) {
+                    ls.put("name", rn.get("name"));
+                    ls.put("description", rn.get("description"));
+                    ls.put("category", rn.get("category"));
+                    ls.put("tags", rn.get("tags"));
+                    ls.put("sql", rn.get("sql"));
+                    ls.put("version", rn.get("version"));
+                    ls.put("createdAt", rn.get("createdAt"));
+                    ls.put("updatedAt", rn.get("updatedAt"));
+                    ls.put("versions", mergedVersions);
+                    ls.put("executions", mergedExecs);
+                    if (!sameFields || historyChanged) {
+                        updated++;
+                    } else {
+                        unchanged++;
+                    }
+                } else if (rt < lt) {
+                    if (historyChanged) {
+                        ls.put("versions", mergedVersions);
+                        ls.put("executions", mergedExecs);
+                    }
+                    if (!sameFields) {
+                        keptLocal++;
+                        conflicts.add(str(ls.get("name")));
+                    } else if (historyChanged) {
+                        updated++;
+                    } else {
+                        unchanged++;
+                    }
+                } else {
+                    if (historyChanged) {
+                        ls.put("versions", mergedVersions);
+                        ls.put("executions", mergedExecs);
+                    }
+                    if (!sameFields) {
+                        keptLocal++;
+                        conflicts.add(str(ls.get("name")));
+                    } else if (historyChanged) {
+                        updated++;
+                    } else {
+                        unchanged++;
+                    }
+                }
+            }
+        }
+        if (added + updated > 0) {
+            persist();
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("added", added);
+        out.put("updated", updated);
+        out.put("keptLocal", keptLocal);
+        out.put("unchanged", unchanged);
+        out.put("conflicts", conflicts);
+        return out;
+    }
+
+    private static Map<String, Object> normalizeScript(Map<String, Object> rs) {
+        Map<String, Object> m = new LinkedHashMap<>(rs);
+        m.put("id", str(m.get("id")));
+        if (str(m.get("name")).trim().isEmpty()) {
+            m.put("name", "未命名 SQL");
+        }
+        m.put("description", str(m.get("description")));
+        if (str(m.get("category")).trim().isEmpty()) {
+            m.put("category", "未分类");
+        }
+        m.put("tags", normTags(m.get("tags")));
+        m.put("sql", str(m.get("sql")));
+        m.put("version", (int) Math.max(1, num(m.get("version"))));
+        long now = System.currentTimeMillis();
+        if (num(m.get("createdAt")) <= 0) {
+            m.put("createdAt", now);
+        }
+        if (num(m.get("updatedAt")) <= 0) {
+            m.put("updatedAt", num(m.get("createdAt")));
+        }
+        m.put("versions", listOf(m.get("versions")));
+        m.put("executions", listOf(m.get("executions")));
+        return m;
+    }
+
+    private static boolean sameScriptFields(Map<String, Object> a, Map<String, Object> b) {
+        if (!Objects.equals(str(a.get("name")), str(b.get("name")))) return false;
+        if (!Objects.equals(str(a.get("description")), str(b.get("description")))) return false;
+        if (!Objects.equals(str(a.get("category")), str(b.get("category")))) return false;
+        if (!Objects.equals(str(a.get("sql")), str(b.get("sql")))) return false;
+        if (!Objects.equals(normTags(a.get("tags")), normTags(b.get("tags")))) return false;
+        return true;
+    }
+
+    private static List<Map<String, Object>> mergeVersions(List<Map<String, Object>> a, List<Map<String, Object>> b) {
+        Map<String, Map<String, Object>> uniq = new LinkedHashMap<>();
+        for (Map<String, Object> row : a) {
+            uniq.put(str(row.get("version")) + "|" + str(row.get("sql")), row);
+        }
+        for (Map<String, Object> row : b) {
+            uniq.putIfAbsent(str(row.get("version")) + "|" + str(row.get("sql")), row);
+        }
+        List<Map<String, Object>> out = new ArrayList<>(uniq.values());
+        out.sort((x, y) -> Long.compare(num(y.get("version")), num(x.get("version"))));
+        while (out.size() > 20) {
+            out.remove(out.size() - 1);
+        }
+        return out;
+    }
+
+    private static List<Map<String, Object>> mergeExecutions(List<Map<String, Object>> a, List<Map<String, Object>> b) {
+        Map<String, Map<String, Object>> uniq = new LinkedHashMap<>();
+        for (Map<String, Object> row : a) {
+            uniq.put(execKey(row), row);
+        }
+        for (Map<String, Object> row : b) {
+            uniq.putIfAbsent(execKey(row), row);
+        }
+        List<Map<String, Object>> out = new ArrayList<>(uniq.values());
+        out.sort((x, y) -> Long.compare(num(y.get("at")), num(x.get("at"))));
+        while (out.size() > 50) {
+            out.remove(out.size() - 1);
+        }
+        return out;
+    }
+
+    private static String execKey(Map<String, Object> e) {
+        return str(e.get("at")) + "|" + str(e.get("connId")) + "|" + str(e.get("db")) + "|" + str(e.get("success")) + "|" + str(e.get("summary")) + "|" + str(e.get("error"));
     }
 
     private String ensureCategory(String c) {

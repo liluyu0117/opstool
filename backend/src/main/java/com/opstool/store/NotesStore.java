@@ -14,8 +14,11 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -253,6 +256,147 @@ public class NotesStore {
 
     private static String str(Object o, String def) {
         return o == null ? def : String.valueOf(o);
+    }
+
+    /**
+     * Merge a remote notes tree into the local one.
+     * - remote-only nodes are added into the matching folder / root (never deletes local-only notes)
+     * - same id: newer {@code updated} wins; if local is newer (or timestamps tie with different content) local is kept and reported as a conflict
+     * - folders are merged recursively by children id
+     */
+    public synchronized Map<String, Object> mergeFromRemote(List<NoteNode> remote) {
+        int[] c = new int[4]; // added, updated, keptLocal, unchanged
+        List<String> conflicts = new ArrayList<>();
+        mergeList(tree, remote == null ? new ArrayList<>() : remote, c, conflicts);
+        if (c[0] + c[1] > 0) {
+            persist();
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("added", c[0]);
+        out.put("updated", c[1]);
+        out.put("keptLocal", c[2]);
+        out.put("unchanged", c[3]);
+        out.put("conflicts", conflicts);
+        return out;
+    }
+
+    private List<NoteNode> mergeList(List<NoteNode> local, List<NoteNode> remote, int[] c, List<String> conflicts) {
+        Map<String, NoteNode> localById = new HashMap<>();
+        for (NoteNode n : local) {
+            if (n != null && n.id != null) {
+                localById.put(n.id, n);
+            }
+        }
+        for (NoteNode rn : remote) {
+            if (rn == null || rn.id == null || rn.id.isEmpty()) {
+                continue;
+            }
+            if (rn.type == null || !TYPES.contains(rn.type)) {
+                continue;
+            }
+            if (rn.children == null) {
+                rn.children = new ArrayList<>();
+            }
+            NoteNode ln = localById.get(rn.id);
+            if (ln == null) {
+                local.add(copyNote(rn));
+                c[0] += countNotes(rn);
+                continue;
+            }
+            boolean bothFolders = "folder".equals(ln.type) && "folder".equals(rn.type);
+            if (bothFolders) {
+                if (ln.children == null) {
+                    ln.children = new ArrayList<>();
+                }
+                int beforeAdded = c[0];
+                int beforeUpdated = c[1];
+                mergeList(ln.children, rn.children, c, conflicts);
+                boolean childChanged = c[0] > beforeAdded || c[1] > beforeUpdated;
+                boolean metaDiff = !Objects.equals(ln.name, rn.name) || ln.pinned != rn.pinned;
+                if (rn.updated > ln.updated) {
+                    ln.name = rn.name;
+                    ln.pinned = rn.pinned;
+                    ln.updated = rn.updated;
+                    if (metaDiff) {
+                        c[1]++;
+                    } else if (!childChanged) {
+                        c[3]++;
+                    }
+                } else if (metaDiff) {
+                    c[2]++;
+                    conflicts.add(ln.name == null ? "未命名文件夹" : ln.name);
+                } else if (!childChanged) {
+                    c[3]++;
+                }
+            } else {
+                boolean diff = !Objects.equals(ln.type, rn.type) || !Objects.equals(ln.name, rn.name)
+                        || !Objects.equals(ln.content, rn.content) || ln.pinned != rn.pinned
+                        || !sameCells(ln.cells, rn.cells);
+                if (rn.updated > ln.updated) {
+                    ln.type = rn.type;
+                    ln.name = rn.name;
+                    ln.content = rn.content == null ? "" : rn.content;
+                    ln.pinned = rn.pinned;
+                    ln.cells = rn.cells == null ? new LinkedHashMap<>() : new LinkedHashMap<>(rn.cells);
+                    ln.updated = rn.updated;
+                    ln.children = new ArrayList<>();
+                    if (diff) {
+                        c[1]++;
+                    } else {
+                        c[3]++;
+                    }
+                } else if (diff) {
+                    c[2]++;
+                    conflicts.add(ln.name == null ? "未命名" : ln.name);
+                } else {
+                    c[3]++;
+                }
+            }
+        }
+        return local;
+    }
+
+    private static boolean sameCells(Map<String, String> a, Map<String, String> b) {
+        Map<String, String> ma = a == null ? new LinkedHashMap<>() : a;
+        Map<String, String> mb = b == null ? new LinkedHashMap<>() : b;
+        if (ma.size() != mb.size()) {
+            return false;
+        }
+        for (Map.Entry<String, String> e : ma.entrySet()) {
+            if (!Objects.equals(e.getValue(), mb.get(e.getKey()))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static int countNotes(NoteNode n) {
+        int n1 = 1;
+        if (n.children != null) {
+            for (NoteNode ch : n.children) {
+                n1 += countNotes(ch);
+            }
+        }
+        return n1;
+    }
+
+    private static NoteNode copyNote(NoteNode n) {
+        NoteNode c = new NoteNode();
+        c.id = n.id;
+        c.type = n.type;
+        c.name = n.name;
+        c.content = n.content == null ? "" : n.content;
+        c.pinned = n.pinned;
+        c.expanded = n.expanded;
+        c.updated = n.updated;
+        c.cells = n.cells == null ? new LinkedHashMap<>() : new LinkedHashMap<>(n.cells);
+        c.children = new ArrayList<>();
+        if (n.children != null) {
+            for (NoteNode ch : n.children) {
+                c.children.add(copyNote(ch));
+            }
+        }
+        return c;
     }
 
     private void persist() {

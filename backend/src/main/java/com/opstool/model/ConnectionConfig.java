@@ -14,4 +14,5 @@ public class ConnectionConfig {
     public String database = ""; // MySQL default schema / Redis db index
     public String sshTunnelId = ""; // optional jump host (SSH connection id)
     public long createdAt;
+    public long updatedAt;
 }

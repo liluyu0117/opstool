@@ -17,7 +17,10 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -67,6 +70,7 @@ public class ConnectionStore {
         ConnectionConfig c = new ConnectionConfig();
         c.id = UUID.randomUUID().toString();
         c.createdAt = System.currentTimeMillis();
+        c.updatedAt = c.createdAt;
         apply(c, in, true);
         connections.add(c);
         persist();
@@ -79,6 +83,7 @@ public class ConnectionStore {
             throw new ApiException("连接不存在");
         }
         apply(c, in, false);
+        c.updatedAt = System.currentTimeMillis();
         persist();
         return c;
     }
@@ -178,6 +183,167 @@ public class ConnectionStore {
         } catch (Exception e) {
             throw new IllegalStateException("Failed to save connections file: " + e.getMessage(), e);
         }
+    }
+
+    /** Snapshot for cloud sync: includes encrypted-credential key so another device can re-encrypt passwords. */
+    public synchronized Map<String, Object> snapshotForSync() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        String key = "";
+        try {
+            Path kf = dir.resolve("secret.key");
+            if (Files.exists(kf)) {
+                key = Files.readString(kf, StandardCharsets.UTF_8).trim();
+            }
+        } catch (Exception ignore) {
+            // keep empty
+        }
+        out.put("key", key);
+        out.put("connections", mapper.convertValue(connections, new TypeReference<List<Map<String, Object>>>() {}));
+        return out;
+    }
+
+    /**
+     * Merge cloud connections into local ones (never deletes local-only connections).
+     * Same id: newer updatedAt wins; local newer keeps local (but fills missing password); equal timestamp keeps local.
+     * Remote passwords are re-encrypted with this device's local key.
+     */
+    public synchronized Map<String, Object> mergeFromRemote(Map<String, Object> payload) {
+        int added = 0;
+        int updated = 0;
+        int keptLocal = 0;
+        int unchanged = 0;
+        int warnings = 0;
+        List<String> conflicts = new ArrayList<>();
+        List<ConnectionConfig> remote = new ArrayList<>();
+        String remoteKey = "";
+        try {
+            if (payload != null && payload.get("connections") instanceof List<?> list) {
+                for (Object o : list) {
+                    remote.add(mapper.convertValue(o, ConnectionConfig.class));
+                }
+                remoteKey = payload.get("key") == null ? "" : String.valueOf(payload.get("key"));
+            }
+        } catch (Exception e) {
+            throw new ApiException("云盘连接数据格式错误: " + e.getMessage());
+        }
+        CryptoUtil remoteCrypto = CryptoUtil.fromBase64(remoteKey);
+        for (ConnectionConfig r : remote) {
+            if (r == null || isBlank(r.id) || r.type == null || !TYPES.contains(r.type.toUpperCase())) {
+                continue;
+            }
+            r.type = r.type.toUpperCase();
+            String pwdEnc = r.passwordEnc == null ? "" : r.passwordEnc;
+            boolean pwdUsable = true;
+            String remotePlain = "";
+            if (!pwdEnc.isEmpty()) {
+                if (remoteCrypto != null) {
+                    try {
+                        remotePlain = remoteCrypto.decrypt(pwdEnc);
+                        pwdEnc = crypto.encrypt(remotePlain);
+                    } catch (Exception e) {
+                        pwdUsable = false;
+                        warnings++;
+                    }
+                } else {
+                    pwdUsable = false;
+                    warnings++;
+                }
+            }
+            if (isBlank(r.name) || isBlank(r.host)) {
+                continue;
+            }
+            long rTime = Math.max(r.updatedAt > 0 ? r.updatedAt : 0L, r.createdAt);
+            ConnectionConfig l = get(r.id);
+            if (l == null) {
+                ConnectionConfig n = new ConnectionConfig();
+                n.id = r.id;
+                n.name = r.name.trim();
+                n.type = r.type;
+                n.host = r.host.trim();
+                n.port = r.port > 0 ? r.port : defaultPort(r.type);
+                n.username = r.username == null ? "" : r.username.trim();
+                n.passwordEnc = pwdUsable ? pwdEnc : "";
+                n.database = r.database == null ? "" : r.database.trim();
+                n.sshTunnelId = r.sshTunnelId == null ? "" : r.sshTunnelId.trim();
+                n.createdAt = r.createdAt > 0 ? r.createdAt : System.currentTimeMillis();
+                n.updatedAt = rTime;
+                connections.add(n);
+                added++;
+                continue;
+            }
+            long lTime = Math.max(l.updatedAt > 0 ? l.updatedAt : 0L, l.createdAt);
+            // compare passwords by plaintext (AES-GCM re-encryption always changes the ciphertext)
+            boolean pwdDiffers = false;
+            if (pwdUsable) {
+                String lp = l.passwordEnc == null ? "" : l.passwordEnc;
+                String lPlain;
+                try {
+                    lPlain = crypto.decrypt(lp);
+                } catch (Exception ex) {
+                    lPlain = null;
+                }
+                if (lPlain == null) {
+                    pwdDiffers = !pwdEnc.isEmpty();
+                } else {
+                    pwdDiffers = !Objects.equals(lPlain, remotePlain);
+                }
+            }
+            boolean differs = differs(l, r, pwdDiffers);
+            if (rTime > lTime) {
+                String keepPwd = l.passwordEnc;
+                l.name = r.name.trim();
+                l.type = r.type;
+                l.host = r.host.trim();
+                l.port = r.port > 0 ? r.port : l.port;
+                l.username = r.username == null ? "" : r.username.trim();
+                l.database = r.database == null ? "" : r.database.trim();
+                l.sshTunnelId = r.sshTunnelId == null ? "" : r.sshTunnelId.trim();
+                l.passwordEnc = pwdUsable ? pwdEnc : (keepPwd == null ? "" : keepPwd);
+                l.updatedAt = rTime;
+                updated++;
+            } else if (rTime < lTime) {
+                if ((l.passwordEnc == null || l.passwordEnc.isEmpty()) && pwdUsable && !pwdEnc.isEmpty()) {
+                    l.passwordEnc = pwdEnc;
+                    l.updatedAt = System.currentTimeMillis();
+                    updated++;
+                } else if (differs) {
+                    keptLocal++;
+                    conflicts.add(l.name);
+                } else {
+                    unchanged++;
+                }
+            } else {
+                if (differs) {
+                    keptLocal++;
+                    conflicts.add(l.name);
+                } else {
+                    unchanged++;
+                }
+            }
+        }
+        if (added + updated > 0) {
+            persist();
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("added", added);
+        out.put("updated", updated);
+        out.put("keptLocal", keptLocal);
+        out.put("unchanged", unchanged);
+        out.put("conflicts", conflicts);
+        out.put("warnings", warnings);
+        return out;
+    }
+
+    private static boolean differs(ConnectionConfig l, ConnectionConfig r, boolean pwdDiffers) {
+        if (!Objects.equals(l.name, r.name == null ? "" : r.name.trim())) return true;
+        if (!Objects.equals(l.type, r.type)) return true;
+        if (!Objects.equals(l.host, r.host == null ? "" : r.host.trim())) return true;
+        if (l.port != r.port) return true;
+        if (!Objects.equals(l.username == null ? "" : l.username, r.username == null ? "" : r.username.trim())) return true;
+        if (!Objects.equals(l.database == null ? "" : l.database, r.database == null ? "" : r.database.trim())) return true;
+        if (!Objects.equals(l.sshTunnelId == null ? "" : l.sshTunnelId, r.sshTunnelId == null ? "" : r.sshTunnelId.trim())) return true;
+        if (pwdDiffers) return true;
+        return false;
     }
 
     public synchronized List<ConnectionView> listViews() {
