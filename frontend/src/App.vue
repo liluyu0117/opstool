@@ -5,6 +5,7 @@ import { ui, toast, answerAsk } from './ui.js'
 import HomeView from './views/HomeView.vue'
 import DevView from './views/DevView.vue'
 import OpsView from './views/OpsView.vue'
+import TestView from './views/TestView.vue'
 import ToolsView from './views/ToolsView.vue'
 import SettingsView from './views/SettingsView.vue'
 import NewConnWizard from './components/NewConnWizard.vue'
@@ -14,12 +15,13 @@ import ShareCenterModal from './components/ShareCenterModal.vue'
 import DockerModal from './components/DockerModal.vue'
 import NoteModal from './components/NoteModal.vue'
 
-const views = { home: HomeView, dev: DevView, ops: OpsView, tools: ToolsView, settings: SettingsView }
+const views = { home: HomeView, dev: DevView, ops: OpsView, test: TestView, tools: ToolsView, settings: SettingsView }
 const currentView = computed(() => views[store.page] || HomeView)
 const navs = [
   { key: 'home', label: '首页' },
   { key: 'dev', label: '开发' },
   { key: 'ops', label: '运维' },
+  { key: 'test', label: '测试' },
   { key: 'tools', label: '工具箱' },
   { key: 'settings', label: '设置' }
 ]
