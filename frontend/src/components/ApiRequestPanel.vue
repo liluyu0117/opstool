@@ -113,12 +113,6 @@ function toggleGroupCollapsed(name) {
   else collapsedGroups.value.push(name)
   persistCollapsed()
 }
-const allGroupsCollapsed = computed(() => saved.groups.length > 0 && saved.groups.every((g) => collapsedGroups.value.includes(g)))
-function toggleAllGroups() {
-  if (allGroupsCollapsed.value) collapsedGroups.value = []
-  else collapsedGroups.value = [...saved.groups]
-  persistCollapsed()
-}
 const reqTab = ref('params')
 const respTab = ref('body')
 const respView = ref('tree')
@@ -520,23 +514,6 @@ function folderMoreMenu(ev, g) {
   }
   openCtx(ev, items, rect ? { anchorRect: rect } : {})
 }
-function rootPlusMenu(ev) {
-  const rect = ev.currentTarget ? ev.currentTarget.getBoundingClientRect() : null
-  openCtx(ev, [
-    { label: '新建接口', icon: '＋', action: () => newRequestInGroup('默认') },
-    { label: '新建目录…', icon: '📁', action: () => promptNewGroup() }
-  ], rect ? { anchorRect: rect } : {})
-}
-function rootMoreMenu(ev) {
-  const rect = ev.currentTarget ? ev.currentTarget.getBoundingClientRect() : null
-  openCtx(ev, [
-    { label: allGroupsCollapsed.value ? '展开全部目录' : '折叠全部目录', icon: '▾', action: () => toggleAllGroups() },
-    { label: '刷新接口列表', icon: '⟳', action: () => loadSaved().then(() => toast('已刷新接口列表', 'success')).catch(() => {}) },
-    { sep: true },
-    { label: '新建接口', icon: '＋', action: () => newRequestInGroup('默认') },
-    { label: '新建目录…', icon: '📁', action: () => promptNewGroup() }
-  ], rect ? { anchorRect: rect } : {})
-}
 async function promptNewGroup() {
   const name = await askText('新建目录', '', '目录名称，如 用户中心 / 订单')
   const n = String(name || '').trim()
@@ -865,50 +842,38 @@ function copyVal(v, label) {
       <template v-if="sideTab === 'saved'">
         <div class="api-side-list api-saved-scroll api-tree" @contextmenu.prevent="savedAreaCtx($event)">
           <div v-if="!savedTree.length" class="lp-empty">没有匹配的接口</div>
-          <template v-else>
-            <div class="api-tree-root" title="点击折叠 / 展开全部目录" @click="toggleAllGroups" @contextmenu.prevent.stop="savedAreaCtx($event)">
-              <span class="api-tree-caret">{{ allGroupsCollapsed ? '▸' : '▾' }}</span>
-              <span class="api-tree-root-ico">▤</span>
-              <span class="api-tree-root-name">全部接口</span>
-              <span class="cg-count">{{ saved.items.length }}</span>
+          <div v-for="g in savedTree" :key="g.name" class="api-tree-folder">
+            <div
+              class="api-folder-head"
+              :title="'点击折叠 / 展开目录，右键管理目录'"
+              @click="toggleGroupCollapsed(g.name)"
+              @contextmenu.prevent.stop="folderCtx($event, g)"
+            >
+              <span class="api-tree-caret">{{ isGroupCollapsed(g.name) ? '▸' : '▾' }}</span>
+              <span class="api-folder-ico">{{ isGroupCollapsed(g.name) ? '📁' : '📂' }}</span>
+              <span class="api-folder-name">{{ g.name }}</span>
+              <span class="cg-count">{{ g.items.length }}</span>
               <span class="api-folder-actions">
-                <button class="api-fa-btn fa-plus" title="新建接口 / 新建目录" @click.stop="rootPlusMenu($event)">＋</button>
-                <button class="api-fa-btn fa-more" title="更多操作" @click.stop="rootMoreMenu($event)">⋯</button>
+                <button class="api-fa-btn fa-plus" title="新建接口 / 新建目录" @click.stop="folderPlusMenu($event, g)">＋</button>
+                <button class="api-fa-btn fa-more" title="更多操作" @click.stop="folderMoreMenu($event, g)">⋯</button>
               </span>
             </div>
-            <div v-for="g in savedTree" :key="g.name" class="api-tree-folder">
+            <div v-if="!isGroupCollapsed(g.name)" class="api-tree-children">
               <div
-                class="api-folder-head"
-                :title="'点击折叠 / 展开目录，右键管理目录'"
-                @click="toggleGroupCollapsed(g.name)"
-                @contextmenu.prevent.stop="folderCtx($event, g)"
+                v-for="it in g.items"
+                :key="it.id"
+                class="api-tree-item"
+                :class="{ active: req.id === it.id }"
+                :title="((it.request && it.request.method) || 'GET') + ' ' + it.name + '\n' + ((it.request && it.request.url) || '')"
+                @click="openSavedItem(it)"
+                @contextmenu.prevent.stop="savedCtx($event, it)"
               >
-                <span class="api-tree-caret">{{ isGroupCollapsed(g.name) ? '▸' : '▾' }}</span>
-                <span class="api-folder-ico">{{ isGroupCollapsed(g.name) ? '📁' : '📂' }}</span>
-                <span class="api-folder-name">{{ g.name }}</span>
-                <span class="cg-count">{{ g.items.length }}</span>
-                <span class="api-folder-actions">
-                  <button class="api-fa-btn fa-plus" title="新建接口 / 新建目录" @click.stop="folderPlusMenu($event, g)">＋</button>
-                  <button class="api-fa-btn fa-more" title="更多操作" @click.stop="folderMoreMenu($event, g)">⋯</button>
-                </span>
+                <span class="cap-method" :class="'m-' + String((it.request && it.request.method) || 'get').toLowerCase()">{{ (it.request && it.request.method) || 'GET' }}</span>
+                <span class="api-tree-item-name">{{ it.name }}</span>
               </div>
-              <div v-if="!isGroupCollapsed(g.name)" class="api-tree-children">
-                <div
-                  v-for="it in g.items"
-                  :key="it.id"
-                  class="api-tree-item"
-                  :class="{ active: req.id === it.id }"
-                  :title="((it.request && it.request.method) || 'GET') + ' ' + it.name + '\n' + ((it.request && it.request.url) || '')"
-                  @click="openSavedItem(it)"
-                  @contextmenu.prevent.stop="savedCtx($event, it)"
-                >
-                  <span class="cap-method" :class="'m-' + String((it.request && it.request.method) || 'get').toLowerCase()">{{ (it.request && it.request.method) || 'GET' }}</span>
-                  <span class="api-tree-item-name">{{ it.name }}</span>
-                </div>
-                <div v-if="!g.items.length" class="api-tree-empty">{{ sideQ.trim() ? '没有匹配的接口' : '空目录 · 点击目录右侧 ＋ 或右键新建接口' }}</div>
-              </div>
+              <div v-if="!g.items.length" class="api-tree-empty">{{ sideQ.trim() ? '没有匹配的接口' : '空目录 · 点击目录右侧 ＋ 或右键新建接口' }}</div>
             </div>
-          </template>
+          </div>
         </div>
       </template>
       <template v-else>
