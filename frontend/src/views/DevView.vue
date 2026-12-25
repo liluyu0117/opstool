@@ -15,6 +15,16 @@ import { sqlAudit, loadSqlAudit, clearSqlAudit, auditSourceOptions, filterAuditI
 const listW = usePanelWidth('dev-list', 300, 220, 600)
 const auditW = usePanelWidth('sql-audit-side', 340, 180, 640)
 
+// audit sidebar can be folded into a slim icon rail (like 云笔记 toolbox) to give the workbench room
+const AUDIT_COLLAPSED_KEY = 'ops_audit_collapsed'
+const auditCollapsed = ref((() => {
+  try { return localStorage.getItem(AUDIT_COLLAPSED_KEY) === '1' } catch (e) { return false }
+})())
+function setAuditCollapsed(v) {
+  auditCollapsed.value = !!v
+  try { localStorage.setItem(AUDIT_COLLAPSED_KEY, v ? '1' : '0') } catch (e) { /* ignore */ }
+}
+
 const connecting = ref(false)
 
 const dbConns = computed(() => store.connections.filter((c) => c.type === 'MYSQL' || c.type === 'REDIS'))
@@ -349,10 +359,20 @@ onMounted(async () => {
       </template>
 
       <template v-else-if="store.devLeftTab === 'audit'">
+        <aside v-if="auditCollapsed" class="list-panel audit-rail" title="展开 SQL 审计侧边栏" @click="setAuditCollapsed(false)">
+          <button class="audit-rail-btn" title="展开 SQL 审计侧边栏" @click.stop="setAuditCollapsed(false)">»</button>
+          <span class="audit-rail-ico">▤</span>
+          <span class="audit-rail-label">SQL 审计</span>
+          <span v-if="sqlAudit.total" class="audit-rail-count">{{ sqlAudit.total > 99 ? '99+' : sqlAudit.total }}</span>
+        </aside>
+        <template v-else>
         <aside class="list-panel audit-side" :style="{ width: auditW + 'px' }">
           <div class="lp-head">
             <div class="lp-title">SQL 审计 <span class="count">{{ auditFiltered.length }}</span></div>
-            <button class="btn btn-sm" :disabled="sqlAudit.loading" title="刷新审计记录" @click="loadSqlAudit()">{{ sqlAudit.loading ? '刷新中…' : '刷新' }}</button>
+            <div class="lp-head-actions">
+              <button class="btn btn-ghost btn-sm icon-only" title="收起审计侧边栏（折叠为图标栏，给工作台腾出空间）" @click="setAuditCollapsed(true)">«</button>
+              <button class="btn btn-sm" :disabled="sqlAudit.loading" title="刷新审计记录" @click="loadSqlAudit()">{{ sqlAudit.loading ? '刷新中…' : '刷新' }}</button>
+            </div>
           </div>
           <div class="lp-search">
             <input v-model="sqlAudit.q" class="input" placeholder="搜索 SQL / 连接 / 数据库 / 来源" />
@@ -408,6 +428,7 @@ onMounted(async () => {
           </div>
         </aside>
         <PanelResizer v-model="auditW" :min="180" :max="640" :default-width="340" />
+        </template>
       </template>
 
       <section class="main-panel">
