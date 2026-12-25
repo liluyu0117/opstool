@@ -189,14 +189,13 @@ onBeforeUnmount(() => {
 const savedTree = computed(() => {
   const q = sideQ.value.trim().toLowerCase()
   const allItems = saved.items || []
-  if (!allItems.length && saved.groups.length <= 1 && !q) return []
   const match = (it) => {
     if (!q) return true
     const r = it.request || {}
     return [it.name, it.group, (it.tags || []).join(' '), r.url, r.method].join(' ').toLowerCase().includes(q)
   }
   const filtered = allItems.filter(match)
-  const names = [...saved.groups]
+  const names = saved.groups.length ? [...saved.groups] : ['默认']
   const tree = names.map((g) => ({ name: g, custom: g !== '默认', items: filtered.filter((it) => (it.group || '默认') === g) }))
   const def = tree.find((g) => g.name === '默认')
   for (const it of filtered) {
@@ -499,6 +498,44 @@ function folderCtx(ev, g) {
     items.push({ label: '删除目录', icon: '✕', cls: 'danger', action: () => removeGroupPrompt(g) })
   }
   openCtx(ev, items)
+}
+function folderPlusMenu(ev, g) {
+  const rect = ev.currentTarget ? ev.currentTarget.getBoundingClientRect() : null
+  openCtx(ev, [
+    { label: '新建接口', icon: '＋', action: () => newRequestInGroup(g.name) },
+    { label: '新建目录…', icon: '📁', action: () => promptNewGroup() }
+  ], rect ? { anchorRect: rect } : {})
+}
+function folderMoreMenu(ev, g) {
+  const rect = ev.currentTarget ? ev.currentTarget.getBoundingClientRect() : null
+  const items = [
+    { label: '在此目录新建接口', icon: '＋', action: () => newRequestInGroup(g.name) },
+    { label: '新建目录…', icon: '📁', action: () => promptNewGroup() },
+    { label: '刷新接口列表', icon: '⟳', action: () => loadSaved().then(() => toast('已刷新接口列表', 'success')).catch(() => {}) }
+  ]
+  if (g.custom) {
+    items.push({ sep: true })
+    items.push({ label: '重命名目录…', icon: '✎', action: () => renameGroupPrompt(g) })
+    items.push({ label: '删除目录', icon: '✕', cls: 'danger', action: () => removeGroupPrompt(g) })
+  }
+  openCtx(ev, items, rect ? { anchorRect: rect } : {})
+}
+function rootPlusMenu(ev) {
+  const rect = ev.currentTarget ? ev.currentTarget.getBoundingClientRect() : null
+  openCtx(ev, [
+    { label: '新建接口', icon: '＋', action: () => newRequestInGroup('默认') },
+    { label: '新建目录…', icon: '📁', action: () => promptNewGroup() }
+  ], rect ? { anchorRect: rect } : {})
+}
+function rootMoreMenu(ev) {
+  const rect = ev.currentTarget ? ev.currentTarget.getBoundingClientRect() : null
+  openCtx(ev, [
+    { label: allGroupsCollapsed.value ? '展开全部目录' : '折叠全部目录', icon: '▾', action: () => toggleAllGroups() },
+    { label: '刷新接口列表', icon: '⟳', action: () => loadSaved().then(() => toast('已刷新接口列表', 'success')).catch(() => {}) },
+    { sep: true },
+    { label: '新建接口', icon: '＋', action: () => newRequestInGroup('默认') },
+    { label: '新建目录…', icon: '📁', action: () => promptNewGroup() }
+  ], rect ? { anchorRect: rect } : {})
 }
 async function promptNewGroup() {
   const name = await askText('新建目录', '', '目录名称，如 用户中心 / 订单')
@@ -827,13 +864,17 @@ function copyVal(v, label) {
       </div>
       <template v-if="sideTab === 'saved'">
         <div class="api-side-list api-saved-scroll api-tree" @contextmenu.prevent="savedAreaCtx($event)">
-          <div v-if="!savedTree.length" class="lp-empty">{{ sideQ.trim() ? '没有匹配的接口' : '还没有保存的接口，发送请求后可点击「保存」；右键可新建目录 / 接口' }}</div>
+          <div v-if="!savedTree.length" class="lp-empty">没有匹配的接口</div>
           <template v-else>
             <div class="api-tree-root" title="点击折叠 / 展开全部目录" @click="toggleAllGroups" @contextmenu.prevent.stop="savedAreaCtx($event)">
               <span class="api-tree-caret">{{ allGroupsCollapsed ? '▸' : '▾' }}</span>
               <span class="api-tree-root-ico">▤</span>
               <span class="api-tree-root-name">全部接口</span>
               <span class="cg-count">{{ saved.items.length }}</span>
+              <span class="api-folder-actions">
+                <button class="api-fa-btn fa-plus" title="新建接口 / 新建目录" @click.stop="rootPlusMenu($event)">＋</button>
+                <button class="api-fa-btn fa-more" title="更多操作" @click.stop="rootMoreMenu($event)">⋯</button>
+              </span>
             </div>
             <div v-for="g in savedTree" :key="g.name" class="api-tree-folder">
               <div
@@ -846,6 +887,10 @@ function copyVal(v, label) {
                 <span class="api-folder-ico">{{ isGroupCollapsed(g.name) ? '📁' : '📂' }}</span>
                 <span class="api-folder-name">{{ g.name }}</span>
                 <span class="cg-count">{{ g.items.length }}</span>
+                <span class="api-folder-actions">
+                  <button class="api-fa-btn fa-plus" title="新建接口 / 新建目录" @click.stop="folderPlusMenu($event, g)">＋</button>
+                  <button class="api-fa-btn fa-more" title="更多操作" @click.stop="folderMoreMenu($event, g)">⋯</button>
+                </span>
               </div>
               <div v-if="!isGroupCollapsed(g.name)" class="api-tree-children">
                 <div
@@ -860,7 +905,7 @@ function copyVal(v, label) {
                   <span class="cap-method" :class="'m-' + String((it.request && it.request.method) || 'get').toLowerCase()">{{ (it.request && it.request.method) || 'GET' }}</span>
                   <span class="api-tree-item-name">{{ it.name }}</span>
                 </div>
-                <div v-if="!g.items.length" class="api-tree-empty">{{ sideQ.trim() ? '没有匹配的接口' : '空目录 · 右键可新建接口' }}</div>
+                <div v-if="!g.items.length" class="api-tree-empty">{{ sideQ.trim() ? '没有匹配的接口' : '空目录 · 点击目录右侧 ＋ 或右键新建接口' }}</div>
               </div>
             </div>
           </template>
