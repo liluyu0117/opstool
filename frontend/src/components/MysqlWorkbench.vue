@@ -1702,9 +1702,145 @@ function batchMenuItems(tab) {
     { label: '统一修改为…', icon: '✎', disabled: !editable, action: () => promptBatchValue(tab) },
     { label: '设置为 NULL', icon: '⊘', disabled: !editable, action: () => applyBatchToCells(tab, 'null') },
     { label: '设置为空字符串', icon: '∅', disabled: !editable, action: () => applyBatchToCells(tab, 'empty') },
-    { label: '生成 UUID', icon: '#', disabled: !editable, action: () => applyBatchToCells(tab, 'uuid') }
+    { label: '生成 UUID', icon: '#', disabled: !editable, action: () => applyBatchToCells(tab, 'uuid') },
+    { sep: true },
+    { label: '复制所选单元格', icon: '⧉', action: () => copySelection(tab) }
   ]
   return items
+}
+
+function cellClipText(tab, r, c) {
+  const v = effectiveRowValue(tab, r, c)
+  return v === null || v === undefined ? '' : String(v)
+}
+
+function writeClipboard(text, msg) {
+  const t = text == null ? '' : String(text)
+  const fallback = () => {
+    try {
+      const ta = document.createElement('textarea')
+      ta.value = t
+      ta.style.position = 'fixed'
+      ta.style.left = '-9999px'
+      ta.style.top = '0'
+      document.body.appendChild(ta)
+      ta.focus()
+      ta.select()
+      const ok = document.execCommand('copy')
+      document.body.removeChild(ta)
+      if (ok) toast(msg, 'success')
+      else toast('复制失败：无法访问剪贴板', 'error')
+    } catch (e) {
+      toast('复制失败：' + (e.message || e), 'error')
+    }
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(t).then(() => toast(msg, 'success')).catch(fallback)
+  } else {
+    fallback()
+  }
+}
+
+function copySelection(tab) {
+  if (!tab || !tab.data) return
+  const rows = tab.data.rows.length
+  const cols = tab.data.columns.length
+  if (tab.colSel) {
+    const c1 = Math.max(0, Math.min(tab.colSel.c1, tab.colSel.c2))
+    const c2 = Math.min(cols - 1, Math.max(tab.colSel.c1, tab.colSel.c2))
+    if (!rows) { toast('没有可复制的数据', 'info'); return }
+    const lines = []
+    for (let r = 0; r < rows; r++) {
+      const line = []
+      for (let c = c1; c <= c2; c++) line.push(cellClipText(tab, r, c))
+      lines.push(line.join('\t'))
+    }
+    writeClipboard(lines.join('\n'), `已复制 ${c2 - c1 + 1} 列 · ${rows} 行（制表符分隔）`)
+    return
+  }
+  if (tab.cellSel) {
+    const cs = tab.cellSel
+    const lines = []
+    let total = 0
+    for (let r = Math.max(0, cs.r1); r <= Math.min(rows - 1, cs.r2); r++) {
+      const line = []
+      for (let c = Math.max(0, cs.c1); c <= Math.min(cols - 1, cs.c2); c++) {
+        line.push(cellClipText(tab, r, c))
+        total++
+      }
+      lines.push(line.join('\t'))
+    }
+    if (!total) { toast('没有可复制的数据', 'info'); return }
+    writeClipboard(lines.join('\n'), `已复制 ${total} 个单元格（制表符分隔）`)
+    return
+  }
+  const idxs = selectedIdx(tab)
+  if (idxs.length) {
+    const text = idxs.map((ri) => Array.from({ length: cols }, (_, ci) => cellClipText(tab, ri, ci)).join('\t')).join('\n')
+    writeClipboard(text, `已复制 ${idxs.length} 行（制表符分隔）`)
+    return
+  }
+  if (tab.selCell && tab.data.rows[tab.selCell.r]) {
+    writeClipboard(cellClipText(tab, tab.selCell.r, tab.selCell.c), '已复制单元格')
+    return
+  }
+  toast('请先选择要复制的单元格或列', 'info')
+}
+
+function parseClipboardMatrix(txt) {
+  const raw = String(txt || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+  if (!raw) return []
+  let lines = raw.split('\n')
+  if (lines.length && lines[lines.length - 1] === '') lines = lines.slice(0, -1)
+  return lines.map((l) => l.split('\t'))
+}
+
+async function pasteSelection(tab) {
+  if (!tab || !tab.editable) {
+    toast('当前对象不支持编辑', 'info')
+    return
+  }
+  let txt = ''
+  try {
+    if (navigator.clipboard && navigator.clipboard.readText) txt = await navigator.clipboard.readText()
+  } catch (e) {
+    toast('无法读取剪贴板：请允许剪贴板访问后重试', 'error')
+    return
+  }
+  const matrix = parseClipboardMatrix(txt)
+  if (!matrix.length) {
+    toast('剪贴板没有可粘贴的文本', 'info')
+    return
+  }
+  const rows = tab.data.rows.length
+  const cols = tab.data.columns.length
+  let r0 = 0
+  let c0 = 0
+  if (tab.colSel) {
+    r0 = 0
+    c0 = Math.min(tab.colSel.c1, tab.colSel.c2)
+  } else if (tab.cellSel) {
+    r0 = tab.cellSel.r1
+    c0 = tab.cellSel.c1
+  } else if (tab.selCell) {
+    r0 = tab.selCell.r
+    c0 = tab.selCell.c
+  }
+  let n = 0
+  for (let i = 0; i < matrix.length; i++) {
+    const r = r0 + i
+    if (r >= rows) break
+    if (tab.deleted[r]) continue
+    const line = matrix[i]
+    for (let j = 0; j < line.length; j++) {
+      const c = c0 + j
+      if (c >= cols) break
+      setCellValue(tab, r, c, line[j])
+      n++
+    }
+  }
+  if (n) toast(`已粘贴 ${n} 个单元格（未保存，点击底部「保存」提交）`, 'success')
+  else toast('没有可粘贴到的单元格（超出范围或已标记删除）', 'info')
 }
 
 function headerCtx(ev, tab, ci) {
@@ -1803,6 +1939,19 @@ function onWinKeydown(e) {
 function onGridKeydown(tab, ev) {
   if (!tab || !tab.data || !tab.data.rows.length || tab.editing) return
   if (ev.target && ev.target.closest && ev.target.closest('input, textarea, select')) return
+  if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey) {
+    const k = (ev.key || '').toLowerCase()
+    if (k === 'c') {
+      ev.preventDefault()
+      copySelection(tab)
+      return
+    }
+    if (k === 'v') {
+      ev.preventDefault()
+      pasteSelection(tab)
+      return
+    }
+  }
   const rows = tab.data.rows.length
   const cols = tab.data.columns.length
   const sc = tab.selCell || { r: 0, c: 0 }
@@ -2056,7 +2205,9 @@ function tableRowCtx(ev, tab, ri, ci) {
   }
   items.push(
     { sep: true },
-    { label: '复制' + (n > 1 ? `（${n} 行）` : ''), icon: '⧉', action: () => copySelectedRows(tab) }
+    batchMode
+      ? { label: `复制所选单元格（${pickedCellCount(tab)} 个）`, icon: '⧉', action: () => copySelection(tab) }
+      : { label: '复制' + (n > 1 ? `（${n} 行）` : ''), icon: '⧉', action: () => copySelectedRows(tab) }
   )
   if (hasCell) {
     items.push({ label: '复制字段名称', icon: '⚑', action: () => copyRaw(tab.data.columns[ci].label, '已复制字段名称：' + tab.data.columns[ci].label) })
@@ -2833,7 +2984,7 @@ onBeforeUnmount(() => {
               <span v-if="!activeTable.editable" class="hint" style="color: var(--warn)">{{ activeTable.editableReason || '当前对象不支持行内编辑' }}</span>
               <span v-else-if="hasChanges(activeTable)" class="hint" style="color: var(--accent)">有未保存的修改，点击「保存更改」提交</span>
               <span v-else-if="!activeTable.primaryKeys.length" class="hint" style="color: var(--warn)" title="无主键表按全部字段匹配行，重复行只会影响其中 1 条">无主键表：可编辑，按全部字段匹配行（每行最多影响 1 条）</span>
-              <span v-else class="hint">拖动 / Shift 选择多个单元格，点击列头选整列，右键统一修改；拖动行号多选行；双击编辑</span>
+              <span v-else class="hint">拖动 / Shift 选择多个单元格，点击列头选整列，右键统一修改，Ctrl+C / Ctrl+V 复制粘贴；拖动行号多选行；双击编辑</span>
             </div>
             <div class="tt-right">
               <button class="btn btn-sm icon-only" title="导出 CSV" @click="exportTableCsv(activeTable)"><Icon name="csv" /></button>
