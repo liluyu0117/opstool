@@ -36,8 +36,10 @@ public class ConnectionStore {
     private final ObjectMapper mapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
     private final Path dir = AppPaths.dataDir();
     private final Path file = dir.resolve("connections.json");
+    private final Path groupFile = dir.resolve("connection_groups.json");
     private final CryptoUtil crypto = new CryptoUtil(dir.resolve("secret.key"));
     private final List<ConnectionConfig> connections = new ArrayList<>();
+    private final List<Map<String, Object>> groups = new ArrayList<>();
 
     @PostConstruct
     public synchronized void load() {
@@ -48,9 +50,159 @@ public class ConnectionStore {
                         new TypeReference<List<ConnectionConfig>>() {});
                 connections.clear();
                 connections.addAll(loaded);
+                for (ConnectionConfig c : connections) {
+                    if (c.groupId == null) {
+                        c.groupId = "";
+                    }
+                }
             }
         } catch (Exception e) {
             throw new IllegalStateException("Failed to read connections file: " + e.getMessage(), e);
+        }
+        try {
+            if (Files.exists(groupFile)) {
+                List<Map<String, Object>> loadedGroups = mapper.readValue(
+                        Files.readString(groupFile, StandardCharsets.UTF_8),
+                        new TypeReference<List<Map<String, Object>>>() {});
+                groups.clear();
+                for (Map<String, Object> g : loadedGroups) {
+                    if (g != null && !str(g.get("id")).trim().isEmpty() && !str(g.get("name")).trim().isEmpty()) {
+                        g.put("id", str(g.get("id")).trim());
+                        g.put("name", str(g.get("name")).trim());
+                        groups.add(g);
+                    }
+                }
+            }
+        } catch (Exception ignore) {
+            // a corrupt groups file must not prevent connections from loading
+            groups.clear();
+        }
+    }
+
+    // ---------- connection groups (folders) ----------
+    private static String str(Object o) {
+        return o == null ? "" : String.valueOf(o);
+    }
+
+    private static long lng(Object o) {
+        try {
+            return Long.parseLong(String.valueOf(o));
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    private Map<String, Object> findGroup(String id) {
+        if (id == null || id.isEmpty()) {
+            return null;
+        }
+        for (Map<String, Object> g : groups) {
+            if (id.equals(str(g.get("id")))) {
+                return g;
+            }
+        }
+        return null;
+    }
+
+    public synchronized List<Map<String, Object>> listGroups() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> g : groups) {
+            out.add(new LinkedHashMap<>(g));
+        }
+        return out;
+    }
+
+    public synchronized Map<String, Object> createGroup(String name) {
+        String n = name == null ? "" : name.trim();
+        if (n.isEmpty()) {
+            throw new ApiException("分组名称不能为空");
+        }
+        if (n.length() > 40) {
+            n = n.substring(0, 40);
+        }
+        for (Map<String, Object> g : groups) {
+            if (n.equals(str(g.get("name")))) {
+                throw new ApiException("分组已存在: " + n);
+            }
+        }
+        long now = System.currentTimeMillis();
+        Map<String, Object> g = new LinkedHashMap<>();
+        g.put("id", UUID.randomUUID().toString());
+        g.put("name", n);
+        g.put("createdAt", now);
+        g.put("updatedAt", now);
+        groups.add(g);
+        persistGroups();
+        return new LinkedHashMap<>(g);
+    }
+
+    public synchronized Map<String, Object> renameGroup(String id, String name) {
+        Map<String, Object> g = findGroup(id);
+        if (g == null) {
+            throw new ApiException("分组不存在");
+        }
+        String n = name == null ? "" : name.trim();
+        if (n.isEmpty()) {
+            throw new ApiException("分组名称不能为空");
+        }
+        if (n.length() > 40) {
+            n = n.substring(0, 40);
+        }
+        for (Map<String, Object> o : groups) {
+            if (o != g && n.equals(str(o.get("name")))) {
+                throw new ApiException("分组已存在: " + n);
+            }
+        }
+        g.put("name", n);
+        g.put("updatedAt", System.currentTimeMillis());
+        persistGroups();
+        return new LinkedHashMap<>(g);
+    }
+
+    public synchronized void deleteGroup(String id) {
+        Map<String, Object> g = findGroup(id);
+        if (g == null) {
+            throw new ApiException("分组不存在");
+        }
+        groups.remove(g);
+        boolean changed = false;
+        long now = System.currentTimeMillis();
+        for (ConnectionConfig c : connections) {
+            if (id.equals(c.groupId)) {
+                c.groupId = "";
+                c.updatedAt = now;
+                changed = true;
+            }
+        }
+        persistGroups();
+        if (changed) {
+            persist();
+        }
+    }
+
+    public synchronized ConnectionConfig setConnectionGroup(String connId, String groupId) {
+        ConnectionConfig c = get(connId);
+        if (c == null) {
+            throw new ApiException("连接不存在");
+        }
+        String gid = groupId == null ? "" : groupId.trim();
+        if (!gid.isEmpty() && findGroup(gid) == null) {
+            throw new ApiException("分组不存在");
+        }
+        c.groupId = gid;
+        c.updatedAt = System.currentTimeMillis();
+        persist();
+        return c;
+    }
+
+    private void persistGroups() {
+        try {
+            Files.createDirectories(dir);
+            Path tmp = dir.resolve("connection_groups.json.tmp");
+            Files.writeString(tmp, mapper.writeValueAsString(groups), StandardCharsets.UTF_8);
+            Files.move(tmp, groupFile, StandardCopyOption.REPLACE_EXISTING);
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to save connection groups: " + e.getMessage(), e);
         }
     }
 
@@ -155,6 +307,12 @@ public class ConnectionStore {
             }
         }
         c.sshTunnelId = tunnelId;
+        if (in.groupId != null) {
+            String gid = in.groupId.trim();
+            if (gid.isEmpty() || findGroup(gid) != null) {
+                c.groupId = gid;
+            }
+        }
 
         boolean passwordProvided = in.password != null && !in.password.isEmpty();
         if (creating || passwordProvided) {
@@ -200,6 +358,11 @@ public class ConnectionStore {
         }
         out.put("key", key);
         out.put("connections", mapper.convertValue(connections, new TypeReference<List<Map<String, Object>>>() {}));
+        List<Map<String, Object>> gs = new ArrayList<>();
+        for (Map<String, Object> g : groups) {
+            gs.add(new LinkedHashMap<>(g));
+        }
+        out.put("groups", gs);
         return out;
     }
 
@@ -217,6 +380,8 @@ public class ConnectionStore {
         List<String> conflicts = new ArrayList<>();
         List<ConnectionConfig> remote = new ArrayList<>();
         String remoteKey = "";
+        boolean remoteHasGroups = false;
+        List<Map<String, Object>> remoteGroups = new ArrayList<>();
         try {
             if (payload != null && payload.get("connections") instanceof List<?> list) {
                 for (Object o : list) {
@@ -224,8 +389,57 @@ public class ConnectionStore {
                 }
                 remoteKey = payload.get("key") == null ? "" : String.valueOf(payload.get("key"));
             }
+            if (payload != null && payload.get("groups") instanceof List<?> glist) {
+                remoteHasGroups = true;
+                for (Object o : glist) {
+                    if (o instanceof Map<?, ?> gm) {
+                        Map<String, Object> g = new LinkedHashMap<>();
+                        for (Map.Entry<?, ?> e : gm.entrySet()) {
+                            g.put(String.valueOf(e.getKey()), e.getValue());
+                        }
+                        String gid = str(g.get("id")).trim();
+                        String gname = str(g.get("name")).trim();
+                        if (gid.isEmpty() || gname.isEmpty()) {
+                            continue;
+                        }
+                        g.put("id", gid);
+                        g.put("name", gname);
+                        remoteGroups.add(g);
+                    }
+                }
+            }
         } catch (Exception e) {
             throw new ApiException("云盘连接数据格式错误: " + e.getMessage());
+        }
+        // merge groups first so connection groupId references resolve below
+        int groupsAdded = 0;
+        int groupsUpdated = 0;
+        boolean groupsChanged = false;
+        for (Map<String, Object> rg : remoteGroups) {
+            String gid = str(rg.get("id"));
+            long rTime = Math.max(lng(rg.get("updatedAt")), lng(rg.get("createdAt")));
+            Map<String, Object> lg = findGroup(gid);
+            if (lg == null) {
+                Map<String, Object> ng = new LinkedHashMap<>();
+                ng.put("id", gid);
+                ng.put("name", str(rg.get("name")));
+                ng.put("createdAt", lng(rg.get("createdAt")) > 0 ? lng(rg.get("createdAt")) : System.currentTimeMillis());
+                ng.put("updatedAt", rTime > 0 ? rTime : System.currentTimeMillis());
+                groups.add(ng);
+                groupsAdded++;
+                groupsChanged = true;
+            } else {
+                long lTime = Math.max(lng(lg.get("updatedAt")), lng(lg.get("createdAt")));
+                if (rTime > lTime && !Objects.equals(str(lg.get("name")), str(rg.get("name")))) {
+                    lg.put("name", str(rg.get("name")));
+                    lg.put("updatedAt", rTime);
+                    groupsUpdated++;
+                    groupsChanged = true;
+                }
+            }
+        }
+        if (groupsChanged) {
+            persistGroups();
         }
         CryptoUtil remoteCrypto = CryptoUtil.fromBase64(remoteKey);
         for (ConnectionConfig r : remote) {
@@ -266,6 +480,8 @@ public class ConnectionStore {
                 n.passwordEnc = pwdUsable ? pwdEnc : "";
                 n.database = r.database == null ? "" : r.database.trim();
                 n.sshTunnelId = r.sshTunnelId == null ? "" : r.sshTunnelId.trim();
+                String rgid = r.groupId == null ? "" : r.groupId.trim();
+                n.groupId = (rgid.isEmpty() || findGroup(rgid) != null) ? rgid : "";
                 n.createdAt = r.createdAt > 0 ? r.createdAt : System.currentTimeMillis();
                 n.updatedAt = rTime;
                 connections.add(n);
@@ -299,6 +515,12 @@ public class ConnectionStore {
                 l.username = r.username == null ? "" : r.username.trim();
                 l.database = r.database == null ? "" : r.database.trim();
                 l.sshTunnelId = r.sshTunnelId == null ? "" : r.sshTunnelId.trim();
+                if (r.groupId != null && (remoteHasGroups || !r.groupId.trim().isEmpty())) {
+                    String rgid = r.groupId.trim();
+                    if (rgid.isEmpty() || findGroup(rgid) != null) {
+                        l.groupId = rgid;
+                    }
+                }
                 l.passwordEnc = pwdUsable ? pwdEnc : (keepPwd == null ? "" : keepPwd);
                 l.updatedAt = rTime;
                 updated++;
@@ -332,6 +554,8 @@ public class ConnectionStore {
         out.put("unchanged", unchanged);
         out.put("conflicts", conflicts);
         out.put("warnings", warnings);
+        out.put("groupsAdded", groupsAdded);
+        out.put("groupsUpdated", groupsUpdated);
         return out;
     }
 
@@ -343,6 +567,7 @@ public class ConnectionStore {
         if (!Objects.equals(l.username == null ? "" : l.username, r.username == null ? "" : r.username.trim())) return true;
         if (!Objects.equals(l.database == null ? "" : l.database, r.database == null ? "" : r.database.trim())) return true;
         if (!Objects.equals(l.sshTunnelId == null ? "" : l.sshTunnelId, r.sshTunnelId == null ? "" : r.sshTunnelId.trim())) return true;
+        if (!Objects.equals(l.groupId == null ? "" : l.groupId, r.groupId == null ? "" : r.groupId.trim())) return true;
         if (pwdDiffers) return true;
         return false;
     }

@@ -13,6 +13,7 @@ public class ConnectionConfig {
     public String passwordEnc;
     public String database = ""; // MySQL default schema / Redis db index
     public String sshTunnelId = ""; // optional jump host (SSH connection id)
+    public String groupId = ""; // connection group (folder) id, empty = ungrouped
     public long createdAt;
     public long updatedAt;
 }

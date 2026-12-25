@@ -1318,3 +1318,18 @@ body.panel-resizing,body.panel-resizing *{cursor:col-resize !important}
 .sqlsave-sel{display:inline-flex;align-items:center;gap:5px;cursor:pointer;color:var(--text)}
 .sqlsave-sql{margin:0;padding:9px 11px;background:#f7f8fa;border:1px solid var(--border);border-radius:8px;font-family:var(--mono);font-size:12px;line-height:1.55;max-height:150px;overflow:auto;white-space:pre-wrap;word-break:break-all;color:var(--text)}
 .grid-foot .foot-actions .btn{height:26px;padding:0 8px;gap:4px;font-size:11.5px;font-family:var(--sans)}
+
+/* ---- connection groups (folders) in 我的连接 sidebar ---- */
+.lp-head-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.conn-group-scroll{display:flex;flex-direction:column;gap:6px}
+.conn-group{border:1px solid transparent;border-radius:10px;padding:2px;transition:background .12s,border-color .12s}
+.conn-group.drag-over{background:rgba(32,187,54,0.07);border-color:rgba(32,187,54,0.45)}
+.conn-group-head{display:flex;align-items:center;gap:6px;padding:6px 7px;border-radius:7px;cursor:pointer;user-select:none;color:var(--text);font-size:12.5px;font-weight:600}
+.conn-group-head:hover{background:rgba(15,23,42,0.045)}
+.conn-group-head .cat-caret{width:10px;font-size:9px;color:var(--text-faint);flex-shrink:0}
+.cg-ico{font-size:13px;line-height:1;flex-shrink:0}
+.cg-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cg-count{font-family:var(--mono);font-size:10.5px;font-weight:500;color:var(--text-faint);padding:0 6px;border-radius:999px;background:rgba(15,23,42,0.05);flex-shrink:0}
+.conn-group .conn-row{margin-left:10px}
+.conn-group-empty{margin-left:10px;padding:4px 8px 6px}
+.conn-row.dragging{opacity:.45}

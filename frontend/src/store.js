@@ -5,6 +5,7 @@ import { toast } from './ui.js'
 export const store = reactive({
   page: 'home',
   connections: [],
+  connGroups: [], // connection groups (folders) from /api/connections/groups
   status: {}, // connId -> 'ok' | 'fail'
   modal: null,
   ctx: null,
@@ -33,7 +34,12 @@ export const store = reactive({
 })
 
 export async function loadConnections() {
-  store.connections = await api.get('/api/connections')
+  const [conns, groups] = await Promise.all([
+    api.get('/api/connections'),
+    api.get('/api/connections/groups').catch(() => store.connGroups || [])
+  ])
+  store.connections = Array.isArray(conns) ? conns : []
+  store.connGroups = Array.isArray(groups) ? groups : []
   if (store.selectedHome && !store.connections.some((c) => c.id === store.selectedHome)) store.selectedHome = null
   if (!store.selectedHome && store.connections.length) store.selectedHome = store.connections[0].id
 
@@ -51,6 +57,35 @@ export async function loadConnections() {
 
 export function findConn(id) {
   return store.connections.find((c) => c.id === id)
+}
+
+// ---------- connection groups (folders) ----------
+export async function createConnGroup(name) {
+  const g = await api.post('/api/connections/groups', { name })
+  store.connGroups.push(g)
+  return g
+}
+
+export async function renameConnGroup(id, name) {
+  const g = await api.put('/api/connections/groups/' + id, { name })
+  const i = store.connGroups.findIndex((x) => x.id === id)
+  if (i >= 0) store.connGroups.splice(i, 1, g)
+  return g
+}
+
+export async function deleteConnGroup(id) {
+  await api.del('/api/connections/groups/' + id)
+  store.connGroups = store.connGroups.filter((g) => g.id !== id)
+  for (const c of store.connections) {
+    if (c.groupId === id) c.groupId = ''
+  }
+}
+
+export async function moveConnToGroup(connId, groupId) {
+  const c = await api.put('/api/connections/' + connId + '/group', { groupId: groupId || '' })
+  const i = store.connections.findIndex((x) => x.id === connId)
+  if (i >= 0) store.connections.splice(i, 1, c)
+  return c
 }
 
 export function openModal(m) {
