@@ -324,6 +324,12 @@ function showCli() {
   })
 }
 
+function focusCli() {
+  const sel = window.getSelection && window.getSelection()
+  if (sel && String(sel).length > 0) return
+  if (cliInputRef.value) cliInputRef.value.focus()
+}
+
 function formatCliResult(res) {
   if (!res.ok) return { ok: false, text: res.error || '命令执行失败' }
   const t = res.replyType
@@ -1164,34 +1170,31 @@ watch(() => props.conn.id, () => {
         </template>
       </div>
 
-      <!-- 命令行 tab (Tiny RDM style console) -->
+      <!-- 命令行 tab (shell style: output scrolls above, prompt at the bottom of the scrollback) -->
       <div v-else class="rd-cli">
-        <div class="rd-cli-term">
-          <div class="rd-cli-welcome">
-            <span>欢迎使用 OpsTool 的 Redis 命令行控制台</span>
-            <span class="flex1"></span>
-            <span class="rd-cli-conn">{{ conn.host }}:{{ conn.port }} · db{{ dbIndex }}{{ isCluster ? ' · 集群' : '' }}</span>
-            <button class="rd-cli-clear" :disabled="!cliLog.length" @click="cliLog = []">清空</button>
-          </div>
-          <div class="rd-cli-inputline">
-            <span class="rd-cli-ps1"><span class="rd-cli-ps-name">{{ conn.name || conn.host }}</span>：<span class="rd-cli-ps-db">db{{ dbIndex }}</span> &gt;</span>
-            <input
-              ref="cliInputRef"
-              v-model="cliInput"
-              class="rd-cli-input"
-              spellcheck="false"
-              autocomplete="off"
-              :disabled="cliRunning"
-              @keydown.enter.prevent="runCli"
-              @keydown="cliHistoryKey"
-            />
-            <span v-if="cliRunning" class="spin rd-cli-spin"></span>
-          </div>
+        <div class="rd-cli-term" @click="focusCli">
+          <button class="rd-cli-clear" :disabled="!cliLog.length" @click.stop="cliLog = []">清空</button>
           <div ref="cliOutRef" class="rd-cli-out">
-            <div v-if="!cliLog.length" class="rd-cli-tiphint">输入 Redis 命令后按 Enter 执行，例如 GET user:1001 · KEYS user:* · INFO · DBSIZE · ↑↓ 浏览历史</div>
+            <div class="rd-cli-welcome">欢迎使用 OpsTool 的 Redis 命令行控制台 <span class="rd-cli-conn">· {{ conn.host }}:{{ conn.port }} · db{{ dbIndex }}{{ isCluster ? ' · 集群' : '' }}</span></div>
+            <div v-if="!cliLog.length" class="rd-cli-tiphint">输入 Redis 命令后按 Enter 执行，例如 GET user:1001 · KEYS user:* · INFO · DBSIZE · ↑↓ 浏览历史 · Ctrl+L 清屏</div>
             <div v-for="entry in cliLog" :key="entry.id" class="cli-entry">
-              <div class="cli-cmd"><span class="cli-ps">{{ conn.name || conn.host }}： db{{ dbIndex }} &gt;</span> {{ entry.cmd }}<span v-if="entry.elapsedMs" class="cli-meta">{{ entry.elapsedMs }} ms</span></div>
+              <div class="cli-cmd"><span class="cli-ps">{{ conn.name || conn.host }}：db{{ dbIndex }} &gt;</span> {{ entry.cmd }}<span v-if="entry.elapsedMs" class="cli-meta">{{ entry.elapsedMs }} ms</span></div>
               <pre class="cli-res" :class="{ 'cli-err': !entry.ok }">{{ entry.text }}</pre>
+            </div>
+            <div class="rd-cli-inputline">
+              <span class="rd-cli-ps1"><span class="rd-cli-ps-name">{{ conn.name || conn.host }}</span>：<span class="rd-cli-ps-db">db{{ dbIndex }}</span> &gt;</span>
+              <input
+                ref="cliInputRef"
+                v-model="cliInput"
+                class="rd-cli-input"
+                spellcheck="false"
+                autocomplete="off"
+                :disabled="cliRunning"
+                @keydown.enter.prevent="runCli"
+                @keydown="cliHistoryKey"
+                @keydown.ctrl.l.prevent="cliLog = []"
+              />
+              <span v-if="cliRunning" class="spin rd-cli-spin"></span>
             </div>
           </div>
         </div>
