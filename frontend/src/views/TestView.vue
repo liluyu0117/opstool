@@ -10,6 +10,9 @@ const status = reactive({
   address: '',
   ips: [],
   systemProxyEnabled: false,
+  localAddress: '',
+  os: '',
+  caTrusted: null,
   caReady: false,
   caPath: '',
   caFingerprint: '',
@@ -28,7 +31,8 @@ const proto = ref('全部')
 const typeFilter = ref('all')
 const statusFilter = ref('全部')
 const caModal = ref(false)
-const caInfo = reactive({ path: '', fingerprint: '', cerUrl: '/api/capture/ca?format=cer', pemUrl: '/api/capture/ca?format=pem' })
+const caInfo = reactive({ path: '', fingerprint: '', trusted: null, os: '', cerUrl: '/api/capture/ca?format=cer', pemUrl: '/api/capture/ca?format=pem' })
+const trusting = ref(false)
 const loading = ref(false)
 
 const protoOpts = ['全部', 'HTTP', 'HTTPS']
@@ -171,7 +175,7 @@ async function toggleSystemProxy() {
   const enable = !status.systemProxyEnabled
   const ok = await askConfirm(
     enable
-      ? `将把系统 HTTP/HTTPS 代理设置为 ${status.address}（仅本机当前用户）。\n\n开启后浏览器等走系统代理的应用流量会被记录，停止抓包时会自动关闭。确定继续吗？`
+      ? `将把本机系统 HTTP/HTTPS 代理设置为 127.0.0.1:${status.port}（仅当前用户，浏览器即时生效）。\n\n开启后浏览器等走系统代理的应用流量会被记录，停止抓包时会自动关闭。确定继续吗？`
       : '确定关闭系统代理吗？',
     '系统代理'
   )
@@ -190,6 +194,20 @@ async function openCaModal() {
     Object.assign(caInfo, info)
   } catch (e) { /* keep defaults */ }
   caModal.value = true
+}
+async function trustCaNow() {
+  if (trusting.value) return
+  trusting.value = true
+  try {
+    const res = await api.post('/api/capture/ca/trust', {})
+    caInfo.trusted = res.trusted
+    status.caTrusted = res.trusted
+    toast(res.message || (res.ok ? '证书已信任' : '证书安装失败'), res.ok ? 'success' : 'error', res.ok ? 5000 : 7000)
+  } catch (e) {
+    toast(e.message, 'error', 5000)
+  } finally {
+    trusting.value = false
+  }
 }
 async function selectRow(r) {
   selected.value = r
@@ -269,6 +287,17 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <div v-if="status.running && !status.systemProxyEnabled" class="cap-setup-banner">
+      <span class="csb-tag warn">系统代理未开启</span>
+      <span class="csb-text">浏览器流量不会经过抓包代理，所以抓不到浏览器的包。点击右侧按钮开启系统代理，或手动把浏览器代理设为 <code>127.0.0.1:{{ status.port }}</code>。</span>
+      <button class="btn btn-primary btn-sm" @click="toggleSystemProxy">开启系统代理</button>
+    </div>
+    <div v-if="status.running && status.caTrusted === false" class="cap-setup-banner">
+      <span class="csb-tag warn">HTTPS 证书未信任</span>
+      <span class="csb-text">HTTPS 网站会解密失败（只能抓到 HTTP）。请在「SSL 证书」中安装并信任 OpsTool 根证书，然后重启浏览器。</span>
+      <button class="btn btn-sm" @click="openCaModal">安装证书</button>
+    </div>
+
     <div class="test-body">
       <aside class="cap-list-panel">
         <div class="cap-status-card" :class="{ on: status.running }">
@@ -277,9 +306,10 @@ onBeforeUnmount(() => {
             <div class="csc-info">
               <div class="csc-state">{{ status.running ? '抓包中' : '未开启' }}</div>
               <div v-if="status.running" class="csc-addr">
-                <span class="mono">{{ status.address }}</span>
-                <button class="btn btn-ghost btn-sm icon-only" title="复制代理地址" @click="copyAddress">⎘</button>
+                <span class="mono" title="局域网代理地址（手机 / 其他设备使用）">{{ status.address }}</span>
+                <button class="btn btn-ghost btn-sm icon-only" title="复制局域网代理地址" @click="copyAddress">⎘</button>
               </div>
+              <div v-if="status.running" class="csc-addr-sub">本机浏览器代理：<span class="mono">{{ status.localAddress || ('127.0.0.1:' + status.port) }}</span></div>
               <div v-else class="csc-addr">
                 <span class="csc-port-label">端口</span>
                 <input v-model.number="portInput" class="input csc-port" type="number" min="1" max="65535" />
@@ -312,7 +342,7 @@ onBeforeUnmount(() => {
             <div class="cap-empty-ico">◉</div>
             <div class="cap-empty-title">{{ records.length ? '没有匹配的请求' : (status.running ? '等待请求…' : '准备抓包') }}</div>
             <div class="cap-empty-desc">{{ records.length ? '调整筛选条件或搜索关键字' : '点击右上角「开始抓包」，在这里查看请求与响应' }}</div>
-            <div v-if="status.running" class="cap-empty-tip mono">将设备代理设置为 {{ status.address }}（HTTPS 需先信任 SSL 证书）</div>
+            <div v-if="status.running" class="cap-empty-tip mono">本机浏览器代理 127.0.0.1:{{ status.port }} · 手机/其他设备 {{ status.address }}<br />HTTPS 需先信任 SSL 证书；浏览器抓不到请先开启系统代理</div>
           </div>
           <div
             v-for="r in filtered"
@@ -408,6 +438,13 @@ onBeforeUnmount(() => {
           <div class="hint" style="line-height: 1.7">
             解密 HTTPS 流量需要客户端信任 OpsTool 抓包根证书（仅在第一次使用时安装一次）。证书只保存在本机，不会上传到任何服务器。
           </div>
+          <div class="ca-trust" :class="caInfo.trusted === true ? 'ok' : (caInfo.trusted === false ? 'bad' : '')">
+            <div class="cat-main">
+              <div class="cat-title">证书信任状态：{{ caInfo.trusted === true ? '已信任 ✓' : (caInfo.trusted === false ? '未信任（HTTPS 无法解密）' : '未知（请手动确认）') }}</div>
+              <div class="cat-desc">{{ caInfo.trusted === true ? '本机浏览器访问 HTTPS 时应可正常解密；如仍报错请重启浏览器。' : '只抓 HTTP 不需要证书；抓 HTTPS 需要先安装并信任根证书。' }}</div>
+            </div>
+            <button v-if="caInfo.os === 'win' && caInfo.trusted !== true" class="btn btn-primary btn-sm" :disabled="trusting" @click="trustCaNow">{{ trusting ? '安装中…' : '一键信任证书（当前用户）' }}</button>
+          </div>
           <div class="ca-actions">
             <a class="btn btn-primary btn-sm" :href="caInfo.cerUrl" download="OpsTool-Capture-CA.cer">下载证书（Windows .cer）</a>
             <a class="btn btn-sm" :href="caInfo.pemUrl" download="OpsTool-Capture-CA.pem">下载证书（macOS .pem）</a>
@@ -419,7 +456,8 @@ onBeforeUnmount(() => {
           <div class="ca-steps">
             <div class="ca-step"><b>Windows</b>：双击下载的 <code>.cer</code> → 安装证书 → 选择「当前用户」→ 将证书放入「受信任的根证书颁发机构」→ 完成。部分浏览器需重启。</div>
             <div class="ca-step"><b>macOS</b>：双击 <code>.pem</code> 加入「钥匙串访问」→ 找到 OpsTool Capture Root CA → 显示简介 → 信任 → 设为「始终信任」。</div>
-            <div class="ca-step"><b>手机 / 其他设备</b>：将 Wi-Fi 代理设为 <code>{{ status.address || '本机IP:端口' }}</code>（先开始抓包），在手机浏览器访问证书地址或在系统设置中安装并信任该根证书。</div>
+            <div class="ca-step"><b>本机浏览器</b>：点击右上角「系统代理」即可（自动设置为 <code>127.0.0.1:{{ status.port }}</code>）；也可在浏览器/系统代理中手动填写该地址。修改代理后建议重启浏览器。</div>
+            <div class="ca-step"><b>手机 / 其他设备</b>：将 Wi-Fi 代理设为 <code>{{ status.address || '本机IP:端口' }}</code>（先开始抓包），并安装并信任该根证书。</div>
           </div>
         </div>
         <div class="modal-foot">

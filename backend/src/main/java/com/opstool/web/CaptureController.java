@@ -95,8 +95,16 @@ public class CaptureController {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("path", st.get("caPath"));
         out.put("fingerprint", st.get("caFingerprint"));
+        out.put("trusted", st.get("caTrusted"));
+        out.put("os", st.get("os"));
         out.put("pemUrl", "/api/capture/ca?format=pem");
         out.put("cerUrl", "/api/capture/ca?format=cer");
         return out;
+    }
+
+    /** One-click trust the local CA in the current user's root store (Windows). */
+    @PostMapping("/ca/trust")
+    public Map<String, Object> trustCa() {
+        return captureService.trustCa();
     }
 }
