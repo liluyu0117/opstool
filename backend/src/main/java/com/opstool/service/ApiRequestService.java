@@ -345,6 +345,54 @@ public class ApiRequestService {
         return out;
     }
 
+    /**
+     * 下载 OpenAPI / Swagger 等文档（走后端避免浏览器跨域限制），返回文本内容。
+     */
+    public Map<String, Object> fetchUrl(String rawUrl) {
+        String url = rawUrl == null ? "" : rawUrl.trim();
+        if (url.isEmpty()) {
+            throw new ApiException("请输入文档 URL");
+        }
+        if (!url.matches("(?i)^https?://.*")) {
+            url = "https://" + url;
+        }
+        try {
+            HttpClient client = HttpClient.newBuilder()
+                    .version(HttpClient.Version.HTTP_1_1)
+                    .connectTimeout(Duration.ofSeconds(10))
+                    .followRedirects(HttpClient.Redirect.NORMAL)
+                    .sslContext(trustAllContext())
+                    .build();
+            HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(Duration.ofSeconds(20))
+                    .header("Accept", "application/json, application/yaml, application/x-yaml, text/yaml, text/plain, */*")
+                    .header("User-Agent", "OpsTool/0.3")
+                    .GET()
+                    .build();
+            HttpResponse<byte[]> resp = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            int status = resp.statusCode();
+            if (status >= 400) {
+                throw new ApiException("下载文档失败：HTTP " + status + "（" + url + "）");
+            }
+            byte[] raw = resp.body() == null ? new byte[0] : resp.body();
+            if (raw.length > 10 * 1024 * 1024) {
+                throw new ApiException("文档过大（超过 10MB），请先下载到本地再使用「导入文件」");
+            }
+            String contentType = resp.headers().firstValue("content-type").orElse("");
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", true);
+            out.put("status", status);
+            out.put("url", url);
+            out.put("contentType", contentType);
+            out.put("text", new String(raw, StandardCharsets.UTF_8));
+            return out;
+        } catch (ApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ApiException("下载文档失败：" + friendlyError(e));
+        }
+    }
+
     private static String friendlyError(Throwable e) {
         Throwable t = e;
         while (t != null) {
