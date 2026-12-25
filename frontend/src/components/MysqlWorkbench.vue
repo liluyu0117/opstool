@@ -1814,6 +1814,17 @@ async function pasteSelection(tab) {
   }
   const rows = tab.data.rows.length
   const cols = tab.data.columns.length
+  // Excel / Navicat behavior: pasting a single value into a multi-cell selection fills the whole selection
+  if (matrix.length === 1 && matrix[0].length === 1 && (tab.colSel || (tab.cellSel && pickedCellCount(tab) > 1))) {
+    const cells = batchEditableCells(tab)
+    if (!cells.length) {
+      toast('没有可粘贴到的单元格（超出范围或已标记删除）', 'info')
+      return
+    }
+    for (const [r, c] of cells) setCellValue(tab, r, c, matrix[0][0])
+    toast(`已粘贴 ${cells.length} 个单元格（未保存，点击底部「保存」提交）`, 'success')
+    return
+  }
   let r0 = 0
   let c0 = 0
   if (tab.colSel) {
@@ -3115,7 +3126,7 @@ onBeforeUnmount(() => {
                 <span class="foot-act-wrap" v-tip="'撤销更改 (Esc)'"><button class="btn btn-sm icon-only foot-act" :disabled="!hasChanges(activeTable) || activeTable.saving" aria-label="撤销更改" @click="discardChanges(activeTable)"><Icon name="undo" :size="15" /></button></span>
               </div>
               <span class="foot-stats" :title="'第 ' + activeTable.page + ' / ' + Math.max(1, Math.ceil(activeTable.total / activeTable.size)) + ' 页 · 每页 ' + activeTable.size + ' 条'">
-              共 {{ activeTable.total }} 条 · {{ activeTable.page }}/{{ Math.max(1, Math.ceil(activeTable.total / activeTable.size)) }} 页<template v-if="hasChanges(activeTable)"> · 待保存更改</template><template v-if="activeTable.newRows.length"> · 新增 {{ activeTable.newRows.length }} 行</template><template v-if="selectedIdx(activeTable).length"> · 选中 {{ selectedIdx(activeTable).length }} 行</template><template v-if="pickedCellCount(activeTable) > 1 || (activeTable.colSel && activeTable.data)"> · 已选 {{ pickedCellCount(activeTable) }} 个单元格</template><template v-if="activeTable.loading"> · 正在获取数据…</template>
+              共 {{ activeTable.total }} 条 · {{ activeTable.page }}/{{ Math.max(1, Math.ceil(activeTable.total / activeTable.size)) }} 页<template v-if="hasChanges(activeTable)"> · 待保存更改</template><template v-if="activeTable.newRows.length"> · 新增 {{ activeTable.newRows.length }} 行</template><template v-if="selectedIdx(activeTable).length && !(pickedCellCount(activeTable) > 1 || activeTable.colSel)"> · 选中 {{ selectedIdx(activeTable).length }} 行</template><template v-if="pickedCellCount(activeTable) > 1 || (activeTable.colSel && activeTable.data)"> · 已选 {{ pickedCellCount(activeTable) }} 个单元格</template><template v-if="activeTable.loading"> · 正在获取数据…</template>
               </span>
             </div>
             <span class="pager">
