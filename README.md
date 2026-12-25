@@ -68,12 +68,16 @@ npm run dist:mac    # macOS：生成 DMG 安装包（需在 macOS 上执行）
 | Runner | 产物 |
 | --- | --- |
 | windows-latest | `OpsTool-Setup-<version>-win-x64.exe`（NSIS 安装包） |
-| macos-13 (x64) | `OpsTool-<version>-mac-x64.dmg` |
-| macos-14 (arm64) | `OpsTool-<version>-mac-arm64.dmg` |
+| macos-15-intel (x64) | `OpsTool-<version>-mac-x64.dmg` |
+| macos-15 (arm64) | `OpsTool-<version>-mac-arm64.dmg` |
 
 ```bash
 git tag v0.2.0
 git push origin v0.2.0
 ```
+
+发布完成后可在仓库 Releases 页面下载对应安装包：<https://github.com/liluyu0117/opstool/releases>。
+
+> 提示：GitHub 托管的 macOS Runner 偶发排队超时（`The job was not acquired by Runner of type hosted`），在 Actions 运行记录里点击 “Re-run failed jobs” 重试即可。
 
 流水线步骤：前端 `npm ci && npm run build` → 后端 `mvn package` → 将 jar 与 `jlink` 生成当前平台精简 JRE 放入 `desktop/build-resources` → `electron-builder` 生成安装包 → 上传到 GitHub Release（可在仓库 Releases 页面下载）。也支持在 Actions 页面手动 `workflow_dispatch` 触发（不上传 Release，产物在运行记录的 Artifacts 中）。
