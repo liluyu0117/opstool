@@ -7,12 +7,54 @@ import PanelResizer from '../components/PanelResizer.vue'
 import { usePanelWidth } from '../resize.js'
 
 const toolsW = usePanelWidth('tools-side', 212, 160, 420)
-// In 云笔记 mode the toolbox sidebar collapses to a slim icon rail so the editor gets more room
-const railOpen = ref(false)
-const railMode = computed(() => store.toolCat === 'notes' && !railOpen.value)
-watch(() => store.toolCat, (k) => {
-  if (k === 'notes') railOpen.value = false
+
+// The toolbox sidebar can be folded into a slim icon rail in ANY category (not only 云笔记).
+// Collapsed state is remembered; switching to 云笔记 auto-collapses it once (until the user expands it),
+// and leaving 云笔记 restores the sidebar if it was only auto-collapsed.
+const RAIL_KEY = 'ops_tools_rail_collapsed'
+const railCollapsed = ref((() => {
+  try { return localStorage.getItem(RAIL_KEY) === '1' } catch (e) { return false }
+})())
+let autoCollapsed = false
+const railMode = computed(() => railCollapsed.value)
+
+function persistRail() {
+  try { localStorage.setItem(RAIL_KEY, railCollapsed.value ? '1' : '0') } catch (e) { /* ignore */ }
+}
+function collapseRail() {
+  autoCollapsed = false
+  railCollapsed.value = true
+  persistRail()
+}
+function expandRail() {
+  autoCollapsed = false
+  railCollapsed.value = false
+  persistRail()
+}
+watch(() => store.toolCat, (k, old) => {
+  if (k === 'notes') {
+    if (!railCollapsed.value) {
+      railCollapsed.value = true
+      autoCollapsed = true
+      persistRail()
+    }
+  } else if (old === 'notes' && autoCollapsed) {
+    railCollapsed.value = false
+    autoCollapsed = false
+    persistRail()
+  }
 })
+
+// the 开发 tool list can be folded by clicking the active 开发 header again
+const devListOpen = ref(true)
+function onDevCatClick() {
+  if (store.toolCat === 'dev') {
+    devListOpen.value = !devListOpen.value
+  } else {
+    store.toolCat = 'dev'
+    devListOpen.value = true
+  }
+}
 
 const DEV_TOOLS = [
   { key: 'json', icon: '{}', name: 'JSON 解析', desc: '格式化、压缩、转义与校验 JSON' },
@@ -89,14 +131,14 @@ function levelMeta(l) {
     <div class="split" :class="{ 'notes-tool': store.toolCat === 'notes' }">
       <aside class="list-panel tools-side" :class="{ 'tools-rail-mode': railMode }" :style="{ width: (railMode ? 58 : toolsW) + 'px' }">
         <div v-if="railMode" class="tools-rail">
-          <button class="rail-btn rail-toggle" title="展开工具箱" @click="railOpen = true">☰</button>
+          <button class="rail-btn rail-toggle" title="展开工具箱" @click="expandRail">☰</button>
           <button class="rail-btn" :class="{ active: store.toolCat === 'notes' }" title="云笔记" @click="setCat('notes')">📝</button>
           <button v-for="c in CATS" :key="c.key" class="rail-btn" :class="{ active: store.toolCat === c.key }" :title="c.label" @click="setCat(c.key)">{{ c.icon }}</button>
         </div>
         <template v-else>
         <div class="lp-head">
           <div class="lp-title">工具箱</div>
-          <button v-if="store.toolCat === 'notes'" class="btn btn-ghost btn-sm icon-only" title="收起工具箱为图标栏，给笔记腾出更多空间" @click="railOpen = false">«</button>
+          <button class="btn btn-ghost btn-sm icon-only" title="收起工具箱为图标栏，给右侧内容腾出更多空间" @click="collapseRail">«</button>
         </div>
         <div class="lp-scroll tools-tree">
           <div class="tool-cat-block">
@@ -106,12 +148,17 @@ function levelMeta(l) {
           </div>
           <div class="tool-sep"></div>
           <div v-for="c in CATS" :key="c.key" class="tool-cat-block">
-            <button class="tool-cat" :class="{ active: store.toolCat === c.key }" @click="setCat(c.key)">
-              <span class="cat-caret">{{ c.key === 'dev' ? (store.toolCat === 'dev' ? '▾' : '▸') : '' }}</span>
+            <button v-if="c.key === 'dev'" class="tool-cat" :class="{ active: store.toolCat === 'dev' }" :title="store.toolCat === 'dev' ? (devListOpen ? '点击折叠工具列表' : '点击展开工具列表') : '开发工具'" @click="onDevCatClick">
+              <span class="cat-caret">{{ store.toolCat === 'dev' ? (devListOpen ? '▾' : '▸') : '▸' }}</span>
               <span class="tool-cat-ico">{{ c.icon }}</span>
               <span class="tool-cat-name">{{ c.label }}</span>
             </button>
-            <div v-if="c.key === 'dev' && store.toolCat === 'dev'" class="tool-cat-list">
+            <button v-else class="tool-cat" :class="{ active: store.toolCat === c.key }" @click="setCat(c.key)">
+              <span class="cat-caret"></span>
+              <span class="tool-cat-ico">{{ c.icon }}</span>
+              <span class="tool-cat-name">{{ c.label }}</span>
+            </button>
+            <div v-if="c.key === 'dev' && store.toolCat === 'dev' && devListOpen" class="tool-cat-list">
               <button v-for="t in DEV_TOOLS" :key="t.key" class="tool-item" :class="{ active: store.toolKey === t.key }" @click="openTool(t.key)">
                 <span class="tool-ico">{{ t.icon }}</span><span class="tool-item-name">{{ t.name }}</span>
               </button>
