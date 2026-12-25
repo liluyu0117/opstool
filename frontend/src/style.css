@@ -1318,3 +1318,12 @@ body.panel-resizing,body.panel-resizing *{cursor:col-resize !important}
 .sqlsave-sel{display:inline-flex;align-items:center;gap:5px;cursor:pointer;color:var(--text)}
 .sqlsave-sql{margin:0;padding:9px 11px;background:#f7f8fa;border:1px solid var(--border);border-radius:8px;font-family:var(--mono);font-size:12px;line-height:1.55;max-height:150px;overflow:auto;white-space:pre-wrap;word-break:break-all;color:var(--text)}
 .grid-foot .foot-actions .btn{height:26px;padding:0 8px;gap:4px;font-size:11.5px;font-family:var(--sans)}
+
+/* ---- query editor / result vertical splitter ---- */
+.sql-editor{border-bottom:0}
+.q-vsplit{flex:0 0 9px;position:relative;cursor:row-resize;background:rgba(248,250,252,0.85);border-top:1px solid var(--border-soft);border-bottom:1px solid var(--border-soft);display:flex;align-items:center;justify-content:center;touch-action:none;z-index:4;user-select:none}
+.q-vsplit::after{content:'';width:40px;height:3px;border-radius:2px;background:#cbd5e1;transition:background .12s,width .12s}
+.q-vsplit:hover::after,.q-vsplit.dragging::after{background:var(--accent);width:64px}
+.q-vsplit+.query-result{border-top:0}
+body.panel-resizing-v{user-select:none}
+body.panel-resizing-v,body.panel-resizing-v *{cursor:row-resize !important}

@@ -61,10 +61,27 @@ export function closeModal() {
   store.modal = null
 }
 
-export function openCtx(ev, items) {
-  ev.preventDefault()
-  ev.stopPropagation()
-  store.ctx = { x: ev.clientX, y: ev.clientY, items }
+// Approximate rendered height of a context menu so it can be kept inside the viewport.
+export function ctxMenuHeight(items) {
+  let h = 10
+  for (const it of items || []) h += it && it.sep ? 11 : 29
+  return h
+}
+
+export function openCtx(ev, items, opts = {}) {
+  if (ev && typeof ev.preventDefault === 'function') ev.preventDefault()
+  if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation()
+  let x = ev ? ev.clientX : 0
+  let y = ev ? ev.clientY : 0
+  if (opts && opts.anchorRect) {
+    const r = opts.anchorRect
+    const h = ctxMenuHeight(items)
+    x = Math.max(6, r.right - 216)
+    const below = r.bottom + 6
+    if (opts.above || below + h > window.innerHeight - 6) y = Math.max(6, r.top - h - 6)
+    else y = below
+  }
+  store.ctx = { x, y, items }
 }
 
 export function closeCtx() {

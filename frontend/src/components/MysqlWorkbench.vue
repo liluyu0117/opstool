@@ -102,6 +102,61 @@ const gutterRef = ref(null)
 const scriptInput = ref(null)
 const pendingScriptDb = ref('')
 
+// ---------- query editor / result split (drag to resize, persisted) ----------
+const QUERY_EDITOR_MIN = 80
+const QUERY_RESULT_MIN = 150
+const QUERY_EDITOR_DEFAULT = 200
+const queryPaneRef = ref(null)
+const queryEditorH = ref((() => {
+  try {
+    const n = Number(localStorage.getItem('ops_query_editor_h'))
+    if (Number.isFinite(n) && n >= QUERY_EDITOR_MIN && n <= 1200) return Math.round(n)
+  } catch (e) { /* ignore */ }
+  return QUERY_EDITOR_DEFAULT
+})())
+const queryEditorDragging = ref(false)
+let queryEditorDrag = null
+
+function queryEditorMaxH() {
+  const pane = queryPaneRef.value
+  if (!pane) return 600
+  const toolbar = pane.querySelector('.query-toolbar')
+  const toolbarH = toolbar ? toolbar.getBoundingClientRect().height : 44
+  const splitterH = 9
+  return Math.max(QUERY_EDITOR_MIN, Math.round(pane.getBoundingClientRect().height - toolbarH - splitterH - QUERY_RESULT_MIN))
+}
+
+function onQuerySplitterDown(e) {
+  if (e.button !== 0) return
+  e.preventDefault()
+  queryEditorDragging.value = true
+  queryEditorDrag = { startY: e.clientY, startH: queryEditorH.value, maxH: queryEditorMaxH() }
+  document.body.classList.add('panel-resizing-v')
+  window.addEventListener('mousemove', onQuerySplitterMove)
+  window.addEventListener('mouseup', onQuerySplitterUp)
+}
+
+function onQuerySplitterMove(e) {
+  if (!queryEditorDrag) return
+  const dy = e.clientY - queryEditorDrag.startY
+  queryEditorH.value = Math.round(Math.min(queryEditorDrag.maxH, Math.max(QUERY_EDITOR_MIN, queryEditorDrag.startH + dy)))
+}
+
+function onQuerySplitterUp() {
+  if (!queryEditorDrag) return
+  queryEditorDrag = null
+  queryEditorDragging.value = false
+  document.body.classList.remove('panel-resizing-v')
+  window.removeEventListener('mousemove', onQuerySplitterMove)
+  window.removeEventListener('mouseup', onQuerySplitterUp)
+  try { localStorage.setItem('ops_query_editor_h', String(queryEditorH.value)) } catch (e) { /* ignore */ }
+}
+
+function resetQueryEditorH() {
+  queryEditorH.value = Math.min(QUERY_EDITOR_DEFAULT, queryEditorMaxH())
+  try { localStorage.setItem('ops_query_editor_h', String(queryEditorH.value)) } catch (e) { /* ignore */ }
+}
+
 const activeTab = computed(() => tabs.value.find((t) => t.key === activeKey.value) || null)
 const activeQuery = computed(() => (activeTab.value && activeTab.value.kind === 'query' ? activeTab.value : null))
 const activeTable = computed(() => (activeTab.value && activeTab.value.kind === 'table' ? activeTab.value : null))
@@ -2507,24 +2562,20 @@ function copyQueryTsv() {
 function openQueryExportMenu(ev) {
   const d = queryExportData()
   if (!d) return
-  // stop the real click from bubbling to the document handler that closes context menus
-  if (ev) {
-    ev.preventDefault()
-    ev.stopPropagation()
-  }
   const el = ev && ev.currentTarget
-  const r = el && el.getBoundingClientRect ? el.getBoundingClientRect() : null
-  const anchor = r
-    ? { clientX: Math.max(8, r.right - 200), clientY: r.top - 6, preventDefault() {}, stopPropagation() {} }
-    : ev
-  openCtx(anchor, [
-    { label: '导出 CSV（.csv）', icon: '⤓', action: () => exportQueryResult('csv') },
-    { label: '导出 Excel（.xlsx）', icon: '▦', action: () => exportQueryResult('xlsx') },
-    { label: '导出 JSON（.json）', icon: '{ }', action: () => exportQueryResult('json') },
-    { label: '导出 SQL 插入脚本（.sql）', icon: '⌗', action: () => exportQueryResult('sql') },
-    { sep: true },
-    { label: '复制结果为 TSV', icon: '⎘', action: () => copyQueryTsv() }
-  ])
+  const rect = el && el.getBoundingClientRect ? el.getBoundingClientRect() : null
+  openCtx(
+    ev,
+    [
+      { label: '导出 CSV（.csv）', icon: '⤓', action: () => exportQueryResult('csv') },
+      { label: '导出 Excel（.xlsx）', icon: '▦', action: () => exportQueryResult('xlsx') },
+      { label: '导出 JSON（.json）', icon: '{ }', action: () => exportQueryResult('json') },
+      { label: '导出 SQL 插入脚本（.sql）', icon: '⌗', action: () => exportQueryResult('sql') },
+      { sep: true },
+      { label: '复制结果为 TSV', icon: '⎘', action: () => copyQueryTsv() }
+    ],
+    rect ? { anchorRect: rect, above: true } : {}
+  )
 }
 
 function exportTableCsv(tab) {
@@ -2573,26 +2624,132 @@ async function runQuery(overrideSql = null) {
   }
 }
 
-async function explainQuery() {
+// Remove leading line comments (`-- ...`, `# ...`) and block comments (`/* ... */`).
+function stripLeadingSqlComments(sql) {
+  let t = String(sql || '').trim()
+  for (;;) {
+    if (t.startsWith('--') || t.startsWith('#')) {
+      const nl = t.indexOf('\n')
+      if (nl < 0) return ''
+      t = t.slice(nl + 1).trim()
+    } else if (t.startsWith('/*')) {
+      const end = t.indexOf('*/')
+      if (end < 0) return ''
+      t = t.slice(end + 2).trim()
+    } else {
+      return t
+    }
+  }
+}
+
+// Split a SQL script into top-level statements on `;` (ignores quotes and comments).
+function splitTopLevelStatements(sql) {
+  const out = []
+  let cur = ''
+  let quote = null
+  let i = 0
+  while (i < sql.length) {
+    const ch = sql[i]
+    const nx = sql[i + 1]
+    if (quote) {
+      cur += ch
+      if (ch === '\\' && quote !== '`') {
+        if (i + 1 < sql.length) cur += sql[i + 1]
+        i += 2
+        continue
+      }
+      if (ch === quote) {
+        if (quote !== '`' && nx === quote) {
+          cur += nx
+          i += 2
+          continue
+        }
+        quote = null
+      }
+      i++
+      continue
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch
+      cur += ch
+      i++
+      continue
+    }
+    if (ch === '-' && nx === '-' && (i + 2 >= sql.length || /\s/.test(sql[i + 2]))) {
+      let j = sql.indexOf('\n', i)
+      if (j < 0) j = sql.length
+      cur += sql.slice(i, j)
+      i = j
+      continue
+    }
+    if (ch === '#') {
+      let j = sql.indexOf('\n', i)
+      if (j < 0) j = sql.length
+      cur += sql.slice(i, j)
+      i = j
+      continue
+    }
+    if (ch === '/' && nx === '*') {
+      const j = sql.indexOf('*/', i + 2)
+      const end = j < 0 ? sql.length : j + 2
+      cur += sql.slice(i, end)
+      i = end
+      continue
+    }
+    if (ch === ';') {
+      if (cur.trim()) out.push(cur.trim())
+      cur = ''
+      i++
+      continue
+    }
+    cur += ch
+    i++
+  }
+  if (cur.trim()) out.push(cur.trim())
+  return out
+}
+
+async function explainQuery(overrideSql = null) {
   const q = activeQuery.value
-  if (!q) return
-  let text = (q.sql || '').trim()
-  if (!text) {
-    toast('请输入 SQL', 'error')
+  if (!q || q.explaining) return
+  const ta = sqlInputRef.value
+  let raw = overrideSql != null ? overrideSql : ''
+  if (!raw && ta && ta.selectionEnd > ta.selectionStart) raw = ta.value.slice(ta.selectionStart, ta.selectionEnd)
+  if (!raw || !raw.trim()) raw = q.sql || ''
+  const stmts = splitTopLevelStatements(raw).filter((s) => stripLeadingSqlComments(s).length > 0)
+  if (!stmts.length) {
+    toast('请先输入或选中要解释的 SQL', 'error')
     return
   }
-  if (!/^explain/i.test(text)) text = 'EXPLAIN ' + text
+  if (stmts.length > 1) {
+    toast('一次只能解释一条 SQL，请只选中一条语句', 'info')
+    return
+  }
+  let text = stripLeadingSqlComments(stmts[0])
+  if (!/^explain\b/i.test(text)) text = 'EXPLAIN ' + text
+  q.explaining = true
+  q.error = ''
   try {
     const res = await api.post('/api/mysql/query', { connId: q.connId || connId, database: q.db || '', sql: text })
-    const cols = (res.columns || []).map((c) => c.label)
-    const lines = (res.rows || []).map((r) => cols.map((c, i) => c + '=' + (r[i] ?? 'NULL')).join(' | '))
-    q.message = 'EXPLAIN 执行计划\n\n' + cols.join(' | ') + '\n' + lines.join('\n')
-    q.result = null
-    q.resultTab = 'message'
+    if (res.kind === 'rows') {
+      q.result = res
+      q.selCell = { r: 0, c: 0 }
+      q.message = '执行计划 · 耗时 ' + res.elapsedMs + ' ms'
+      q.resultTab = 'result'
+      toast('已生成执行计划' + (overrideSql != null ? '（选中的 SQL）' : ''), 'success')
+    } else {
+      q.result = null
+      q.message = 'EXPLAIN 执行成功，影响 ' + res.updateCount + ' 行，耗时 ' + res.elapsedMs + ' ms'
+      q.resultTab = 'message'
+    }
   } catch (e) {
+    q.result = null
     q.error = e.message
     q.message = e.message
     q.resultTab = 'message'
+    toast('解释失败：' + e.message, 'error', 5000)
+  } finally {
+    q.explaining = false
   }
 }
 
@@ -2735,6 +2892,7 @@ function sqlContextMenu(ev) {
       }
       runQuery(sel)
     } },
+    { label: hasSel ? '解释选中的 SQL' : '解释 SQL', icon: '?', action: () => explainQuery(hasSel ? sel : null) },
     { label: '保存到 SQL 库…', icon: '★', action: () => saveSqlToLibrary() },
     { label: '创建片段…', icon: '✂', action: () => toast('创建代码片段（后续版本支持）') },
     { sep: true },
@@ -2812,6 +2970,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   window.removeEventListener('mouseup', endRowDrag)
   window.removeEventListener('keydown', onWinKeydown)
+  if (queryEditorDrag) onQuerySplitterUp()
   if (tickTimer) clearInterval(tickTimer)
 })
 </script>
@@ -2949,7 +3108,7 @@ onBeforeUnmount(() => {
 
       <!-- query tab -->
       <template v-if="activeQuery">
-        <div class="query-pane">
+        <div class="query-pane" ref="queryPaneRef">
           <div class="query-toolbar">
             <button class="qt-btn icon-only" title="查询创建工具" @click="toast('查询创建工具（后续版本支持）')"><Icon name="queryTool" /></button>
             <button class="qt-btn icon-only" title="美化 SQL" @click="formatQuery"><Icon name="wand" /></button>
@@ -2958,7 +3117,7 @@ onBeforeUnmount(() => {
             <span class="qt-sep"></span>
             <button class="qt-btn primary icon-only" :disabled="activeQuery.loading" :title="activeQuery.loading ? '执行中…' : '运行（F5 / Ctrl+Enter）'" @click="runQuery()"><Icon name="play" /></button>
             <button class="qt-btn icon-only" title="停止" @click="toast('当前为同步执行，执行完成后自动停止')"><Icon name="stop" /></button>
-            <button class="qt-btn icon-only" title="解释已选择的" @click="explainQuery"><Icon name="explain" /></button>
+            <button class="qt-btn icon-only" :disabled="activeQuery.explaining" :title="activeQuery.explaining ? '解释中…' : '解释 SQL（有选中则解释选中的，否则解释整个查询）'" @click="explainQuery()"><Icon name="explain" /></button>
             <span class="qt-sep"></span>
             <button class="qt-btn icon-only" title="保存查询" @click="saveQuery"><Icon name="save" /></button>
             <button class="qt-btn icon-only" title="另存为" @click="saveQueryAs"><Icon name="saveAs" /></button>
@@ -2974,7 +3133,7 @@ onBeforeUnmount(() => {
             </span>
           </div>
 
-          <div class="sql-editor">
+          <div class="sql-editor" :style="{ height: queryEditorH + 'px' }">
             <div ref="gutterRef" class="sql-gutter">{{ gutter }}</div>
             <div class="sql-code">
               <pre ref="hlRef" class="sql-highlight" aria-hidden="true"><code v-html="highlighted"></code></pre>
@@ -3004,6 +3163,14 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </div>
+
+          <div
+            class="q-vsplit"
+            :class="{ dragging: queryEditorDragging }"
+            title="拖动调整查询结果区域大小，双击恢复默认"
+            @mousedown="onQuerySplitterDown"
+            @dblclick="resetQueryEditorH"
+          ></div>
 
           <div class="query-result">
             <div class="sub-tabs result-tabs">
