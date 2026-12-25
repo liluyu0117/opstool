@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.opstool.model.NoteNode;
+import com.opstool.util.AppPaths;
 import com.opstool.util.ApiException;
 import jakarta.annotation.PostConstruct;
 import org.springframework.stereotype.Component;
@@ -28,7 +29,7 @@ public class NotesStore {
     private static final Set<String> TYPES = Set.of("folder", "doc", "markdown", "sheet");
 
     private final ObjectMapper mapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
-    private final Path dir = Paths.get(System.getProperty("user.home"), ".opstool");
+    private final Path dir = AppPaths.dataDir();
     private final Path file = dir.resolve("notes.json");
     private List<NoteNode> tree = new ArrayList<>();
 

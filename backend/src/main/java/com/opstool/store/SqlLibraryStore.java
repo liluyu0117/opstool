@@ -3,6 +3,7 @@ package com.opstool.store;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.opstool.util.AppPaths;
 import com.opstool.util.ApiException;
 import jakarta.annotation.PostConstruct;
 import org.springframework.stereotype.Component;
@@ -29,7 +30,7 @@ import java.util.UUID;
 public class SqlLibraryStore {
 
     private final ObjectMapper mapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
-    private final Path dir = Paths.get(System.getProperty("user.home"), ".opstool");
+    private final Path dir = AppPaths.dataDir();
     private final Path file = dir.resolve("sql_library.json");
     private final List<String> defaultCategories = List.of("上线前执行", "取数 SQL", "数据修复", "运维");
 

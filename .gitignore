@@ -13,6 +13,11 @@ desktop/build-resources/
 desktop/release/
 desktop/out/
 
+# Runtime data directories (data lives next to the installed app / dev module dir)
+data/
+backend/data/
+desktop/data/
+
 # Local packaging output & dependencies cache
 dist/
 

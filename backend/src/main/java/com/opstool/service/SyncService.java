@@ -8,6 +8,7 @@ import com.opstool.model.NoteNode;
 import com.opstool.store.ConnectionStore;
 import com.opstool.store.NotesStore;
 import com.opstool.store.SqlLibraryStore;
+import com.opstool.util.AppPaths;
 import com.opstool.util.ApiException;
 import com.opstool.util.CryptoUtil;
 import com.opstool.util.Errs;
@@ -51,7 +52,7 @@ public class SyncService {
     private final MysqlService mysqlService;
 
     private final ObjectMapper mapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
-    private final Path dir = Paths.get(System.getProperty("user.home"), ".opstool");
+    private final Path dir = AppPaths.dataDir();
     private final Path cfgFile = dir.resolve("sync.json");
     private final CryptoUtil crypto = new CryptoUtil(dir.resolve("secret.key"));
     private final HttpClient http = HttpClient.newBuilder()

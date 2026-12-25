@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.opstool.model.ConnectionConfig;
 import com.opstool.model.DockerConnectionConfig;
+import com.opstool.util.AppPaths;
 import com.opstool.util.ApiException;
 import jakarta.annotation.PostConstruct;
 import org.springframework.stereotype.Component;
@@ -26,7 +27,7 @@ public class DockerStore {
     private static final Set<String> MODES = Set.of("socket", "tcp", "ssh");
 
     private final ObjectMapper mapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
-    private final Path dir = Paths.get(System.getProperty("user.home"), ".opstool");
+    private final Path dir = AppPaths.dataDir();
     private final Path file = dir.resolve("docker.json");
     private final ConnectionStore connectionStore;
     private final List<DockerConnectionConfig> list = new ArrayList<>();

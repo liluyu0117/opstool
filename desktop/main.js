@@ -17,6 +17,23 @@ function resourcesDir() {
   return path.join(__dirname, '..', 'dist', 'electron-resources')
 }
 
+// Data (notes / SQL library / connections / sync config) lives next to the installed app, never in ~/.opstool on C:.
+function dataDirPath() {
+  if (app.isPackaged) {
+    if (process.platform === 'win32') {
+      return path.join(path.dirname(app.getPath('exe')), 'data')
+    }
+    if (process.platform === 'darwin') {
+      // <folder containing OpsTool.app>/OpsTool-Data
+      const exe = app.getPath('exe')
+      const appDir = path.dirname(path.dirname(path.dirname(exe)))
+      return path.join(path.dirname(appDir), 'OpsTool-Data')
+    }
+    return path.join(app.getPath('userData'), 'data')
+  }
+  return path.join(__dirname, '..', 'data')
+}
+
 function pickPort(port) {
   return new Promise((resolve) => {
     const tryPort = (p) => {
@@ -49,7 +66,14 @@ function startBackend(port) {
   const dir = resourcesDir()
   const java = path.join(dir, 'jre', 'bin', process.platform === 'win32' ? 'java.exe' : 'java')
   const jar = path.join(dir, 'app.jar')
-  const logFile = path.join(app.getPath('userData'), 'backend.log')
+  const dataDir = dataDirPath()
+  let useDataDir = true
+  try {
+    fs.mkdirSync(dataDir, { recursive: true })
+  } catch (e) {
+    useDataDir = false
+  }
+  let logFile = useDataDir ? path.join(dataDir, 'backend.log') : path.join(app.getPath('userData'), 'backend.log')
   try {
     fs.mkdirSync(path.dirname(logFile), { recursive: true })
   } catch (e) {
@@ -61,7 +85,9 @@ function startBackend(port) {
   } catch (e) {
     /* ignore */
   }
-  const args = ['-Xmx512m', '-Dfile.encoding=UTF-8', '-jar', jar, '--server.port=' + port, '--opstool.open-browser=false']
+  const args = ['-Xmx512m', '-Dfile.encoding=UTF-8']
+  if (useDataDir) args.push('-Dopstool.data.dir=' + dataDir)
+  args.push('-jar', jar, '--server.port=' + port, '--opstool.open-browser=false')
   if (process.platform === 'win32') {
     javaProc = spawn(java, args, { windowsHide: true, stdio: ['ignore', out, out] })
   } else {

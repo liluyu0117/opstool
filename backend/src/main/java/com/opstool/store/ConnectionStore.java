@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.opstool.model.ConnectionConfig;
 import com.opstool.model.ConnectionInput;
 import com.opstool.model.ConnectionView;
+import com.opstool.util.AppPaths;
 import com.opstool.util.ApiException;
 import com.opstool.util.CryptoUtil;
 import jakarta.annotation.PostConstruct;
@@ -33,7 +34,7 @@ public class ConnectionStore {
     private static final Set<String> TYPES = Set.of("SSH", "MYSQL", "REDIS");
 
     private final ObjectMapper mapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
-    private final Path dir = Paths.get(System.getProperty("user.home"), ".opstool");
+    private final Path dir = AppPaths.dataDir();
     private final Path file = dir.resolve("connections.json");
     private final CryptoUtil crypto = new CryptoUtil(dir.resolve("secret.key"));
     private final List<ConnectionConfig> connections = new ArrayList<>();

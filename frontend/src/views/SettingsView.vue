@@ -37,6 +37,7 @@ function exportAll() {
 }
 
 // ---------- 坚果云 WebDAV 云盘同步 ----------
+const dataDir = ref('')
 const sync = ref({ url: 'https://dav.jianguoyun.com/dav/', username: '', password: '', remoteDir: 'OpsTool', hasPassword: false, lastSyncAt: 0, lastRestoreAt: 0 })
 const syncBusy = ref('')
 const syncResult = ref(null)
@@ -50,7 +51,13 @@ async function loadSyncConfig() {
     toast(e.message, 'error', 5000)
   }
 }
-onMounted(loadSyncConfig)
+onMounted(async () => {
+  loadSyncConfig()
+  try {
+    const p = await api.get('/api/system/paths')
+    dataDir.value = (p && p.dataDir) || ''
+  } catch (e) { /* ignore */ }
+})
 
 function syncPayload() {
   return { url: sync.value.url, username: sync.value.username, password: sync.value.password || '', remoteDir: sync.value.remoteDir }
@@ -148,7 +155,7 @@ function reportRows(report) {
           <h4>工作区</h4>
           <div class="set-row"><span class="sk">启动时打开</span><span class="sv">首页（我的连接）</span></div>
           <div class="set-row"><span class="sk">界面主题</span><span class="sv">浅色（Xboard 风格）</span></div>
-          <div class="set-row"><span class="sk">数据保存位置</span><span class="sv mono">~/.opstool</span></div>
+          <div class="set-row"><span class="sk">数据保存位置</span><span class="sv mono" :title="dataDir">{{ dataDir || '应用安装目录/data' }}</span></div>
         </div>
         <div class="set-card">
           <h4>工作台默认行为</h4>
@@ -161,7 +168,7 @@ function reportRows(report) {
       <template v-else-if="tab === 'security'">
         <div class="set-card">
           <h4>凭据保护</h4>
-          <div class="set-desc">所有连接密码使用 AES-GCM 加密后保存在本机 <code>~/.opstool/connections.json</code>，密钥文件独立存放在 <code>~/.opstool/secret.key</code>；分享给他人时默认不携带密码。</div>
+          <div class="set-desc">所有连接密码使用 AES-GCM 加密后保存在本机数据目录 <code>connections.json</code>，密钥文件独立存放在 <code>secret.key</code>（数据目录默认位于应用安装目录下的 <code>data</code>，不占用 C 盘用户目录）；分享给他人时默认不携带密码。</div>
           <div class="set-row"><span class="sk">凭据存储</span><span class="sv"><span class="badge badge-emerald">AES-GCM 已启用</span></span></div>
           <div class="set-row"><span class="sk">分享默认策略</span><span class="sv">默认不携带密码、有效期 7 天</span></div>
         </div>
@@ -177,7 +184,7 @@ function reportRows(report) {
         </div>
         <div class="set-card">
           <h4>云盘同步（坚果云 WebDAV）</h4>
-          <div class="set-desc">通过坚果云 WebDAV 将 <b>云笔记 / SQL 库 / 连接信息</b> 备份到云端（坚果云 → 账户信息 → 安全选项 → 第三方应用管理 → 添加应用，获取「应用密码」，不是登录密码）。恢复采用「合并」策略：按记录更新时间取较新的一份，本地独有数据不会删除，冲突保留本地并列出，恢复前自动把当前本地数据备份到 <code>~/.opstool/backups</code>。</div>
+          <div class="set-desc">通过坚果云 WebDAV 将 <b>云笔记 / SQL 库 / 连接信息</b> 备份到云端（坚果云 → 账户信息 → 安全选项 → 第三方应用管理 → 添加应用，获取「应用密码」，不是登录密码）。恢复采用「合并」策略：按记录更新时间取较新的一份，本地独有数据不会删除，冲突保留本地并列出，恢复前自动把当前本地数据备份到数据目录下的 <code>backups</code>。</div>
           <div class="sync-form">
             <div class="sync-row"><label>WebDAV 地址</label><input class="input" v-model.trim="sync.url" placeholder="https://dav.jianguoyun.com/dav/" /></div>
             <div class="sync-row"><label>账号</label><input class="input" v-model.trim="sync.username" placeholder="坚果云登录邮箱" /></div>
@@ -238,7 +245,7 @@ function reportRows(report) {
           <h4>关于</h4>
           <div class="set-row"><span class="sk">OpsTool</span><span class="sv">v0.2.0 · Spring Boot 3 + Vue 3</span></div>
           <div class="set-row"><span class="sk">后端地址</span><span class="sv mono">{{ backendAddr }}</span></div>
-          <div class="set-row"><span class="sk">数据位置</span><span class="sv mono">~/.opstool</span></div>
+          <div class="set-row"><span class="sk">数据位置</span><span class="sv mono" :title="dataDir">{{ dataDir || '应用安装目录/data' }}</span></div>
         </div>
       </template>
     </div>

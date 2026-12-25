@@ -1,5 +1,6 @@
 package com.opstool.store;
 
+import com.opstool.util.AppPaths;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import jakarta.annotation.PostConstruct;
@@ -20,7 +21,7 @@ import java.util.List;
 public class ShareStore {
 
     private final ObjectMapper mapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
-    private final Path dir = Paths.get(System.getProperty("user.home"), ".opstool");
+    private final Path dir = AppPaths.dataDir();
     private final Path file = dir.resolve("shares.json");
     public final Data data = new Data();
 

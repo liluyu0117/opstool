@@ -370,7 +370,7 @@ onBeforeUnmount(() => {
       </template>
       <div v-if="!flatRows.length" class="lp-empty" style="padding: 20px 10px; text-align: center">{{ store.noteSearch.trim() ? '没有匹配的笔记' : '还没有笔记' }}</div>
     </div>
-    <div class="lp-foot">已保存在本机 ~/.opstool/notes.json</div>
+    <div class="lp-foot">已保存在本机数据目录 notes.json（应用安装目录/data）</div>
   </aside>
   <PanelResizer v-model="notesW" :min="200" :max="480" :default-width="252" />
 

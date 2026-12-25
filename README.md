@@ -9,8 +9,8 @@ OpsTool 是一个本地运行的开发 / 运维一体化桌面工作台（Window
 - **SQL 库**：全局复用的 SQL 脚本库（上线前执行 / 取数 SQL / 数据修复 / 运维 / 自定义分类、标签、描述、版本历史、执行记录），脚本不绑定连接与库；编辑区可直接选择连接与数据库后运行，支持 `{{变量}}` 占位符、风险（UPDATE/DELETE 无 WHERE、DROP/TRUNCATE 等）确认、`在查询中打开` 以及从查询页保存到 SQL 库。
 - **开发页**：连接列表移至顶部工具栏，支持多连接同时打开各自保留工作台状态。
 - **工具箱**：JSON 解析、Git/正则备忘录、正则测试、URL 计时、文件信息、端口查杀、Chmod、Cron、Diff、WebSocket/SSE 演示；云笔记（Markdown/空白文档/协同表格，目录树，可拖拽分栏）。
-- **连接管理**：MySQL / Redis / SSH，本地 AES-GCM 加密存储凭据；数据保存在 `~/.opstool/`（`connections.json`、`notes.json`、`sql_library.json`、`shares.json` 等）。
-- **云盘同步（坚果云 WebDAV）**：在「设置 → 共享与同步」配置坚果云账号与应用密码，可将 **云笔记 / SQL 库 / 连接信息** 一键同步到云盘（远程目录默认 `OpsTool`，包含 `notes.json`、`sql_library.json`、`connections.json`、`manifest.json`）；支持从云盘**合并恢复**（云盘较新则更新本地、本地较新保留本地、云盘独有新增、本地独有保留，冲突列出并保留本地；恢复前自动备份到 `~/.opstool/backups/restore-<时间>/`）。跨设备恢复连接时密码会用备份携带的密钥解密后再以本机密钥重新加密。
+- **连接管理**：MySQL / Redis / SSH，本地 AES-GCM 加密存储凭据；数据保存在**应用安装目录下的 `data/`**（`connections.json`、`notes.json`、`sql_library.json`、`shares.json`、`sync.json` 等，不再写入 C 盘用户目录的 `~/.opstool`；首次运行会自动把旧的 `~/.opstool` 数据迁移过去并清理旧目录；也可用环境变量 `OPSTOOL_DATA_DIR` 或 JVM 参数 `-Dopstool.data.dir` 覆盖）。
+- **云盘同步（坚果云 WebDAV）**：在「设置 → 共享与同步」配置坚果云账号与应用密码，可将 **云笔记 / SQL 库 / 连接信息** 一键同步到云盘（远程目录默认 `OpsTool`，包含 `notes.json`、`sql_library.json`、`connections.json`、`manifest.json`）；支持从云盘**合并恢复**（云盘较新则更新本地、本地较新保留本地、云盘独有新增、本地独有保留，冲突列出并保留本地；恢复前自动备份到数据目录下的 `backups/restore-<时间>/`）。跨设备恢复连接时密码会用备份携带的密钥解密后再以本机密钥重新加密。
 
 ## 目录结构
 
