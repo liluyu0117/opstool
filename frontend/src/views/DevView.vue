@@ -1,8 +1,8 @@
 <script setup>
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { api } from '../api.js'
-import { store, loadConnections, findConn, openModal, openCtx, markStatus } from '../store.js'
-import { toast, TYPE_META, copyText, askConfirm } from '../ui.js'
+import { store, loadConnections, findConn, openModal, openCtx, markStatus, createConnGroup, moveConnToGroup } from '../store.js'
+import { toast, TYPE_META, copyText, askConfirm, askText } from '../ui.js'
 import MysqlWorkbench from '../components/MysqlWorkbench.vue'
 import RedisWorkbench from '../components/RedisWorkbench.vue'
 import SqlLibrary from '../components/SqlLibrary.vue'
@@ -23,6 +23,80 @@ const auditCollapsed = ref((() => {
 function setAuditCollapsed(v) {
   auditCollapsed.value = !!v
   try { localStorage.setItem(AUDIT_COLLAPSED_KEY, v ? '1' : '0') } catch (e) { /* ignore */ }
+}
+
+// ---------- connection sidebar (left sidebar on 开发 page, collapsible to a slim rail) ----------
+const connSideW = usePanelWidth('dev-conn-side', 268, 180, 480)
+const CONN_SIDE_COLLAPSED_KEY = 'ops_dev_conn_collapsed'
+const connSideCollapsed = ref((() => {
+  try { return localStorage.getItem(CONN_SIDE_COLLAPSED_KEY) === '1' } catch (e) { return false }
+})())
+function setConnSideCollapsed(v) {
+  connSideCollapsed.value = !!v
+  try { localStorage.setItem(CONN_SIDE_COLLAPSED_KEY, v ? '1' : '0') } catch (e) { /* ignore */ }
+}
+
+const connSearchQ = computed(() => (store.dbSearch || '').trim().toLowerCase())
+const connSideList = computed(() => dbConns.value.filter((c) => !connSearchQ.value || (c.name + ' ' + c.host + ' ' + c.type + ' ' + c.port).toLowerCase().includes(connSearchQ.value)))
+
+// folder collapse state shared with 首页「我的连接」
+const GROUPS_COLLAPSE_KEY = 'ops_conn_group_collapsed'
+const collapsedGroups = ref((() => {
+  try {
+    const arr = JSON.parse(localStorage.getItem(GROUPS_COLLAPSE_KEY) || '[]')
+    return Array.isArray(arr) ? arr : []
+  } catch (e) { return [] }
+})())
+function persistCollapsedGroups() {
+  try { localStorage.setItem(GROUPS_COLLAPSE_KEY, JSON.stringify(collapsedGroups.value)) } catch (e) { /* ignore */ }
+}
+function isConnGroupCollapsed(key) {
+  return !connSearchQ.value && collapsedGroups.value.includes(key)
+}
+function toggleConnGroup(key) {
+  const i = collapsedGroups.value.indexOf(key)
+  if (i >= 0) collapsedGroups.value.splice(i, 1)
+  else collapsedGroups.value.push(key)
+  persistCollapsedGroups()
+}
+
+const devGrouped = computed(() => {
+  const groups = store.connGroups || []
+  const sortConns = (arr) => arr.slice().sort((a, b) => (Number(isOpened(b.id)) - Number(isOpened(a.id))) || String(a.name || '').localeCompare(String(b.name || ''), 'zh-Hans-CN'))
+  if (!groups.length) {
+    return [{ key: '__all__', name: '', custom: false, items: sortConns(connSideList.value) }]
+  }
+  const gids = new Set(groups.map((g) => g.id))
+  const out = groups
+    .map((g) => ({ key: g.id, name: g.name, custom: true, items: sortConns(connSideList.value.filter((c) => c.groupId === g.id)) }))
+    .filter((g) => g.items.length)
+  const rest = sortConns(connSideList.value.filter((c) => !c.groupId || !gids.has(c.groupId)))
+  if (rest.length) out.push({ key: '__ungrouped__', name: '未分组', custom: false, items: rest })
+  return out
+})
+
+async function moveConnGroup(c, gid) {
+  if ((c.groupId || '') === (gid || '')) return
+  try {
+    await moveConnToGroup(c.id, gid || '')
+    const gn = gid ? ((store.connGroups || []).find((g) => g.id === gid)?.name || '分组') : '未分组'
+    toast(`已将「${c.name}」移动到「${gn}」`, 'success')
+  } catch (e) {
+    toast(e.message, 'error', 5000)
+  }
+}
+
+async function moveConnNewGroup(c) {
+  const name = await askText('新建分组并移入', '', '分组名称，如 生产环境 / 测试库')
+  const n = String(name || '').trim()
+  if (!n) return
+  try {
+    const g = await createConnGroup(n)
+    await moveConnToGroup(c.id, g.id)
+    toast(`已创建分组「${g.name}」并移入「${c.name}」`, 'success')
+  } catch (e) {
+    toast(e.message, 'error', 5000)
+  }
 }
 
 const connecting = ref(false)
@@ -84,11 +158,20 @@ function testConn(c) {
 }
 
 function dbCtx(ev, c) {
+  const cur = c.groupId || ''
+  const moves = (store.connGroups || []).map((g) => ({
+    label: (cur === g.id ? '✓ ' : '') + g.name,
+    action: () => moveConnGroup(c, g.id),
+    disabled: cur === g.id
+  }))
+  moves.push({ label: (cur === '' ? '✓ ' : '') + '未分组', action: () => moveConnGroup(c, ''), disabled: cur === '' })
+  moves.push({ label: '新建分组并移入…', icon: '＋', action: () => moveConnNewGroup(c) })
   openCtx(ev, [
     { label: c.type === 'REDIS' ? '打开 Redis' : '打开工作台', icon: '▶', cls: 'load', action: () => connect(c.id) },
     { label: '测试连接', icon: '✓', action: () => testConn(c) },
     { label: '分享', icon: '↗', action: () => openModal({ type: 'share', connId: c.id }) },
     { label: '编辑', icon: '✎', action: () => openModal({ type: 'conn-edit', connId: c.id }) },
+    { label: '移动到分组', icon: '▣', submenu: moves },
     { sep: true },
     { label: '复制地址', icon: '⎘', action: () => copyText(c.host + ':' + c.port, '地址') },
     { label: '删除', icon: '✕', cls: 'danger', action: async () => {
@@ -296,37 +379,84 @@ onMounted(async () => {
 
 <template>
   <div class="page active">
-    <!-- top bar: connections moved here so the workbench only has ONE left sidebar (object tree / redis keys) -->
+    <!-- top bar: left-sidebar tabs (连接 / SQL 库 / 审计). The connection list is a collapsible left sidebar again,
+         so the page has the classic two-sidebar layout: connection sidebar + workbench object tree sidebar. -->
     <div class="dev-topbar">
+      <button class="dev-top-sql" :class="{ active: store.devLeftTab === 'conn' }" title="连接列表（左侧边栏）" @click="switchLeftTab('conn')">
+        <span class="dev-top-sql-ico">🗄</span><span>连接</span><span v-if="dbConns.length" class="dev-top-count">{{ dbConns.length }}</span>
+      </button>
       <button class="dev-top-sql" :class="{ active: store.devLeftTab === 'sql' }" :title="store.devLeftTab === 'sql' ? '返回数据库连接' : '打开 SQL 库（全局脚本，不绑定连接/库）'" @click="toggleSqlLib">
         <span class="dev-top-sql-ico">⌗</span><span>SQL 库</span><span v-if="sqlLib.scripts.length" class="dev-top-count">{{ sqlLib.scripts.length }}</span>
       </button>
       <button class="dev-top-sql" :class="{ active: store.devLeftTab === 'audit' }" :title="store.devLeftTab === 'audit' ? '关闭 SQL 审计' : '打开 SQL 审计（所有执行过的 SQL 记录，含查询与表数据修改）'" @click="toggleAudit">
         <span class="dev-top-sql-ico">▤</span><span>审计</span><span v-if="sqlAudit.total" class="dev-top-count">{{ sqlAudit.total }}</span>
       </button>
-      <span class="dev-top-sep"></span>
-      <div class="dev-top-conns">
-        <button
-          v-for="c in filtered"
-          :key="c.id"
-          class="dev-top-chip"
-          :class="{ active: store.devLeftTab !== 'sql' && store.devConn === c.id, opened: isOpened(c.id) }"
-          :title="c.name + ' · ' + (c.username ? c.username + '@' : '') + c.host + ':' + c.port + (isOpened(c.id) ? '（点击切换）' : '（点击打开）') + ' · 右键更多操作'"
-          @click="topOpen(c)"
-          @contextmenu.prevent="dbCtx($event, c)"
-        >
-          <span class="dev-chip-ico" :class="TYPE_META[c.type]?.color">{{ TYPE_META[c.type]?.icon }}</span>
-          <span class="dev-chip-name">{{ c.name }}</span>
-          <span v-if="isOpened(c.id)" class="dot ok"></span>
-        </button>
-        <span v-if="!filtered.length" class="hint" style="padding: 0 6px">没有匹配的连接</span>
-      </div>
-      <input v-model="store.dbSearch" class="input dev-top-search" placeholder="搜索连接" />
-      <button class="btn btn-primary btn-sm" @click="openModal({ type: 'conn-wizard' })">＋ 新建连接</button>
+      <span class="flex1"></span>
+      <span class="dev-top-tip">双击左侧连接打开工作台 · 右键更多操作</span>
     </div>
 
     <div class="split dev-split">
-      <template v-if="store.devLeftTab === 'sql'">
+      <template v-if="store.devLeftTab === 'conn'">
+        <aside v-if="connSideCollapsed" class="list-panel conn-rail" title="展开连接侧边栏" @click="setConnSideCollapsed(false)">
+          <button class="conn-rail-btn" title="展开连接侧边栏" @click.stop="setConnSideCollapsed(false)">»</button>
+          <span class="conn-rail-ico">🗄</span>
+          <span class="conn-rail-label">连接</span>
+          <span v-if="dbConns.length" class="conn-rail-count">{{ dbConns.length }}</span>
+        </aside>
+        <template v-else>
+          <aside class="list-panel dev-conn-side" :style="{ width: connSideW + 'px' }">
+            <div class="lp-head">
+              <div class="lp-title">连接 <span class="count">{{ dbConns.length }}</span></div>
+              <div class="lp-head-actions">
+                <button class="btn btn-ghost btn-sm icon-only" title="收起连接侧边栏（折叠为图标栏，给工作台腾出空间）" @click="setConnSideCollapsed(true)">«</button>
+                <button class="btn btn-primary btn-sm" @click="openModal({ type: 'conn-wizard' })">＋ 新建</button>
+              </div>
+            </div>
+            <div class="lp-search">
+              <input v-model="store.dbSearch" class="input" placeholder="搜索连接" />
+            </div>
+            <div class="lp-scroll conn-side-scroll">
+              <template v-for="g in devGrouped" :key="g.key">
+                <div
+                  v-if="g.name"
+                  class="conn-group-head"
+                  :title="'点击折叠/展开分组'"
+                  @click="toggleConnGroup(g.key)"
+                >
+                  <span class="cat-caret">{{ isConnGroupCollapsed(g.key) ? '▸' : '▾' }}</span>
+                  <span class="cg-ico">{{ g.custom ? (isConnGroupCollapsed(g.key) ? '📁' : '📂') : '🗂' }}</span>
+                  <span class="cg-name">{{ g.name }}</span>
+                  <span class="cg-count">{{ g.items.length }}</span>
+                </div>
+                <template v-if="!g.name || !isConnGroupCollapsed(g.key)">
+                  <div
+                    v-for="c in g.items"
+                    :key="c.id"
+                    class="conn-row"
+                    :class="{ selected: store.devLeftTab === 'conn' && store.devConn === c.id }"
+                    :title="c.name + ' · ' + (c.username ? c.username + '@' : '') + c.host + ':' + c.port + (isOpened(c.id) ? '（点击切换）' : '（点击打开）') + ' · 右键更多操作'"
+                    @click="topOpen(c)"
+                    @dblclick="topOpen(c)"
+                    @contextmenu.prevent.stop="dbCtx($event, c)"
+                  >
+                    <div class="ci" :class="TYPE_META[c.type]?.color">{{ TYPE_META[c.type]?.icon }}</div>
+                    <div class="cr-main">
+                      <div class="cr-top"><span class="cr-name">{{ c.name }}</span><span v-if="isOpened(c.id)" class="dot ok"></span></div>
+                      <div class="cr-sub">{{ c.username ? c.username + '@' : '' }}{{ c.host }}:{{ c.port }}{{ c.type === 'REDIS' ? ' / db' + (c.database || '0') : '' }}</div>
+                    </div>
+                    <div class="cr-right"><span class="badge" :class="'badge-' + TYPE_META[c.type]?.color">{{ TYPE_META[c.type]?.label }}</span></div>
+                  </div>
+                </template>
+              </template>
+              <div v-if="!connSideList.length" class="lp-empty">{{ dbConns.length ? '没有匹配的连接' : '还没有数据库连接，点击右上角「＋ 新建」' }}</div>
+            </div>
+            <div class="lp-foot">双击进入工作台 · 右键更多操作</div>
+          </aside>
+          <PanelResizer v-model="connSideW" :min="180" :max="480" :default-width="268" />
+        </template>
+      </template>
+
+      <template v-else-if="store.devLeftTab === 'sql'">
         <aside class="list-panel sql-side" :style="{ width: listW + 'px' }">
           <div class="lp-head">
             <div class="lp-title">SQL 脚本 <span class="count">{{ sqlLib.scripts.length }}</span></div>

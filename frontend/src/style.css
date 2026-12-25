@@ -1379,3 +1379,17 @@ body.panel-resizing-v,body.panel-resizing-v *{cursor:row-resize !important}
 .audit-rail-ico{font-size:15px;color:var(--text-dim)}
 .audit-rail-label{writing-mode:vertical-rl;letter-spacing:3px;font-size:12px;font-weight:600;color:var(--text-dim);white-space:nowrap}
 .audit-rail-count{font-family:var(--mono);font-size:10px;font-weight:600;color:#15803d;background:rgba(32,187,54,0.1);border-radius:999px;padding:1px 6px;line-height:1.4}
+
+/* ---- 开发页连接侧边栏 + 折叠图标栏 ---- */
+.dev-top-tip{font-size:11.5px;color:var(--text-faint);white-space:nowrap;padding-right:4px}
+.dev-conn-side{min-width:0}
+.conn-side-scroll{display:flex;flex-direction:column;gap:2px}
+.conn-side-scroll .conn-group-head{padding:5px 6px;font-size:12px;margin-top:2px}
+.conn-side-scroll .conn-row{margin-left:0}
+.list-panel.conn-rail{flex:0 0 46px;width:46px;min-width:46px;display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px 0;cursor:pointer;background:var(--panel-2);border:1px solid var(--border-soft);border-radius:14px;user-select:none;overflow:hidden}
+.list-panel.conn-rail:hover{border-color:var(--border);background:var(--panel-3)}
+.conn-rail-btn{width:26px;height:26px;border-radius:7px;border:1px solid var(--border-soft);background:#fff;color:var(--text-dim);font-size:13px;line-height:1;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.list-panel.conn-rail:hover .conn-rail-btn{color:#15803d;border-color:rgba(32,187,54,0.4)}
+.conn-rail-ico{font-size:15px;color:var(--text-dim)}
+.conn-rail-label{writing-mode:vertical-rl;letter-spacing:3px;font-size:12px;font-weight:600;color:var(--text-dim);white-space:nowrap}
+.conn-rail-count{font-family:var(--mono);font-size:10px;font-weight:600;color:#15803d;background:rgba(32,187,54,0.1);border-radius:999px;padding:1px 6px;line-height:1.4}
