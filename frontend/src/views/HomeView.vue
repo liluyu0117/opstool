@@ -81,10 +81,20 @@ async function newGroup() {
 }
 
 function groupCtx(ev, g) {
-  if (!g.custom) return
+  const items = [{ label: '新建分组…', icon: '＋', action: () => newGroup() }]
+  if (g.custom) {
+    items.push({ sep: true })
+    items.push({ label: '重命名分组', icon: '✎', action: () => renameGroup(g) })
+    items.push({ label: '删除分组', icon: '✕', cls: 'danger', action: () => removeGroup(g) })
+  }
+  openCtx(ev, items)
+}
+
+// right-click on the empty area of the connection list
+function sidebarCtx(ev) {
   openCtx(ev, [
-    { label: '重命名分组', icon: '✎', action: () => renameGroup(g) },
-    { label: '删除分组', icon: '✕', cls: 'danger', action: () => removeGroup(g) }
+    { label: '新建分组…', icon: '＋', action: () => newGroup() },
+    { label: '刷新连接', icon: '⟳', action: () => loadConnections().then(() => toast('已刷新连接', 'success')).catch((e) => toast(e.message, 'error')) }
   ])
 }
 
@@ -240,15 +250,12 @@ onMounted(() => {
       <aside class="list-panel" :style="{ width: listW + 'px' }">
         <div class="lp-head">
           <div class="lp-title">我的连接 <span class="count">{{ store.connections.length }}</span></div>
-          <div class="lp-head-actions">
-            <button class="btn btn-sm" title="新建连接组（文件夹）" @click="newGroup">＋ 新建组</button>
-            <button class="btn btn-primary btn-sm" @click="openModal({ type: 'conn-wizard' })">＋ 新建</button>
-          </div>
+          <button class="btn btn-primary btn-sm" @click="openModal({ type: 'conn-wizard' })">＋ 新建</button>
         </div>
         <div class="lp-search">
           <input v-model="store.homeSearch" class="input" placeholder="搜索名称、地址或类型" />
         </div>
-        <div class="lp-scroll conn-group-scroll">
+        <div class="lp-scroll conn-group-scroll" @contextmenu.prevent="sidebarCtx($event)">
           <div
             v-for="g in grouped"
             :key="groupKey(g)"
@@ -260,7 +267,7 @@ onMounted(() => {
           >
             <div
               class="conn-group-head"
-              :title="g.custom ? '点击折叠/展开，右键管理分组，可把连接拖到这里' : '未分组连接'"
+              :title="g.custom ? '点击折叠/展开，右键管理或新建分组，可把连接拖到这里' : '未分组连接，右键可新建分组'"
               @click="toggleGroup(groupKey(g))"
               @contextmenu.prevent.stop="groupCtx($event, g)"
             >
@@ -280,7 +287,7 @@ onMounted(() => {
                 @dragend="onConnDragEnd"
                 @click="select(c)"
                 @dblclick="openConn(c)"
-                @contextmenu.prevent="connCtx($event, c)"
+                @contextmenu.prevent.stop="connCtx($event, c)"
               >
                 <div class="ci" :class="TYPE_META[c.type]?.color">{{ TYPE_META[c.type]?.icon }}</div>
                 <div class="cr-main">
