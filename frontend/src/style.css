@@ -1713,3 +1713,8 @@ body.panel-resizing-v,body.panel-resizing-v *{cursor:row-resize !important}
 .api-tree-item-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;font-weight:500;color:var(--text)}
 .api-tree-item.active .api-tree-item-name{color:#166534;font-weight:650}
 .api-tree-empty{margin-left:2px;padding:4px 8px 5px;font-size:11px;color:var(--text-faint)}
+
+/* API 请求左侧栏拖拽调宽 */
+.api-root{gap:6px}
+.api-root>.panel-resizer{width:6px;flex:0 0 6px;margin:0 -3px;align-self:stretch}
+.api-side{min-width:0}
