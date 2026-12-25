@@ -31,7 +31,8 @@ const PATHS = {
   design: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
   rowsAdd: '<path d="M4 6h16M4 12h10M4 18h10"/><path d="M18 13v6M15 16h6"/>',
-  key: '<circle cx="7.5" cy="15.5" r="3.5"/><path d="M10 13l9-9"/><path d="M15.5 7.5l2.5 2.5"/>'
+  key: '<circle cx="7.5" cy="15.5" r="3.5"/><path d="M10 13l9-9"/><path d="M15.5 7.5l2.5 2.5"/>',
+  star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>'
 }
 </script>
 

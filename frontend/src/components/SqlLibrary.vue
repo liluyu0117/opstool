@@ -267,7 +267,7 @@ function openInQueryNow() {
     toast('请选择连接或数据库', 'info')
     return
   }
-  openInQuery(targetConnId.value, targetDb.value, draft.sql, draft.name || 'SQL 库')
+  openInQuery(targetConnId.value, targetDb.value, draft.sql, draft.name || 'SQL 库', draft.id)
   toast('已在查询页签中打开', 'success')
 }
 </script>

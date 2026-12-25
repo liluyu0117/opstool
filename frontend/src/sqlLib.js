@@ -16,7 +16,7 @@ export const sqlLib = reactive({
   category: 'all',
   tag: '',
   // one-shot request to open a script in a query tab of a workbench
-  pendingQuery: null, // { connId, db, sql, title, nonce }
+  pendingQuery: null, // { connId, db, sql, title, scriptId, nonce }
   // ask DevView to activate (or open) the workbench of connId and switch back to 数据库连接
   focusConn: null // { connId, nonce }
 })
@@ -93,8 +93,8 @@ export async function recordExecution(id, rec) {
 }
 
 // Open a SQL library script in a query tab of the workbench bound to connId.
-export function openInQuery(connId, db, sql, title) {
+export function openInQuery(connId, db, sql, title, scriptId = '') {
   const nonce = Date.now()
-  sqlLib.pendingQuery = { connId, db: db || '', sql: sql || '', title: title || 'SQL 库', nonce }
+  sqlLib.pendingQuery = { connId, db: db || '', sql: sql || '', title: title || 'SQL 库', scriptId: scriptId || '', nonce }
   sqlLib.focusConn = { connId, nonce }
 }

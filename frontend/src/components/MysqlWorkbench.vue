@@ -8,7 +8,8 @@ import TableDesign from './TableDesign.vue'
 import DropSelect from './DropSelect.vue'
 import PanelResizer from './PanelResizer.vue'
 import { usePanelWidth } from '../resize.js'
-import { sqlLib, loadSqlLib, createScript } from '../sqlLib.js'
+import { sqlLib, loadSqlLib, createScript, findScript, saveScript } from '../sqlLib.js'
+import { downloadText as downloadTextFile, downloadBlob, buildCsv, buildTsv, buildJson, buildInsertSql as buildExportInsertSql, buildXlsx, guessTableName, safeFileName, fileStamp } from '../exporters.js'
 
 const props = defineProps({ conn: Object })
 const emit = defineEmits(['disconnect'])
@@ -870,7 +871,7 @@ function newQuery(db, sql = '', title = null) {
   const key = 'q-' + n
   const tab = {
     key, kind: 'query', title: title || '无标题 ' + n, connId, db: db || props.conn.database || dbs.value[0] || '',
-    sql, saved: false, savedId: null, result: null, message: '', error: '', resultTab: 'result', selCell: { r: 0, c: 0 }, loading: false
+    sql, saved: false, savedId: null, libId: null, result: null, message: '', error: '', resultTab: 'result', selCell: { r: 0, c: 0 }, loading: false
   }
   tabs.value.push(tab)
   activeKey.value = key
@@ -880,9 +881,10 @@ function newQuery(db, sql = '', title = null) {
 // ---------- SQL 库 (global scripts, not bound to a connection/database) ----------
 watch(() => sqlLib.pendingQuery, (p) => {
   if (!p || p.connId !== connId) return
-  const { db, sql, title } = p
+  const { db, sql, title, scriptId } = p
   sqlLib.pendingQuery = null
-  newQuery(db || '', sql || '', title || 'SQL 库')
+  const tab = newQuery(db || '', sql || '', title || 'SQL 库')
+  if (scriptId) tab.libId = scriptId
 }, { immediate: true })
 
 const sqlLibPickerOpen = ref(false)
@@ -905,32 +907,108 @@ async function pickSqlLibScript(sc) {
   }
   sqlLibPickerOpen.value = false
   if (!q) {
-    newQuery(sc.db || '', sc.sql || '', sc.name || 'SQL 库')
+    const tab = newQuery(sc.db || '', sc.sql || '', sc.name || 'SQL 库')
+    tab.libId = sc.id || null
   } else {
     q.sql = sc.sql || ''
     if (sc.name) q.title = sc.name
+    q.libId = sc.id || null
   }
   toast('已载入 SQL 库脚本：' + (sc.name || ''), 'success')
 }
 
+// ---------- 保存查询到 SQL 库 ----------
+const sqlLibSave = reactive({
+  open: false, mode: 'create', targetId: '', targetName: '', name: '', category: '', tagsText: '', description: '',
+  fullSql: '', selSql: '', useSel: false, saving: false, error: ''
+})
+const sqlLibSaveSql = computed(() => (sqlLibSave.useSel && sqlLibSave.selSql ? sqlLibSave.selSql : sqlLibSave.fullSql))
+const sqlLibSaveCategories = computed(() => {
+  const opts = (sqlLib.categories || []).map((c) => ({ label: c, value: c }))
+  opts.push({ label: '＋ 新建分类…', value: '__new__' })
+  return opts
+})
+async function onSqlSaveCategory(v) {
+  if (v === '__new__') {
+    const name = await askText('新建分类', '', '分类名称，如 发布检查')
+    const t = String(name || '').trim()
+    if (t) {
+      if (!sqlLib.categories.includes(t)) sqlLib.categories.push(t)
+      sqlLibSave.category = t
+    }
+    return
+  }
+  sqlLibSave.category = v
+}
+
+function sqlLibSaveTitle(linked, q) {
+  if (linked) return linked.name
+  if (q && q.title && !/^无标题/.test(q.title)) return q.title
+  return 'SQL 脚本'
+}
+
 async function saveSqlToLibrary() {
   const q = activeQuery.value
+  if (!q) return
   const ta = sqlInputRef.value
-  let sel = ''
-  if (ta) sel = ta.value.slice(ta.selectionStart, ta.selectionEnd).trim()
-  const sql = sel || (q && q.sql ? q.sql.trim() : '')
-  if (!sql) {
+  const sel = ta ? ta.value.slice(ta.selectionStart, ta.selectionEnd).trim() : ''
+  const full = (q.sql || '').trim()
+  if (!full && !sel) {
     toast('没有可保存的 SQL', 'info')
     return
   }
-  const def = q && q.title && !/^无标题/.test(q.title) ? q.title : ''
-  const name = await askText('保存到 SQL 库', def || 'SQL 脚本', '脚本名称')
-  if (name === null || name === undefined) return
+  await loadSqlLib(true)
+  const linked = q.libId ? findScript(q.libId) : null
+  sqlLibSave.mode = linked ? 'update' : 'create'
+  sqlLibSave.targetId = linked ? linked.id : ''
+  sqlLibSave.targetName = linked ? linked.name : ''
+  sqlLibSave.name = sqlLibSaveTitle(linked, q)
+  sqlLibSave.category = linked ? (linked.category || '') : (sqlLib.categories.includes('取数 SQL') ? '取数 SQL' : (sqlLib.categories[0] || '取数 SQL'))
+  sqlLibSave.tagsText = linked ? (linked.tags || []).join(', ') : ''
+  sqlLibSave.description = linked ? (linked.description || '') : (q.db ? '来自查询 · 数据库 ' + q.db : '')
+  sqlLibSave.fullSql = full || sel
+  sqlLibSave.selSql = sel
+  sqlLibSave.useSel = !!sel && sel !== full
+  sqlLibSave.saving = false
+  sqlLibSave.error = ''
+  sqlLibSave.open = true
+}
+
+async function submitSqlLibSave() {
+  if (sqlLibSave.saving) return
+  const name = sqlLibSave.name.trim()
+  if (!name) {
+    sqlLibSave.error = '请输入脚本名称'
+    return
+  }
+  const sql = sqlLibSaveSql.value.trim()
+  if (!sql) {
+    sqlLibSave.error = 'SQL 内容不能为空'
+    return
+  }
+  sqlLibSave.saving = true
+  sqlLibSave.error = ''
+  const tags = sqlLibSave.tagsText.split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean)
+  const payload = { name, description: (sqlLibSave.description || '').trim(), category: sqlLibSave.category || '未分类', tags, sql }
   try {
-    const created = await createScript({ name: String(name).trim() || '未命名 SQL', description: q && q.db ? '来自查询 · ' + q.db : '', category: '取数 SQL', tags: [], sql })
-    toast('已保存到 SQL 库：' + created.name, 'success')
+    const q = activeQuery.value
+    if (sqlLibSave.mode === 'update' && sqlLibSave.targetId) {
+      const saved = await saveScript(sqlLibSave.targetId, payload)
+      if (q) q.libId = saved.id
+      toast('已更新 SQL 库脚本：' + saved.name + '（v' + (saved.version || 1) + '）', 'success')
+    } else {
+      const saved = await createScript(payload)
+      toast('已保存到 SQL 库：' + saved.name + '（分类：' + (saved.category || '未分类') + '）', 'success')
+      if (q) {
+        q.libId = saved.id
+        if (!q.title || /^无标题/.test(q.title)) q.title = saved.name
+      }
+    }
+    sqlLibSave.open = false
   } catch (e) {
-    toast(e.message, 'error', 5000)
+    sqlLibSave.error = e.message || '保存失败'
+  } finally {
+    sqlLibSave.saving = false
   }
 }
 
@@ -2383,11 +2461,70 @@ function downloadCsv(filename, columns, rows) {
   URL.revokeObjectURL(url)
 }
 
-function exportQueryCsv() {
+function queryExportData() {
   const q = activeQuery.value
-  if (!q || !q.result || q.result.kind !== 'rows' || !q.result.rows.length) return
-  downloadCsv('query-result.csv', q.result.columns.map((c) => c.label), q.result.rows)
-  toast('已导出 CSV', 'success')
+  if (!q || !q.result || q.result.kind !== 'rows') return null
+  if (!q.result.rows.length) {
+    toast('查询结果为空，没有可导出的数据', 'info')
+    return null
+  }
+  return { q, columns: (q.result.columns || []).map((c) => c.label), rows: q.result.rows }
+}
+
+function queryExportBase(q) {
+  const name = q.title && !/^无标题/.test(q.title) ? q.title : 'query-result'
+  return safeFileName(name, 'query-result') + '-' + fileStamp()
+}
+
+function exportQueryResult(format) {
+  const d = queryExportData()
+  if (!d) return
+  const { q, columns, rows } = d
+  const base = queryExportBase(q)
+  const truncatedNote = q.result.truncated ? '；结果已截断，仅导出当前 ' + rows.length + ' 行' : ''
+  if (format === 'csv') {
+    downloadTextFile(base + '.csv', buildCsv(columns, rows), 'text/csv;charset=utf-8;')
+    toast('已导出 CSV：' + base + '.csv（' + rows.length + ' 行）' + truncatedNote, 'success')
+  } else if (format === 'xlsx') {
+    downloadBlob(base + '.xlsx', buildXlsx(columns, rows))
+    toast('已导出 Excel：' + base + '.xlsx（' + rows.length + ' 行）' + truncatedNote, 'success')
+  } else if (format === 'json') {
+    downloadTextFile(base + '.json', buildJson(columns, rows), 'application/json;charset=utf-8')
+    toast('已导出 JSON：' + base + '.json（' + rows.length + ' 行）' + truncatedNote, 'success')
+  } else if (format === 'sql') {
+    const table = guessTableName(q.sql || '')
+    downloadTextFile(base + '.sql', buildExportInsertSql(columns, rows, table), 'text/plain;charset=utf-8')
+    toast('已导出 SQL：' + base + '.sql（INSERT INTO ' + table + '，' + rows.length + ' 行）' + truncatedNote, 'success')
+  }
+}
+
+function copyQueryTsv() {
+  const d = queryExportData()
+  if (!d) return
+  copyText(buildTsv(d.columns, d.rows), '查询结果（TSV）')
+}
+
+function openQueryExportMenu(ev) {
+  const d = queryExportData()
+  if (!d) return
+  // stop the real click from bubbling to the document handler that closes context menus
+  if (ev) {
+    ev.preventDefault()
+    ev.stopPropagation()
+  }
+  const el = ev && ev.currentTarget
+  const r = el && el.getBoundingClientRect ? el.getBoundingClientRect() : null
+  const anchor = r
+    ? { clientX: Math.max(8, r.right - 200), clientY: r.top - 6, preventDefault() {}, stopPropagation() {} }
+    : ev
+  openCtx(anchor, [
+    { label: '导出 CSV（.csv）', icon: '⤓', action: () => exportQueryResult('csv') },
+    { label: '导出 Excel（.xlsx）', icon: '▦', action: () => exportQueryResult('xlsx') },
+    { label: '导出 JSON（.json）', icon: '{ }', action: () => exportQueryResult('json') },
+    { label: '导出 SQL 插入脚本（.sql）', icon: '⌗', action: () => exportQueryResult('sql') },
+    { sep: true },
+    { label: '复制结果为 TSV', icon: '⎘', action: () => copyQueryTsv() }
+  ])
 }
 
 function exportTableCsv(tab) {
@@ -2825,6 +2962,7 @@ onBeforeUnmount(() => {
             <span class="qt-sep"></span>
             <button class="qt-btn icon-only" title="保存查询" @click="saveQuery"><Icon name="save" /></button>
             <button class="qt-btn icon-only" title="另存为" @click="saveQueryAs"><Icon name="saveAs" /></button>
+            <button class="qt-btn icon-only" title="保存到 SQL 库" @click="saveSqlToLibrary"><Icon name="star" /></button>
             <button class="qt-btn icon-only" title="查询记录" @click="historyOpen = true"><Icon name="history" /></button>
             <button class="qt-btn icon-only" title="从 SQL 库打开" @click="openSqlLibPicker"><Icon name="sql" /></button>
             <span class="flex1"></span>
@@ -2910,7 +3048,10 @@ onBeforeUnmount(() => {
                   </div>
                   <div class="grid-foot">
                     <span>{{ activeQuery.result.rows.length }} 条记录（共 {{ activeQuery.result.rows.length }} 条{{ activeQuery.result.truncated ? '，已截断' : '' }}）</span>
-                    <button class="btn btn-ghost btn-sm icon-only" title="导出 CSV" @click="exportQueryCsv"><Icon name="csv" /></button>
+                    <span class="foot-actions">
+                      <button class="btn btn-ghost btn-sm" title="把当前 SQL 保存到 SQL 库" @click="saveSqlToLibrary"><Icon name="star" :size="13" /> 保存到 SQL 库</button>
+                      <button class="btn btn-ghost btn-sm" title="导出查询结果（CSV / Excel / JSON / SQL）" @click="openQueryExportMenu($event)"><Icon name="download" :size="13" /> 导出</button>
+                    </span>
                   </div>
                 </div>
                 <aside v-if="activeQuery.result.columns?.length" class="cell-editor">
@@ -3492,6 +3633,54 @@ onBeforeUnmount(() => {
         <button class="btn btn-sm" @click="clearHistory">清空记录</button>
         <span class="flex1"></span>
         <button class="btn btn-primary" @click="historyOpen = false">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 保存到 SQL 库 -->
+  <div v-if="sqlLibSave.open" class="modal-mask" @click.self="sqlLibSave.open = false">
+    <div class="modal" style="width: 620px">
+      <div class="modal-head">
+        <h3>保存到 SQL 库</h3>
+        <button class="btn btn-ghost btn-sm" @click="sqlLibSave.open = false">✕</button>
+      </div>
+      <div class="modal-body" style="gap: 10px">
+        <div v-if="sqlLibSave.targetId" class="sqlsave-mode">
+          <label class="sqlsave-radio" :class="{ on: sqlLibSave.mode === 'update' }">
+            <input type="radio" value="update" v-model="sqlLibSave.mode" />
+            <span>更新原脚本「{{ sqlLibSave.targetName }}」<em>保留历史版本</em></span>
+          </label>
+          <label class="sqlsave-radio" :class="{ on: sqlLibSave.mode === 'create' }">
+            <input type="radio" value="create" v-model="sqlLibSave.mode" />
+            <span>另存为新脚本</span>
+          </label>
+        </div>
+        <div class="sqlsave-grid">
+          <label>脚本名称</label>
+          <input v-model="sqlLibSave.name" class="input" placeholder="例如：查询近 7 天订单金额" @keydown.enter="submitSqlLibSave" />
+          <label>分类</label>
+          <DropSelect :model-value="sqlLibSave.category" :options="sqlLibSaveCategories" placeholder="选择分类" @update:model-value="onSqlSaveCategory" />
+          <label>标签</label>
+          <input v-model="sqlLibSave.tagsText" class="input" placeholder="标签，逗号分隔（可选）" />
+          <label>描述</label>
+          <input v-model="sqlLibSave.description" class="input" placeholder="描述 / 使用说明（可选）" />
+        </div>
+        <div class="sqlsave-sql-head">
+          <span>SQL 内容</span>
+          <label v-if="sqlLibSave.selSql && sqlLibSave.selSql !== sqlLibSave.fullSql" class="sqlsave-sel">
+            <input type="checkbox" v-model="sqlLibSave.useSel" /> 仅保存选中的 SQL（{{ sqlLibSave.selSql.length }} 字符）
+          </label>
+          <span v-else class="hint">整个查询（{{ sqlLibSave.fullSql.length }} 字符）</span>
+        </div>
+        <pre class="sqlsave-sql">{{ sqlLibSaveSql }}</pre>
+        <div v-if="sqlLibSave.error" class="err-box">{{ sqlLibSave.error }}</div>
+      </div>
+      <div class="modal-foot">
+        <span class="hint" style="flex: 1">保存后可在「开发 → SQL 库」中分类管理、查看版本并选择连接/数据库直接执行</span>
+        <button class="btn" @click="sqlLibSave.open = false">取消</button>
+        <button class="btn btn-primary" :disabled="sqlLibSave.saving" @click="submitSqlLibSave">
+          {{ sqlLibSave.saving ? '保存中…' : (sqlLibSave.mode === 'update' ? '更新脚本' : '保存到 SQL 库') }}
+        </button>
       </div>
     </div>
   </div>
