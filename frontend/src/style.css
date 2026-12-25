@@ -1355,3 +1355,17 @@ body.panel-resizing-v,body.panel-resizing-v *{cursor:row-resize !important}
 .audit-detail-rows{display:flex;flex-direction:column;gap:3px;margin-top:6px;font-size:11px;color:var(--text-dim);line-height:1.5}
 .audit-detail-actions{display:flex;gap:6px;margin-top:7px}
 .audit-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}
+/* ---- connection groups (folders) in 我的连接 sidebar ---- */
+.lp-head-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.conn-group-scroll{display:flex;flex-direction:column;gap:6px}
+.conn-group{border:1px solid transparent;border-radius:10px;padding:2px;transition:background .12s,border-color .12s}
+.conn-group.drag-over{background:rgba(32,187,54,0.07);border-color:rgba(32,187,54,0.45)}
+.conn-group-head{display:flex;align-items:center;gap:6px;padding:6px 7px;border-radius:7px;cursor:pointer;user-select:none;color:var(--text);font-size:12.5px;font-weight:600}
+.conn-group-head:hover{background:rgba(15,23,42,0.045)}
+.conn-group-head .cat-caret{width:10px;font-size:9px;color:var(--text-faint);flex-shrink:0}
+.cg-ico{font-size:13px;line-height:1;flex-shrink:0}
+.cg-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cg-count{font-family:var(--mono);font-size:10.5px;font-weight:500;color:var(--text-faint);padding:0 6px;border-radius:999px;background:rgba(15,23,42,0.05);flex-shrink:0}
+.conn-group .conn-row{margin-left:10px}
+.conn-group-empty{margin-left:10px;padding:4px 8px 6px}
+.conn-row.dragging{opacity:.45}

@@ -45,6 +45,37 @@ public class ConnectionController {
         return store.listViews();
     }
 
+    // ---------- connection groups (folders) ----------
+    @GetMapping("/groups")
+    public List<Map<String, Object>> groups() {
+        return store.listGroups();
+    }
+
+    @PostMapping("/groups")
+    public Map<String, Object> createGroup(@RequestBody Map<String, Object> body) {
+        return store.createGroup(body.get("name") == null ? "" : String.valueOf(body.get("name")));
+    }
+
+    @PutMapping("/groups/{id}")
+    public Map<String, Object> renameGroup(@PathVariable String id, @RequestBody Map<String, Object> body) {
+        return store.renameGroup(id, body.get("name") == null ? "" : String.valueOf(body.get("name")));
+    }
+
+    @DeleteMapping("/groups/{id}")
+    public Map<String, Object> deleteGroup(@PathVariable String id) {
+        store.deleteGroup(id);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        return out;
+    }
+
+    @PutMapping("/{id}/group")
+    public ConnectionView moveGroup(@PathVariable String id, @RequestBody Map<String, Object> body) {
+        String gid = body.get("groupId") == null ? "" : String.valueOf(body.get("groupId"));
+        ConnectionConfig c = store.setConnectionGroup(id, gid);
+        return ConnectionView.from(c, store.tunnelName(c.sshTunnelId));
+    }
+
     @PostMapping
     public ConnectionView create(@RequestBody ConnectionInput input) {
         ConnectionConfig c = store.create(input);

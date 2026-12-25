@@ -515,7 +515,7 @@ public class SyncService {
             String ts = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
             Path bdir = dir.resolve("backups").resolve("restore-" + ts);
             Files.createDirectories(bdir);
-            for (String name : new String[]{"notes.json", "sql_library.json", "connections.json", "secret.key", "sync.json"}) {
+            for (String name : new String[]{"notes.json", "sql_library.json", "connections.json", "connection_groups.json", "sql_audit.json", "secret.key", "sync.json"}) {
                 Path src = dir.resolve(name);
                 if (Files.exists(src)) {
                     Files.copy(src, bdir.resolve(name), StandardCopyOption.REPLACE_EXISTING);
