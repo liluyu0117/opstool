@@ -3,6 +3,7 @@ package com.opstool.store;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.opstool.util.ApiException;
 import com.opstool.util.AppPaths;
 import jakarta.annotation.PostConstruct;
 import org.springframework.stereotype.Component;
@@ -166,6 +167,71 @@ public class ApiRequestStore {
         item.put("updatedAt", now);
         persist(savedFile, saved);
         return new LinkedHashMap<>(item);
+    }
+
+    public synchronized Map<String, Object> addGroup(String name) {
+        String n = name == null ? "" : name.trim();
+        if (n.isEmpty()) {
+            throw new ApiException("目录名称不能为空");
+        }
+        if (n.length() > 40) {
+            n = n.substring(0, 40);
+        }
+        if (savedGroups().contains(n)) {
+            throw new ApiException("目录已存在: " + n);
+        }
+        savedGroups().add(n);
+        persist(savedFile, saved);
+        return listSaved();
+    }
+
+    public synchronized Map<String, Object> renameGroup(String oldName, String newName) {
+        String from = oldName == null ? "" : oldName.trim();
+        String to = newName == null ? "" : newName.trim();
+        if ("默认".equals(from)) {
+            throw new ApiException("默认目录不能重命名");
+        }
+        if (!savedGroups().contains(from)) {
+            throw new ApiException("目录不存在: " + from);
+        }
+        if (to.isEmpty()) {
+            throw new ApiException("目录名称不能为空");
+        }
+        if (to.length() > 40) {
+            to = to.substring(0, 40);
+        }
+        if (!to.equals(from) && savedGroups().contains(to)) {
+            throw new ApiException("目录已存在: " + to);
+        }
+        List<String> groups = savedGroups();
+        int idx = groups.indexOf(from);
+        if (idx >= 0) {
+            groups.set(idx, to);
+        }
+        for (Map<String, Object> it : savedItems()) {
+            if (from.equals(str(it.get("group")))) {
+                it.put("group", to);
+            }
+        }
+        persist(savedFile, saved);
+        return listSaved();
+    }
+
+    public synchronized Map<String, Object> deleteGroup(String name) {
+        String n = name == null ? "" : name.trim();
+        if ("默认".equals(n)) {
+            throw new ApiException("默认目录不能删除");
+        }
+        if (!savedGroups().remove(n)) {
+            throw new ApiException("目录不存在: " + n);
+        }
+        for (Map<String, Object> it : savedItems()) {
+            if (n.equals(str(it.get("group")))) {
+                it.put("group", "默认");
+            }
+        }
+        persist(savedFile, saved);
+        return listSaved();
     }
 
     public synchronized void deleteItem(String id) {

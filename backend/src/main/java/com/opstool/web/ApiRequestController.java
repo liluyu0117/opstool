@@ -56,6 +56,21 @@ public class ApiRequestController {
         return out;
     }
 
+    @PostMapping("/groups")
+    public Map<String, Object> addGroup(@RequestBody Map<String, Object> body) {
+        return store.addGroup(body.get("name") == null ? "" : String.valueOf(body.get("name")));
+    }
+
+    @PutMapping("/groups/{name}")
+    public Map<String, Object> renameGroup(@PathVariable String name, @RequestBody Map<String, Object> body) {
+        return store.renameGroup(name, body.get("name") == null ? "" : String.valueOf(body.get("name")));
+    }
+
+    @DeleteMapping("/groups/{name}")
+    public Map<String, Object> deleteGroup(@PathVariable String name) {
+        return store.deleteGroup(name);
+    }
+
     @GetMapping("/history")
     public List<Map<String, Object>> history() {
         return store.listHistory();

@@ -1685,3 +1685,13 @@ body.panel-resizing-v,body.panel-resizing-v *{cursor:row-resize !important}
 .are-meta{margin-top:6px;font-family:var(--mono);font-size:11px;opacity:.85;word-break:break-all}
 .api-resp-error{margin:12px;padding:11px 13px;border:1px solid #fecaca;background:#fef2f2;border-radius:9px;color:#b91c1c}
 .api-resp-nobody{font-size:12px}
+
+/* ---- API 请求：保存接口目录（文件夹） ---- */
+.api-folder-head{display:flex;align-items:center;gap:6px;padding:6px 7px;border-radius:7px;cursor:pointer;user-select:none;font-size:12.5px;font-weight:600;color:var(--text);flex-shrink:0;margin-top:2px}
+.api-folder-head:hover{background:rgba(15,23,42,0.045)}
+.api-folder-head .cat-caret{width:10px;font-size:9px;color:var(--text-faint);flex-shrink:0}
+.api-folder-ico{font-size:13px;line-height:1;flex-shrink:0}
+.api-folder-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.api-saved-scroll .api-saved-item{margin-left:10px}
+.api-folder-empty{margin-left:10px;padding:4px 8px 6px}
+.api-saved-scroll .lp-empty{padding:14px 8px;line-height:1.7}

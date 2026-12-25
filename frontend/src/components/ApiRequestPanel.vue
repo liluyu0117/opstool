@@ -91,7 +91,24 @@ const sideTab = ref('saved')
 const saved = reactive({ groups: ['默认'], items: [] })
 const history = ref([])
 const sideQ = ref('')
-const groupFilter = ref('all')
+const collapsedGroups = ref((() => {
+  try {
+    const arr = JSON.parse(localStorage.getItem('ops_api_group_collapsed') || '[]')
+    return Array.isArray(arr) ? arr : []
+  } catch (e) { return [] }
+})())
+function persistCollapsed() {
+  try { localStorage.setItem('ops_api_group_collapsed', JSON.stringify(collapsedGroups.value)) } catch (e) { /* ignore */ }
+}
+function isGroupCollapsed(name) {
+  return !sideQ.value.trim() && collapsedGroups.value.includes(name)
+}
+function toggleGroupCollapsed(name) {
+  const i = collapsedGroups.value.indexOf(name)
+  if (i >= 0) collapsedGroups.value.splice(i, 1)
+  else collapsedGroups.value.push(name)
+  persistCollapsed()
+}
 const reqTab = ref('params')
 const respTab = ref('body')
 const respView = ref('tree')
@@ -159,22 +176,31 @@ onBeforeUnmount(() => {
   if (controller) controller.abort()
 })
 
-const groupOptions = computed(() => [{ label: '全部分组', value: 'all' }, ...saved.groups.map((g) => ({ label: g, value: g }))])
-const savedFiltered = computed(() => {
+const savedTree = computed(() => {
   const q = sideQ.value.trim().toLowerCase()
-  return (saved.items || []).filter((it) => {
-    if (groupFilter.value !== 'all' && (it.group || '默认') !== groupFilter.value) return false
+  const allItems = saved.items || []
+  if (!allItems.length && saved.groups.length <= 1 && !q) return []
+  const match = (it) => {
     if (!q) return true
     const r = it.request || {}
     return [it.name, it.group, (it.tags || []).join(' '), r.url, r.method].join(' ').toLowerCase().includes(q)
-  })
+  }
+  const filtered = allItems.filter(match)
+  const names = [...saved.groups]
+  const tree = names.map((g) => ({ name: g, custom: g !== '默认', items: filtered.filter((it) => (it.group || '默认') === g) }))
+  const def = tree.find((g) => g.name === '默认')
+  for (const it of filtered) {
+    if (def && !names.includes(it.group || '默认')) def.items.push(it)
+  }
+  if (q) return tree.filter((g) => g.items.length)
+  return tree
 })
 const historyFiltered = computed(() => {
   const q = sideQ.value.trim().toLowerCase()
   if (!q) return history.value
   return history.value.filter((h) => [h.method, h.url, String(h.status || '')].join(' ').toLowerCase().includes(q))
 })
-const saveGroupOptions = computed(() => [...saved.groups.map((g) => ({ label: g, value: g })), { label: '＋ 新建分组…', value: '__new__' }])
+const saveGroupOptions = computed(() => [...saved.groups.map((g) => ({ label: g, value: g })), { label: '＋ 新建目录…', value: '__new__' }])
 
 /* ---------- URL <-> Params sync ---------- */
 function parseQueryParams(rawUrl) {
@@ -399,7 +425,7 @@ function openSaveModal(asNew = false) {
 }
 async function onSaveGroupPick(v) {
   if (v === '__new__') {
-    const name = await askText('新建分组', '', '分组名称，如 用户中心 / 订单')
+    const name = await askText('新建目录', '', '目录名称，如 用户中心 / 订单')
     const t = String(name || '').trim()
     if (t) {
       if (!saved.groups.includes(t)) saved.groups.push(t)
@@ -437,11 +463,114 @@ async function submitSave() {
     saveBusy.value = false
   }
 }
+function newRequestInGroup(g) {
+  loadRequest(blankRequest())
+  if (g) req.group = g
+  reqTab.value = 'params'
+  sideTab.value = 'saved'
+  toast(g && g !== '默认' ? '已在目录「' + g + '」新建请求' : '已新建请求', 'success')
+}
+function savedAreaCtx(ev) {
+  openCtx(ev, [
+    { label: '新建接口', icon: '＋', action: () => newRequestInGroup('默认') },
+    { label: '新建目录…', icon: '📁', action: () => promptNewGroup() },
+    { sep: true },
+    { label: '刷新接口列表', icon: '⟳', action: () => loadSaved().then(() => toast('已刷新接口列表', 'success')).catch(() => {}) }
+  ])
+}
+function folderCtx(ev, g) {
+  const items = [
+    { label: '在此目录新建接口', icon: '＋', action: () => newRequestInGroup(g.name) },
+    { label: '新建目录…', icon: '📁', action: () => promptNewGroup() }
+  ]
+  if (g.custom) {
+    items.push({ sep: true })
+    items.push({ label: '重命名目录…', icon: '✎', action: () => renameGroupPrompt(g) })
+    items.push({ label: '删除目录', icon: '✕', cls: 'danger', action: () => removeGroupPrompt(g) })
+  }
+  openCtx(ev, items)
+}
+async function promptNewGroup() {
+  const name = await askText('新建目录', '', '目录名称，如 用户中心 / 订单')
+  const n = String(name || '').trim()
+  if (!n) return
+  try {
+    const res = await api.post('/api/api-request/groups', { name: n })
+    saved.groups = (res && res.groups) || saved.groups
+    saved.items = (res && res.items) || saved.items
+    toast('已新建目录：' + n, 'success')
+  } catch (e) {
+    toast(e.message, 'error', 4000)
+  }
+}
+async function renameGroupPrompt(g) {
+  const name = await askText('重命名目录', g.name, '目录名称')
+  const n = String(name || '').trim()
+  if (!n || n === g.name) return
+  try {
+    const res = await api.put('/api/api-request/groups/' + encodeURIComponent(g.name), { name: n })
+    saved.groups = (res && res.groups) || saved.groups
+    saved.items = (res && res.items) || saved.items
+    const ci = collapsedGroups.value.indexOf(g.name)
+    if (ci >= 0) {
+      collapsedGroups.value.splice(ci, 1, n)
+      persistCollapsed()
+    }
+    if (req.group === g.name) req.group = n
+    if (saveModal.group === g.name) saveModal.group = n
+    toast('目录已重命名', 'success')
+  } catch (e) {
+    toast(e.message, 'error', 4000)
+  }
+}
+async function removeGroupPrompt(g) {
+  if (!(await askConfirm(`确定删除目录「${g.name}」吗？目录内的接口会移动到「默认」目录。`, '删除目录'))) return
+  try {
+    const res = await api.del('/api/api-request/groups/' + encodeURIComponent(g.name))
+    saved.groups = (res && res.groups) || saved.groups
+    saved.items = (res && res.items) || saved.items
+    if (req.group === g.name) req.group = '默认'
+    if (saveModal.group === g.name) saveModal.group = '默认'
+    toast('目录已删除', 'success')
+  } catch (e) {
+    toast(e.message, 'error', 4000)
+  }
+}
+async function moveSavedToGroup(it, gname) {
+  if ((it.group || '默认') === gname) return
+  try {
+    await api.put('/api/api-request/saved/' + it.id, { name: it.name, group: gname, tags: it.tags || [], request: it.request || {} })
+    await loadSaved()
+    if (req.id === it.id) req.group = gname
+    toast(`已将「${it.name}」移动到「${gname}」`, 'success')
+  } catch (e) {
+    toast(e.message, 'error', 4000)
+  }
+}
+async function moveSavedToNewGroup(it) {
+  const name = await askText('新建目录并移入', '', '目录名称，如 用户中心 / 订单')
+  const n = String(name || '').trim()
+  if (!n) return
+  try {
+    await api.post('/api/api-request/groups', { name: n })
+    await moveSavedToGroup(it, n)
+  } catch (e) {
+    toast(e.message, 'error', 4000)
+  }
+}
 function savedCtx(ev, it) {
+  const cur = it.group || '默认'
+  const moves = saved.groups.map((g) => ({
+    label: (cur === g ? '✓ ' : '') + g,
+    action: () => moveSavedToGroup(it, g),
+    disabled: cur === g
+  }))
+  moves.push({ label: '新建目录并移入…', icon: '＋', action: () => moveSavedToNewGroup(it) })
   openCtx(ev, [
     { label: '打开', icon: '▶', cls: 'load', action: () => openSavedItem(it) },
     { label: '重命名接口', icon: '✎', action: () => renameSaved(it) },
     { label: '复制接口', icon: '⧉', action: () => duplicateSaved(it) },
+    { label: '移动到目录', icon: '📁', submenu: moves },
     { sep: true },
     { label: '删除接口', icon: '✕', cls: 'danger', action: () => deleteSaved(it) }
   ])
@@ -687,26 +816,39 @@ function copyVal(v, label) {
         <input v-model="sideQ" class="input" placeholder="搜索名称 / URL / 方法" />
       </div>
       <template v-if="sideTab === 'saved'">
-        <div class="api-side-filter">
-          <DropSelect size="sm" :model-value="groupFilter" :options="groupOptions" placeholder="分组" @update:model-value="(v) => (groupFilter = v)" />
-        </div>
-        <div class="api-side-list">
-          <div v-if="!savedFiltered.length" class="lp-empty">{{ saved.items.length ? '没有匹配的接口' : '还没有保存的接口，发送请求后可点击「保存」' }}</div>
-          <div
-            v-for="it in savedFiltered"
-            :key="it.id"
-            class="api-saved-item"
-            :class="{ active: req.id === it.id }"
-            @click="openSavedItem(it)"
-            @contextmenu.prevent="savedCtx($event, it)"
-          >
-            <div class="api-saved-top">
-              <span class="cap-method" :class="'m-' + String((it.request && it.request.method) || 'get').toLowerCase()">{{ (it.request && it.request.method) || 'GET' }}</span>
-              <span class="api-saved-name">{{ it.name }}</span>
+        <div class="api-side-list api-saved-scroll" @contextmenu.prevent="savedAreaCtx($event)">
+          <div v-if="!savedTree.length" class="lp-empty">{{ sideQ.trim() ? '没有匹配的接口' : '还没有保存的接口，发送请求后可点击「保存」；右键可新建目录 / 接口' }}</div>
+          <template v-for="g in savedTree" :key="g.name">
+            <div
+              class="api-folder-head"
+              :title="'点击折叠 / 展开目录，右键管理目录'"
+              @click="toggleGroupCollapsed(g.name)"
+              @contextmenu.prevent.stop="folderCtx($event, g)"
+            >
+              <span class="cat-caret">{{ isGroupCollapsed(g.name) ? '▸' : '▾' }}</span>
+              <span class="api-folder-ico">{{ isGroupCollapsed(g.name) ? '📁' : '📂' }}</span>
+              <span class="api-folder-name">{{ g.name }}</span>
+              <span class="cg-count">{{ g.items.length }}</span>
             </div>
-            <div class="api-saved-url mono">{{ (it.request && it.request.url) || '（无 URL）' }}</div>
-            <div class="api-saved-meta"><span class="api-badge">{{ it.group || '默认' }}</span><span v-if="(it.tags || []).length" class="hint">#{{ (it.tags || []).join(' #') }}</span></div>
-          </div>
+            <template v-if="!isGroupCollapsed(g.name)">
+              <div
+                v-for="it in g.items"
+                :key="it.id"
+                class="api-saved-item"
+                :class="{ active: req.id === it.id }"
+                @click="openSavedItem(it)"
+                @contextmenu.prevent.stop="savedCtx($event, it)"
+              >
+                <div class="api-saved-top">
+                  <span class="cap-method" :class="'m-' + String((it.request && it.request.method) || 'get').toLowerCase()">{{ (it.request && it.request.method) || 'GET' }}</span>
+                  <span class="api-saved-name">{{ it.name }}</span>
+                </div>
+                <div class="api-saved-url mono">{{ (it.request && it.request.url) || '（无 URL）' }}</div>
+                <div class="api-saved-meta"><span class="api-badge">{{ it.group || '默认' }}</span><span v-if="(it.tags || []).length" class="hint">#{{ (it.tags || []).join(' #') }}</span></div>
+              </div>
+              <div v-if="!g.items.length" class="lp-empty api-folder-empty">{{ sideQ.trim() ? '没有匹配的接口' : '空目录 · 右键可新建接口，保存接口时也可选择此目录' }}</div>
+            </template>
+          </template>
         </div>
       </template>
       <template v-else>
@@ -964,7 +1106,7 @@ function copyVal(v, label) {
             <label>接口名称</label>
             <input v-model="saveModal.name" class="input" placeholder="如 获取用户列表" @keydown.enter="submitSave" />
             <label>分组</label>
-            <DropSelect :model-value="saveModal.group" :options="saveGroupOptions" placeholder="选择分组" @update:model-value="onSaveGroupPick" />
+            <DropSelect :model-value="saveModal.group" :options="saveGroupOptions" placeholder="选择目录" @update:model-value="onSaveGroupPick" />
             <label>标签</label>
             <input v-model="saveModal.tagsText" class="input" placeholder="标签，逗号分隔（可选）" />
           </div>
