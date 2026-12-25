@@ -1498,3 +1498,11 @@ body.panel-resizing-v,body.panel-resizing-v *{cursor:row-resize !important}
 .jt-val.null{color:#94a3b8;font-style:italic}
 .jt-children{margin-left:9px;padding-left:10px;border-left:1px dashed var(--border-soft)}
 .jt-close{padding-left:0}
+
+/* ---- buttons: prevent text wrapping / overflow ---- */
+.seg{display:inline-flex;align-items:center;gap:4px;flex-wrap:nowrap;flex-shrink:0;max-width:100%}
+.seg button{flex:0 0 auto !important;height:27px;padding:0 9px;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;line-height:1;box-sizing:border-box}
+.seg button.on{background:rgba(32,187,54,0.14);color:#15803d;border-color:rgba(32,187,54,0.35);font-weight:600}
+.pane-head{flex-wrap:wrap;row-gap:5px}
+.pane-head>.btn,.pane-head>.seg,.pane-head .btn,.tool-actions .btn,.lp-head .btn,.lp-foot .btn{flex-shrink:0}
+.btn,.qt-btn,.topnav button,.sub-tab,.dev-top-sql,.dev-top-chip,.tool-cat,.tool-item,.rail-btn,.pager button,.ds-trigger,.calc-key,.status-badge,.badge{white-space:nowrap}
