@@ -780,11 +780,11 @@ async function exportTableSql(db, table) {
   } catch (e) { toast(e.message, 'error', 5000) }
 }
 
-async function exportDbSql(db) {
+async function exportDbSql(db, mode = 'all') {
   try {
-    const res = await api.get(`/api/mysql/dump?connId=${connId}&database=${encodeURIComponent(db)}`)
+    const res = await api.get(`/api/mysql/dump?connId=${connId}&database=${encodeURIComponent(db)}&mode=${encodeURIComponent(mode)}`)
     downloadText(res.filename, res.content, 'application/sql')
-    toast('已导出 ' + res.filename, 'success')
+    toast((mode === 'structure' ? '已转储结构：' : '已转储结构和数据：') + res.filename, 'success')
   } catch (e) { toast(e.message, 'error', 5000) }
 }
 
@@ -843,7 +843,10 @@ function dbCtx(ev, db) {
     { label: '新建查询', icon: '⌕', action: () => newQuery(db) },
     { label: '新建表', icon: '＋', action: () => openDesigner(db, '') },
     { label: '执行 SQL 文件…', icon: '▶', action: () => pickScript(db) },
-    { label: '导出 SQL 文件…', icon: '⤓', action: () => exportDbSql(db) },
+    { label: '转储 SQL 文件', icon: '⤓', submenu: [
+      { label: '仅结构', action: () => exportDbSql(db, 'structure') },
+      { label: '结构和数据', action: () => exportDbSql(db, 'all') }
+    ] },
     { sep: true },
     { label: '删除数据库', icon: '✕', cls: 'danger', action: () => dropObjectOp(db, db, 'database') },
     { label: '复制名称', icon: '⎘', action: () => copyText(db, '数据库名') },

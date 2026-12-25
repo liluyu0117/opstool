@@ -1180,11 +1180,17 @@ public class MysqlService {
     }
 
     public Map<String, Object> dump(String connId, String database, String table) {
+        return dump(connId, database, table, "all");
+    }
+
+    public Map<String, Object> dump(String connId, String database, String table, String mode) {
         ConnectionConfig c = mysqlConn(connId);
+        boolean structureOnly = "structure".equalsIgnoreCase(mode == null ? "" : mode.trim());
         if (database == null || database.isBlank()) {
             throw new ApiException("数据库名不能为空");
         }
         StringBuilder sb = new StringBuilder();
+        sb.append("-- Mode: ").append(structureOnly ? "structure only" : "structure and data").append("\n");
         sb.append("-- OpsTool SQL dump\n-- Database: ").append(database).append("\n\n");
         try (Connection conn = open(c, database)) {
             List<String> tables = new ArrayList<>();
@@ -1212,6 +1218,9 @@ public class MysqlService {
                 }
                 sb.append("-- ----------------------------\n-- Table structure for ").append(t)
                         .append("\n-- ----------------------------\n").append(ddl).append(";\n\n");
+                if (structureOnly) {
+                    continue;
+                }
                 List<String> cols = tableColumns(conn, database, t);
                 if (cols.isEmpty()) {
                     continue;
@@ -1254,9 +1263,11 @@ public class MysqlService {
             throw dbFail("导出 SQL 失败", e);
         }
         Map<String, Object> out = new LinkedHashMap<>();
-        String filename = database + (table != null && !table.isBlank() ? "." + table : "") + ".sql";
+        String base = database + (table != null && !table.isBlank() ? "." + table : "");
+        String filename = base + (structureOnly ? "-structure" : "") + ".sql";
         out.put("filename", filename);
         out.put("content", sb.toString());
+        out.put("mode", structureOnly ? "structure" : "all");
         return out;
     }
 

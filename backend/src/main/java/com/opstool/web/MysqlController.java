@@ -157,8 +157,9 @@ public class MysqlController {
     @GetMapping("/dump")
     public Map<String, Object> dump(@RequestParam String connId,
                                     @RequestParam String database,
-                                    @RequestParam(required = false) String table) {
-        return mysqlService.dump(connId, database, table);
+                                    @RequestParam(required = false) String table,
+                                    @RequestParam(required = false, defaultValue = "all") String mode) {
+        return mysqlService.dump(connId, database, table, mode);
     }
 
     @PostMapping("/run-script")
