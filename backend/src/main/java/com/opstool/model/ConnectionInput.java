@@ -12,4 +12,5 @@ public class ConnectionInput {
     public String password;
     public String database;
     public String sshTunnelId;
+    public String groupId;
 }

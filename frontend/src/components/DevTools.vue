@@ -2,6 +2,7 @@
 import { ref, reactive, computed, watch, onBeforeUnmount } from 'vue'
 import { api } from '../api.js'
 import { toast, copyText, fmtSize, fmtTime, askConfirm } from '../ui.js'
+import JsonTree from './JsonTree.vue'
 
 const props = defineProps({ tool: { type: String, default: 'json' } })
 
@@ -15,6 +16,11 @@ const jsonIn = ref(jsonSample)
 const jsonOut = ref('')
 const jsonMsg = ref('')
 const jsonErr = ref(false)
+const jsonParsed = ref(null)
+const treeSignal = ref({ v: 0, open: true })
+function treeExpandAll(open) {
+  treeSignal.value = { v: treeSignal.value.v + 1, open }
+}
 
 function jsonRun(mode = 'format') {
   try {
@@ -36,10 +42,12 @@ function jsonRun(mode = 'format') {
     } else text = JSON.stringify(val, null, 2)
     jsonOut.value = text
     jsonErr.value = false
+    jsonParsed.value = val !== null && typeof val === 'object' && mode !== 'escape' && mode !== 'stats' ? val : null
     jsonMsg.value = mode === 'escape' || mode === 'stats' ? '' : '校验通过 · ' + text.length + ' 字符'
   } catch (e) {
     jsonOut.value = '解析失败：' + e.message
     jsonErr.value = true
+    jsonParsed.value = null
     jsonMsg.value = ''
   }
 }
@@ -422,14 +430,22 @@ const portKnown = null
 <template>
   <!-- JSON -->
   <template v-if="tool === 'json'">
-    <div class="tool-grid-2">
+    <div class="tool-grid-2 json-grid">
       <div class="tool-pane">
         <div class="pane-head">输入 JSON</div>
         <textarea v-model="jsonIn" class="tool-textarea mono" spellcheck="false"></textarea>
       </div>
       <div class="tool-pane">
-        <div class="pane-head">解析结果 <span class="flex1"></span><button class="btn btn-ghost btn-sm" @click="copyText(jsonOut, '结果')">复制结果</button></div>
-        <pre class="tool-pre mono" :class="{ err: jsonErr }">{{ jsonOut }}</pre>
+        <div class="pane-head">解析结果
+          <span class="flex1"></span>
+          <template v-if="!jsonErr && jsonParsed !== null">
+            <button class="btn btn-ghost btn-sm" title="展开全部节点" @click="treeExpandAll(true)">展开全部</button>
+            <button class="btn btn-ghost btn-sm" title="折叠全部节点" @click="treeExpandAll(false)">折叠全部</button>
+          </template>
+          <button class="btn btn-ghost btn-sm" @click="copyText(jsonOut, '结果')">复制结果</button>
+        </div>
+        <pre v-if="jsonErr || jsonParsed === null" class="tool-pre mono" :class="{ err: jsonErr }">{{ jsonOut }}</pre>
+        <div v-else class="tool-pre json-tree-wrap"><JsonTree :value="jsonParsed" :signal="treeSignal" /></div>
       </div>
     </div>
     <div class="tool-actions">

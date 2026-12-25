@@ -1,23 +1,183 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { api } from '../api.js'
-import { store, loadConnections, findConn, openModal, openCtx, markStatus, openConn } from '../store.js'
-import { toast, TYPE_META, copyText, askConfirm } from '../ui.js'
+import {
+  store, loadConnections, findConn, openModal, openCtx, markStatus, openConn,
+  createConnGroup, renameConnGroup, deleteConnGroup, moveConnToGroup
+} from '../store.js'
+import { toast, TYPE_META, copyText, askConfirm, askText } from '../ui.js'
 import PanelResizer from '../components/PanelResizer.vue'
 import { usePanelWidth } from '../resize.js'
 
 const testingId = ref('')
 const listW = usePanelWidth('home-list', 300, 220, 600)
 
+const searchQ = computed(() => (store.homeSearch || '').trim().toLowerCase())
 const filtered = computed(() => {
-  const q = store.homeSearch.trim().toLowerCase()
+  const q = searchQ.value
   return store.connections.filter((c) => !q || (c.name + ' ' + c.host + ' ' + c.type + ' ' + c.port).toLowerCase().includes(q))
 })
 const isOnline = (c) => store.status[c.id] === 'ok' || (store.devTabs || []).includes(c.id) || store.opsTerminalConn === c.id
-const onlineList = computed(() => filtered.value.filter(isOnline))
-const offlineList = computed(() => filtered.value.filter((c) => !isOnline(c)))
 const selected = computed(() => findConn(store.selectedHome))
 const activeCount = computed(() => store.connections.filter(isOnline).length)
+
+// ---------- connection groups (folders) ----------
+const COLLAPSE_KEY = 'ops_conn_group_collapsed'
+const collapsedGroups = ref((() => {
+  try {
+    const arr = JSON.parse(localStorage.getItem(COLLAPSE_KEY) || '[]')
+    return Array.isArray(arr) ? arr : []
+  } catch (e) {
+    return []
+  }
+})())
+function persistCollapsed() {
+  try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(collapsedGroups.value)) } catch (e) { /* ignore */ }
+}
+function groupKey(g) {
+  return g.id || '__ungrouped__'
+}
+function isCollapsed(key) {
+  return !searchQ.value && collapsedGroups.value.includes(key)
+}
+function toggleGroup(key) {
+  if (searchQ.value) return
+  const i = collapsedGroups.value.indexOf(key)
+  if (i >= 0) collapsedGroups.value.splice(i, 1)
+  else collapsedGroups.value.push(key)
+  persistCollapsed()
+}
+
+const connGroups = computed(() => store.connGroups || [])
+const grouped = computed(() => {
+  const gids = new Set(connGroups.value.map((g) => g.id))
+  const sortConns = (arr) => arr.slice().sort((a, b) => (Number(isOnline(b)) - Number(isOnline(a))) || String(a.name || '').localeCompare(String(b.name || ''), 'zh-Hans-CN'))
+  const out = connGroups.value.map((g) => ({
+    id: g.id,
+    name: g.name,
+    custom: true,
+    items: sortConns(filtered.value.filter((c) => c.groupId === g.id))
+  }))
+  out.push({
+    id: '',
+    name: '未分组',
+    custom: false,
+    items: sortConns(filtered.value.filter((c) => !c.groupId || !gids.has(c.groupId)))
+  })
+  if (searchQ.value) return out.filter((g) => g.items.length)
+  return out
+})
+
+async function newGroup() {
+  const name = await askText('新建连接组', '', '分组名称，如 生产环境 / 测试库')
+  const n = String(name || '').trim()
+  if (!n) return
+  try {
+    const g = await createConnGroup(n)
+    toast('已创建分组：' + g.name, 'success')
+  } catch (e) {
+    toast(e.message, 'error', 5000)
+  }
+}
+
+function groupCtx(ev, g) {
+  const items = [{ label: '新建分组…', icon: '＋', action: () => newGroup() }]
+  if (g.custom) {
+    items.push({ sep: true })
+    items.push({ label: '重命名分组', icon: '✎', action: () => renameGroup(g) })
+    items.push({ label: '删除分组', icon: '✕', cls: 'danger', action: () => removeGroup(g) })
+  }
+  openCtx(ev, items)
+}
+
+// right-click on the empty area of the connection list
+function sidebarCtx(ev) {
+  openCtx(ev, [
+    { label: '新建分组…', icon: '＋', action: () => newGroup() },
+    { label: '刷新连接', icon: '⟳', action: () => loadConnections().then(() => toast('已刷新连接', 'success')).catch((e) => toast(e.message, 'error')) }
+  ])
+}
+
+async function renameGroup(g) {
+  const name = await askText('重命名分组', g.name, '分组名称')
+  const n = String(name || '').trim()
+  if (!n || n === g.name) return
+  try {
+    await renameConnGroup(g.id, n)
+    toast('分组已重命名', 'success')
+  } catch (e) {
+    toast(e.message, 'error', 5000)
+  }
+}
+
+async function removeGroup(g) {
+  if (!(await askConfirm(`确定删除分组「${g.name}」吗？组内连接会回到「未分组」，不会被删除。`, '删除分组'))) return
+  try {
+    await deleteConnGroup(g.id)
+    toast('分组已删除', 'success')
+  } catch (e) {
+    toast(e.message, 'error', 5000)
+  }
+}
+
+async function moveToGroup(c, gid) {
+  if ((c.groupId || '') === (gid || '')) return
+  try {
+    await moveConnToGroup(c.id, gid || '')
+    const gname = gid ? (connGroups.value.find((g) => g.id === gid)?.name || '分组') : '未分组'
+    toast(`已将「${c.name}」移动到「${gname}」`, 'success')
+  } catch (e) {
+    toast(e.message, 'error', 5000)
+  }
+}
+
+async function moveToNewGroup(c) {
+  const name = await askText('新建分组并移入', '', '分组名称，如 生产环境 / 测试库')
+  const n = String(name || '').trim()
+  if (!n) return
+  try {
+    const g = await createConnGroup(n)
+    await moveConnToGroup(c.id, g.id)
+    toast(`已创建分组「${g.name}」并移入「${c.name}」`, 'success')
+  } catch (e) {
+    toast(e.message, 'error', 5000)
+  }
+}
+
+// drag a connection row onto a group header to move it there
+const dragConnId = ref('')
+const dragOverGroup = ref('')
+function onConnDragStart(e, c) {
+  dragConnId.value = c.id
+  try {
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', c.id)
+  } catch (x) { /* ignore */ }
+}
+function onConnDragEnd() {
+  dragConnId.value = ''
+  dragOverGroup.value = ''
+}
+function onGroupDragOver(e, g) {
+  if (!dragConnId.value) return
+  e.preventDefault()
+  try { e.dataTransfer.dropEffect = 'move' } catch (x) { /* ignore */ }
+  dragOverGroup.value = groupKey(g)
+}
+function onGroupDragLeave(e, g) {
+  const cur = groupKey(g)
+  if (dragOverGroup.value === cur && !(e.currentTarget && e.currentTarget.contains(e.relatedTarget))) {
+    dragOverGroup.value = ''
+  }
+}
+function onGroupDrop(e, g) {
+  e.preventDefault()
+  const id = dragConnId.value || (e.dataTransfer ? e.dataTransfer.getData('text/plain') : '')
+  dragConnId.value = ''
+  dragOverGroup.value = ''
+  const c = findConn(id)
+  if (c) moveToGroup(c, g.id || '')
+}
 
 function select(c) {
   store.selectedHome = c.id
@@ -39,11 +199,20 @@ function test(c) {
 
 function connCtx(ev, c) {
   const isSsh = c.type === 'SSH'
+  const cur = c.groupId || ''
+  const moves = connGroups.value.map((g) => ({
+    label: (cur === g.id ? '✓ ' : '') + g.name,
+    action: () => moveToGroup(c, g.id),
+    disabled: cur === g.id
+  }))
+  moves.push({ label: (cur === '' ? '✓ ' : '') + '未分组', action: () => moveToGroup(c, ''), disabled: cur === '' })
+  moves.push({ label: '新建分组并移入…', icon: '＋', action: () => moveToNewGroup(c) })
   openCtx(ev, [
     { label: isSsh ? '打开终端' : c.type === 'REDIS' ? '打开 Redis' : '进入工作台', icon: '▶', cls: 'load', action: () => openConn(c) },
     { label: '测试连接', icon: '✓', action: () => test(c) },
     { label: '分享', icon: '↗', action: () => openModal({ type: 'share', connId: c.id }) },
     { label: '编辑', icon: '✎', action: () => openModal({ type: 'conn-edit', connId: c.id }) },
+    { label: '移动到分组', icon: '▣', submenu: moves },
     { sep: true },
     { label: '复制地址', icon: '⎘', action: () => copyText(c.host + ':' + c.port, '地址') },
     { label: '删除', icon: '✕', cls: 'danger', action: () => remove(c) }
@@ -86,49 +255,53 @@ onMounted(() => {
         <div class="lp-search">
           <input v-model="store.homeSearch" class="input" placeholder="搜索名称、地址或类型" />
         </div>
-        <div class="lp-scroll">
-          <div class="lp-group">
-            <div class="lp-group-head">已连接 <span class="cnt">{{ activeCount }}</span><span class="lp-group-sub">双击进入工作台</span></div>
+        <div class="lp-scroll conn-group-scroll" @contextmenu.prevent="sidebarCtx($event)">
+          <div
+            v-for="g in grouped"
+            :key="groupKey(g)"
+            class="conn-group"
+            :class="{ 'drag-over': dragOverGroup === groupKey(g) }"
+            @dragover="onGroupDragOver($event, g)"
+            @dragleave="onGroupDragLeave($event, g)"
+            @drop="onGroupDrop($event, g)"
+          >
             <div
-              v-for="c in onlineList"
-              :key="c.id"
-              class="conn-row"
-              :class="{ selected: store.selectedHome === c.id }"
-              @click="select(c)"
-              @dblclick="openConn(c)"
-              @contextmenu="connCtx($event, c)"
+              class="conn-group-head"
+              :title="g.custom ? '点击折叠/展开，右键管理或新建分组，可把连接拖到这里' : '未分组连接，右键可新建分组'"
+              @click="toggleGroup(groupKey(g))"
+              @contextmenu.prevent.stop="groupCtx($event, g)"
             >
-              <div class="ci" :class="TYPE_META[c.type]?.color">{{ TYPE_META[c.type]?.icon }}</div>
-              <div class="cr-main">
-                <div class="cr-top"><span class="cr-name">{{ c.name }}</span><span class="dot ok"></span></div>
-                <div class="cr-sub">{{ c.username ? c.username + '@' : '' }}{{ c.host }}:{{ c.port }}{{ c.type === 'REDIS' ? ' / db' + (c.database || '0') : '' }}</div>
-              </div>
-              <div class="cr-right"><span class="badge" :class="'badge-' + TYPE_META[c.type]?.color">{{ TYPE_META[c.type]?.label }}</span></div>
+              <span class="cat-caret">{{ isCollapsed(groupKey(g)) ? '▸' : '▾' }}</span>
+              <span class="cg-ico">{{ g.custom ? (isCollapsed(groupKey(g)) ? '📁' : '📂') : '🗂' }}</span>
+              <span class="cg-name">{{ g.name }}</span>
+              <span class="cg-count">{{ g.items.length }}</span>
             </div>
-            <div v-if="!onlineList.length" class="lp-empty">暂无已连接的会话</div>
-          </div>
-          <div class="lp-group">
-            <div class="lp-group-head">未连接 <span class="cnt">{{ offlineList.length }}</span></div>
-            <div
-              v-for="c in offlineList"
-              :key="c.id"
-              class="conn-row"
-              :class="{ selected: store.selectedHome === c.id }"
-              @click="select(c)"
-              @dblclick="openConn(c)"
-              @contextmenu="connCtx($event, c)"
-            >
-              <div class="ci" :class="TYPE_META[c.type]?.color">{{ TYPE_META[c.type]?.icon }}</div>
-              <div class="cr-main">
-                <div class="cr-top"><span class="cr-name">{{ c.name }}</span></div>
-                <div class="cr-sub">{{ c.username ? c.username + '@' : '' }}{{ c.host }}:{{ c.port }}{{ c.type === 'REDIS' ? ' / db' + (c.database || '0') : '' }}</div>
+            <template v-if="!isCollapsed(groupKey(g))">
+              <div
+                v-for="c in g.items"
+                :key="c.id"
+                class="conn-row"
+                :class="{ selected: store.selectedHome === c.id, dragging: dragConnId === c.id }"
+                draggable="true"
+                @dragstart="onConnDragStart($event, c)"
+                @dragend="onConnDragEnd"
+                @click="select(c)"
+                @dblclick="openConn(c)"
+                @contextmenu.prevent.stop="connCtx($event, c)"
+              >
+                <div class="ci" :class="TYPE_META[c.type]?.color">{{ TYPE_META[c.type]?.icon }}</div>
+                <div class="cr-main">
+                  <div class="cr-top"><span class="cr-name">{{ c.name }}</span><span v-if="isOnline(c)" class="dot ok"></span></div>
+                  <div class="cr-sub">{{ c.username ? c.username + '@' : '' }}{{ c.host }}:{{ c.port }}{{ c.type === 'REDIS' ? ' / db' + (c.database || '0') : '' }}</div>
+                </div>
+                <div class="cr-right"><span class="badge" :class="'badge-' + TYPE_META[c.type]?.color">{{ TYPE_META[c.type]?.label }}</span></div>
               </div>
-              <div class="cr-right"><span class="badge" :class="'badge-' + TYPE_META[c.type]?.color">{{ TYPE_META[c.type]?.label }}</span></div>
-            </div>
-            <div v-if="!offlineList.length && !filtered.length" class="lp-empty">没有匹配的连接</div>
+              <div v-if="!g.items.length" class="lp-empty conn-group-empty">{{ searchQ ? '没有匹配的连接' : (g.custom ? '空分组 · 拖动连接到这里，或右键连接「移动到分组」' : '没有连接') }}</div>
+            </template>
           </div>
+          <div v-if="searchQ && !filtered.length" class="lp-empty">没有匹配的连接</div>
         </div>
-        <div class="lp-foot">凭据使用 AES-GCM 加密存储在本机</div>
+        <div class="lp-foot">凭据使用 AES-GCM 加密存储在本机<template v-if="activeCount"> · 已连接 {{ activeCount }}</template></div>
       </aside>
       <PanelResizer v-model="listW" :min="220" :max="600" :default-width="300" />
 

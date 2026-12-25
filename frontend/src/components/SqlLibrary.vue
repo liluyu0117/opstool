@@ -240,7 +240,7 @@ async function executeNow(vals) {
   runResult.value = null
   let rec = null
   try {
-    const res = await api.post('/api/mysql/query', { connId, database: db, sql })
+    const res = await api.post('/api/mysql/query', { connId, database: db, sql, source: 'SQL 库' })
     const summary = res.kind === 'rows'
       ? `查询成功：返回 ${res.rows.length} 条记录` + (res.truncated ? '（已截断）' : '')
       : `执行成功：影响 ${res.updateCount} 行`

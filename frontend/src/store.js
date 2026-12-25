@@ -5,6 +5,7 @@ import { toast } from './ui.js'
 export const store = reactive({
   page: 'home',
   connections: [],
+  connGroups: [], // connection groups (folders) from /api/connections/groups
   status: {}, // connId -> 'ok' | 'fail'
   modal: null,
   ctx: null,
@@ -33,7 +34,12 @@ export const store = reactive({
 })
 
 export async function loadConnections() {
-  store.connections = await api.get('/api/connections')
+  const [conns, groups] = await Promise.all([
+    api.get('/api/connections'),
+    api.get('/api/connections/groups').catch(() => store.connGroups || [])
+  ])
+  store.connections = Array.isArray(conns) ? conns : []
+  store.connGroups = Array.isArray(groups) ? groups : []
   if (store.selectedHome && !store.connections.some((c) => c.id === store.selectedHome)) store.selectedHome = null
   if (!store.selectedHome && store.connections.length) store.selectedHome = store.connections[0].id
 
@@ -53,6 +59,35 @@ export function findConn(id) {
   return store.connections.find((c) => c.id === id)
 }
 
+// ---------- connection groups (folders) ----------
+export async function createConnGroup(name) {
+  const g = await api.post('/api/connections/groups', { name })
+  store.connGroups.push(g)
+  return g
+}
+
+export async function renameConnGroup(id, name) {
+  const g = await api.put('/api/connections/groups/' + id, { name })
+  const i = store.connGroups.findIndex((x) => x.id === id)
+  if (i >= 0) store.connGroups.splice(i, 1, g)
+  return g
+}
+
+export async function deleteConnGroup(id) {
+  await api.del('/api/connections/groups/' + id)
+  store.connGroups = store.connGroups.filter((g) => g.id !== id)
+  for (const c of store.connections) {
+    if (c.groupId === id) c.groupId = ''
+  }
+}
+
+export async function moveConnToGroup(connId, groupId) {
+  const c = await api.put('/api/connections/' + connId + '/group', { groupId: groupId || '' })
+  const i = store.connections.findIndex((x) => x.id === connId)
+  if (i >= 0) store.connections.splice(i, 1, c)
+  return c
+}
+
 export function openModal(m) {
   store.modal = m
 }
@@ -61,10 +96,27 @@ export function closeModal() {
   store.modal = null
 }
 
-export function openCtx(ev, items) {
-  ev.preventDefault()
-  ev.stopPropagation()
-  store.ctx = { x: ev.clientX, y: ev.clientY, items }
+// Approximate rendered height of a context menu so it can be kept inside the viewport.
+export function ctxMenuHeight(items) {
+  let h = 10
+  for (const it of items || []) h += it && it.sep ? 11 : 29
+  return h
+}
+
+export function openCtx(ev, items, opts = {}) {
+  if (ev && typeof ev.preventDefault === 'function') ev.preventDefault()
+  if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation()
+  let x = ev ? ev.clientX : 0
+  let y = ev ? ev.clientY : 0
+  if (opts && opts.anchorRect) {
+    const r = opts.anchorRect
+    const h = ctxMenuHeight(items)
+    x = Math.max(6, r.right - 216)
+    const below = r.bottom + 6
+    if (opts.above || below + h > window.innerHeight - 6) y = Math.max(6, r.top - h - 6)
+    else y = below
+  }
+  store.ctx = { x, y, items }
 }
 
 export function closeCtx() {

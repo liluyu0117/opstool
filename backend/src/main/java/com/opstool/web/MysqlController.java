@@ -171,6 +171,10 @@ public class MysqlController {
 
     @PostMapping("/query")
     public Map<String, Object> query(@RequestBody Map<String, String> body) {
-        return mysqlService.execute(body.get("connId"), body.get("database"), body.get("sql"));
+        String source = body.get("source");
+        if (source == null || source.isBlank()) {
+            source = "查询";
+        }
+        return mysqlService.execute(body.get("connId"), body.get("database"), body.get("sql"), source.trim());
     }
 }

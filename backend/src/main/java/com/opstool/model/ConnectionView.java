@@ -14,6 +14,7 @@ public class ConnectionView {
     public String database;
     public String sshTunnelId;
     public String sshTunnelName;
+    public String groupId;
     public long createdAt;
 
     public static ConnectionView from(ConnectionConfig c, String tunnelName) {
@@ -28,6 +29,7 @@ public class ConnectionView {
         v.database = c.database;
         v.sshTunnelId = c.sshTunnelId;
         v.sshTunnelName = tunnelName;
+        v.groupId = c.groupId == null ? "" : c.groupId;
         v.createdAt = c.createdAt;
         return v;
     }
