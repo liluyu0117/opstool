@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { api } from '../api.js'
 import { store, loadConnections, findConn, openModal, openCtx, markStatus } from '../store.js'
 import { toast, TYPE_META, copyText, askConfirm } from '../ui.js'
@@ -7,10 +7,13 @@ import MysqlWorkbench from '../components/MysqlWorkbench.vue'
 import RedisWorkbench from '../components/RedisWorkbench.vue'
 import SqlLibrary from '../components/SqlLibrary.vue'
 import PanelResizer from '../components/PanelResizer.vue'
+import DropSelect from '../components/DropSelect.vue'
 import { usePanelWidth } from '../resize.js'
 import { sqlLib, loadSqlLib, newSqlScript } from '../sqlLib.js'
+import { sqlAudit, loadSqlAudit, clearSqlAudit, auditSourceOptions, filterAuditItems, AUDIT_STATUS_OPTIONS } from '../sqlAudit.js'
 
 const listW = usePanelWidth('dev-list', 300, 220, 600)
+const auditW = usePanelWidth('sql-audit-side', 340, 180, 640)
 
 const connecting = ref(false)
 
@@ -161,11 +164,76 @@ async function importLocalSaved() {
   }
 }
 
+// ---------- SQL audit sidebar ----------
+let auditPoll = null
+
+function startAuditPoll() {
+  stopAuditPoll()
+  auditPoll = setInterval(() => {
+    if (store.devLeftTab === 'audit') loadSqlAudit(true)
+  }, 2500)
+}
+
+function stopAuditPoll() {
+  if (auditPoll) {
+    clearInterval(auditPoll)
+    auditPoll = null
+  }
+}
+
+const auditSourceOpts = computed(() => auditSourceOptions(sqlAudit.items))
+const auditFiltered = computed(() => filterAuditItems(sqlAudit.items, sqlAudit.q, sqlAudit.source, sqlAudit.status))
+
+function auditTime(ms) {
+  if (!ms) return ''
+  const d = new Date(Number(ms))
+  const p = (x) => String(x).padStart(2, '0')
+  const now = new Date()
+  const hms = p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds())
+  if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()) return hms
+  return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + hms
+}
+
+function auditTimeFull(ms) {
+  if (!ms) return '-'
+  const d = new Date(Number(ms))
+  const p = (x) => String(x).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+
+function toggleAuditItem(rec) {
+  sqlAudit.expandedId = sqlAudit.expandedId === rec.id ? '' : rec.id
+}
+
+async function confirmClearAudit() {
+  if (!sqlAudit.items.length) return
+  if (!(await askConfirm('确定清空所有 SQL 审计记录吗？此操作不可恢复。', '清空 SQL 审计'))) return
+  try {
+    await clearSqlAudit()
+    toast('SQL 审计记录已清空', 'success')
+  } catch (e) {
+    toast(e.message, 'error', 5000)
+  }
+}
+
+watch(() => store.devLeftTab, (tab) => {
+  if (tab === 'audit') {
+    loadSqlAudit()
+    startAuditPoll()
+  } else {
+    stopAuditPoll()
+  }
+})
+
+onBeforeUnmount(stopAuditPoll)
+
 function switchLeftTab(tab) {
   store.devLeftTab = tab
   if (tab === 'sql') {
     loadSqlLib()
     refreshLocalSaved()
+  } else if (tab === 'audit') {
+    loadSqlAudit()
   }
 }
 
@@ -173,9 +241,13 @@ function toggleSqlLib() {
   switchLeftTab(store.devLeftTab === 'sql' ? 'conn' : 'sql')
 }
 
+function toggleAudit() {
+  switchLeftTab(store.devLeftTab === 'audit' ? 'conn' : 'audit')
+}
+
 function topOpen(c) {
   store.selectedDb = c.id
-  store.devLeftTab = 'conn'
+  if (store.devLeftTab === 'sql') store.devLeftTab = 'conn'
   if (isOpened(c.id)) activateTab(c.id)
   else connect(c.id)
 }
@@ -196,6 +268,10 @@ onMounted(async () => {
   if (!store.devLeftTab) store.devLeftTab = 'conn'
   loadSqlLib()
   refreshLocalSaved()
+  if (store.devLeftTab === 'audit') {
+    loadSqlAudit()
+    startAuditPoll()
+  }
   if (!Array.isArray(store.devTabs)) store.devTabs = []
   store.devTabs = store.devTabs.filter((id) => !!findConn(id))
   if (!store.devConn || !store.devTabs.includes(store.devConn)) {
@@ -214,6 +290,9 @@ onMounted(async () => {
     <div class="dev-topbar">
       <button class="dev-top-sql" :class="{ active: store.devLeftTab === 'sql' }" :title="store.devLeftTab === 'sql' ? '返回数据库连接' : '打开 SQL 库（全局脚本，不绑定连接/库）'" @click="toggleSqlLib">
         <span class="dev-top-sql-ico">⌗</span><span>SQL 库</span><span v-if="sqlLib.scripts.length" class="dev-top-count">{{ sqlLib.scripts.length }}</span>
+      </button>
+      <button class="dev-top-sql" :class="{ active: store.devLeftTab === 'audit' }" :title="store.devLeftTab === 'audit' ? '关闭 SQL 审计' : '打开 SQL 审计（所有执行过的 SQL 记录，含查询与表数据修改）'" @click="toggleAudit">
+        <span class="dev-top-sql-ico">▤</span><span>审计</span><span v-if="sqlAudit.total" class="dev-top-count">{{ sqlAudit.total }}</span>
       </button>
       <span class="dev-top-sep"></span>
       <div class="dev-top-conns">
@@ -267,6 +346,68 @@ onMounted(async () => {
           </div>
         </aside>
         <PanelResizer v-model="listW" :min="220" :max="600" :default-width="300" />
+      </template>
+
+      <template v-else-if="store.devLeftTab === 'audit'">
+        <aside class="list-panel audit-side" :style="{ width: auditW + 'px' }">
+          <div class="lp-head">
+            <div class="lp-title">SQL 审计 <span class="count">{{ auditFiltered.length }}</span></div>
+            <button class="btn btn-sm" :disabled="sqlAudit.loading" title="刷新审计记录" @click="loadSqlAudit()">{{ sqlAudit.loading ? '刷新中…' : '刷新' }}</button>
+          </div>
+          <div class="lp-search">
+            <input v-model="sqlAudit.q" class="input" placeholder="搜索 SQL / 连接 / 数据库 / 来源" />
+          </div>
+          <div class="audit-filters">
+            <DropSelect size="sm" :model-value="sqlAudit.source" :options="auditSourceOpts" placeholder="来源" @update:model-value="(v) => (sqlAudit.source = v)" />
+            <DropSelect size="sm" :model-value="sqlAudit.status" :options="AUDIT_STATUS_OPTIONS" placeholder="状态" @update:model-value="(v) => (sqlAudit.status = v)" />
+          </div>
+          <div class="lp-scroll audit-scroll">
+            <div v-if="sqlAudit.error" class="err-banner" style="margin: 4px 2px 8px">{{ sqlAudit.error }}</div>
+            <div v-if="sqlAudit.loading && !sqlAudit.items.length" class="loading-box"><span class="spin lg"></span><span>正在加载审计记录…</span></div>
+            <div v-else-if="!auditFiltered.length" class="lp-empty">{{ sqlAudit.items.length ? '没有匹配的审计记录' : '暂无 SQL 审计记录，执行 SQL 后会自动出现在这里（包括表数据的新增 / 修改 / 删除）' }}</div>
+            <template v-else>
+              <div
+                v-for="rec in auditFiltered"
+                :key="rec.id"
+                class="audit-item"
+                :class="{ active: sqlAudit.expandedId === rec.id, fail: !rec.success }"
+                @click="toggleAuditItem(rec)"
+              >
+                <div class="audit-top">
+                  <span class="audit-src">{{ rec.source || '查询' }}</span>
+                  <span class="audit-status" :class="rec.success ? 'ok' : 'bad'">{{ rec.success ? '成功' : '失败' }}</span>
+                  <span class="audit-time">{{ auditTime(rec.at) }}</span>
+                </div>
+                <div class="audit-meta">
+                  <span class="audit-conn">{{ rec.connName || '未知连接' }}</span>
+                  <span v-if="rec.database" class="audit-db">{{ rec.database }}</span>
+                  <span class="audit-stat">{{ rec.elapsedMs }} ms<template v-if="rec.success && rec.rows"> · {{ rec.rows }} 行</template><template v-if="rec.success && rec.affected"> · 影响 {{ rec.affected }} 行</template></span>
+                </div>
+                <div class="audit-sql" :class="{ full: sqlAudit.expandedId === rec.id }">{{ rec.sql || '（无 SQL）' }}</div>
+                <div v-if="rec.error && sqlAudit.expandedId !== rec.id" class="audit-err">{{ rec.error }}</div>
+                <div v-if="sqlAudit.expandedId === rec.id" class="audit-detail" @click.stop>
+                  <pre class="audit-fullsql">{{ rec.sql || '（无 SQL）' }}</pre>
+                  <div v-if="rec.error" class="audit-detail-err">{{ rec.error }}</div>
+                  <div class="audit-detail-rows">
+                    <span>时间：{{ auditTimeFull(rec.at) }}</span>
+                    <span v-if="rec.host">地址：{{ rec.host }}</span>
+                    <span>耗时：{{ rec.elapsedMs }} ms</span>
+                    <span v-if="rec.success">返回 {{ rec.rows }} 行 · 影响 {{ rec.affected }} 行</span>
+                  </div>
+                  <div class="audit-detail-actions">
+                    <button class="btn btn-sm" @click="copyText(rec.sql || '', 'SQL')">复制 SQL</button>
+                    <button class="btn btn-sm" @click="sqlAudit.expandedId = ''">收起</button>
+                  </div>
+                </div>
+              </div>
+            </template>
+          </div>
+          <div class="lp-foot audit-foot">
+            <span>保留最近 {{ sqlAudit.max }} 条 · 共 {{ sqlAudit.total }} 条</span>
+            <button class="btn btn-sm" :disabled="!sqlAudit.items.length" @click="confirmClearAudit">清空记录</button>
+          </div>
+        </aside>
+        <PanelResizer v-model="auditW" :min="180" :max="640" :default-width="340" />
       </template>
 
       <section class="main-panel">

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opstool.model.ConnectionConfig;
 import com.opstool.store.ConnectionStore;
+import com.opstool.store.SqlAuditStore;
 import com.opstool.util.ApiException;
 import com.opstool.util.Errs;
 import jakarta.annotation.PostConstruct;
@@ -43,10 +44,65 @@ public class MysqlService {
 
     private final ConnectionStore store;
     private final SshService sshService;
+    private final SqlAuditStore auditStore;
 
-    public MysqlService(ConnectionStore store, SshService sshService) {
+    public MysqlService(ConnectionStore store, SshService sshService, SqlAuditStore auditStore) {
         this.store = store;
         this.sshService = sshService;
+        this.auditStore = auditStore;
+    }
+
+    // ---------- SQL audit ----------
+    private void audit(String source, ConnectionConfig c, String database, String sql, long start,
+                       boolean success, long rows, long affected, String error) {
+        try {
+            Map<String, Object> rec = new LinkedHashMap<>();
+            rec.put("connId", c == null ? "" : c.id);
+            rec.put("connName", c == null ? "" : c.name);
+            rec.put("connType", c == null ? "" : c.type);
+            rec.put("host", c == null ? "" : c.host + ":" + c.port);
+            rec.put("database", database == null ? "" : database);
+            rec.put("source", source == null ? "" : source);
+            rec.put("sql", sql == null ? "" : sql);
+            rec.put("elapsedMs", start > 0 ? Math.max(0, System.currentTimeMillis() - start) : 0);
+            rec.put("success", success);
+            rec.put("rows", rows);
+            rec.put("affected", affected);
+            rec.put("error", error == null ? "" : error);
+            auditStore.record(rec);
+        } catch (Exception ignore) {
+            // audit must never break SQL execution
+        }
+    }
+
+    private static String auditErr(Throwable e) {
+        String m = Errs.message(e);
+        return m == null ? "" : m;
+    }
+
+    /** Render a prepared SQL (with ? placeholders) into a readable statement for the audit log. */
+    private static String renderSql(String sql, List<?> params) {
+        if (sql == null) return "";
+        if (params == null || params.isEmpty() || !sql.contains("?")) return sql;
+        StringBuilder sb = new StringBuilder();
+        int pi = 0;
+        for (int i = 0; i < sql.length(); i++) {
+            char ch = sql.charAt(i);
+            if (ch == '?' && pi < params.size()) {
+                Object v = params.get(pi++);
+                if (v == null) {
+                    sb.append("NULL");
+                } else if (v instanceof Number) {
+                    sb.append(v);
+                } else {
+                    sb.append('\'').append(String.valueOf(v).replace("\\", "\\\\").replace("'", "\\'")
+                            .replace("\n", "\\n").replace("\r", "\\r")).append('\'');
+                }
+            } else {
+                sb.append(ch);
+            }
+        }
+        return sb.toString();
     }
 
     private ConnectionConfig mysqlConn(String connId) {
@@ -318,6 +374,10 @@ public class MysqlService {
     }
 
     public Map<String, Object> execute(String connId, String database, String rawSql) {
+        return execute(connId, database, rawSql, "查询");
+    }
+
+    public Map<String, Object> execute(String connId, String database, String rawSql, String source) {
         ConnectionConfig c = mysqlConn(connId);
         if (rawSql == null || rawSql.trim().isEmpty()) {
             throw new ApiException("SQL 不能为空");
@@ -334,6 +394,8 @@ public class MysqlService {
             boolean hasResult = st.execute(sql);
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("elapsedMs", System.currentTimeMillis() - start);
+            long rowCount = 0;
+            long affected = 0;
             if (hasResult) {
                 try (ResultSet rs = st.getResultSet()) {
                     ResultSetMetaData md = rs.getMetaData();
@@ -358,20 +420,25 @@ public class MysqlService {
                         }
                         rows.add(row);
                     }
+                    rowCount = rows.size();
                     out.put("kind", "rows");
                     out.put("columns", columns);
                     out.put("rows", rows);
                     out.put("truncated", truncated);
                 }
             } else {
+                affected = Math.max(0, st.getUpdateCount());
                 out.put("kind", "update");
                 out.put("updateCount", st.getUpdateCount());
             }
             out.put("elapsedMs", System.currentTimeMillis() - start);
+            audit(source, c, database, sql, start, true, rowCount, affected, "");
             return out;
         } catch (ApiException e) {
+            audit(source, c, database, sql, start, false, 0, 0, e.getMessage());
             throw e;
         } catch (Exception e) {
+            audit(source, c, database, sql, start, false, 0, 0, auditErr(e));
             throw dbFail(null, e);
         }
     }
@@ -555,6 +622,7 @@ public class MysqlService {
         int safeSize = Math.max(1, Math.min(size <= 0 ? 100 : size, 500));
         int safePage = Math.max(1, page);
         long start = System.currentTimeMillis();
+        String auditSql = "SELECT * FROM " + quoteId(database) + "." + quoteId(table);
         try (Connection conn = open(c, database)) {
             List<String> cols = new ArrayList<>();
             List<String> pks = new ArrayList<>();
@@ -603,6 +671,7 @@ public class MysqlService {
                 order = " ORDER BY " + quoteId(orderBy) + ("desc".equalsIgnoreCase(orderDir) ? " DESC" : " ASC");
             }
             String sql = "SELECT * FROM " + qtable + where + order + " LIMIT ? OFFSET ?";
+            auditSql = renderSql(sql, List.of(safeSize, (safePage - 1) * safeSize));
             List<Map<String, Object>> columns = new ArrayList<>();
             List<List<String>> rows = new ArrayList<>();
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -638,10 +707,13 @@ public class MysqlService {
             out.put("editable", baseTable);
             out.put("editableReason", baseTable ? "" : "视图等非表对象不支持行内编辑");
             out.put("elapsedMs", System.currentTimeMillis() - start);
+            audit("表数据-查询", c, database, auditSql, start, true, rows.size(), 0, "");
             return out;
         } catch (ApiException e) {
+            audit("表数据-查询", c, database, auditSql, start, false, 0, 0, e.getMessage());
             throw e;
         } catch (Exception e) {
+            audit("表数据-查询", c, database, auditSql, start, false, 0, 0, auditErr(e));
             throw dbFail("读取表数据失败", e);
         }
     }
@@ -691,6 +763,8 @@ public class MysqlService {
         String database = str(body.get("database"));
         String table = str(body.get("table"));
         Map<String, Object> values = mapField(body, "values");
+        long start = System.currentTimeMillis();
+        String auditSql = "INSERT INTO " + quoteId(database) + "." + quoteId(table);
         try (Connection conn = open(c, database)) {
             List<String> cols = tableColumns(conn, database, table);
             if (cols.isEmpty()) {
@@ -730,6 +804,7 @@ public class MysqlService {
                 sb.append(')');
                 sql = sb.toString();
             }
+            auditSql = renderSql(sql, vals);
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
                 for (int i = 0; i < vals.size(); i++) {
                     ps.setString(i + 1, String.valueOf(vals.get(i)));
@@ -738,11 +813,14 @@ public class MysqlService {
                 Map<String, Object> out = new LinkedHashMap<>();
                 out.put("ok", true);
                 out.put("affected", n);
+                audit("表数据-新增行", c, database, auditSql, start, true, 0, n, "");
                 return out;
             }
         } catch (ApiException e) {
+            audit("表数据-新增行", c, database, auditSql, start, false, 0, 0, e.getMessage());
             throw e;
         } catch (Exception e) {
+            audit("表数据-新增行", c, database, auditSql, start, false, 0, 0, auditErr(e));
             throw dbFail("新增记录失败", e);
         }
     }
@@ -760,6 +838,8 @@ public class MysqlService {
         if (values.isEmpty()) {
             throw new ApiException("没有需要更新的字段");
         }
+        long start = System.currentTimeMillis();
+        String auditSql = "UPDATE " + quoteId(database) + "." + quoteId(table);
         try (Connection conn = open(c, database)) {
             List<String> cols = tableColumns(conn, database, table);
             if (cols.isEmpty()) {
@@ -802,6 +882,7 @@ public class MysqlService {
                 // tables without a primary key: touch at most one matching row
                 sb.append(" LIMIT 1");
             }
+            auditSql = renderSql(sb.toString(), params);
             try (PreparedStatement ps = conn.prepareStatement(sb.toString())) {
                 for (int i = 0; i < params.size(); i++) {
                     if (params.get(i) == null) {
@@ -817,11 +898,14 @@ public class MysqlService {
                 Map<String, Object> out = new LinkedHashMap<>();
                 out.put("ok", true);
                 out.put("affected", n);
+                audit("表数据-修改行", c, database, auditSql, start, true, 0, n, "");
                 return out;
             }
         } catch (ApiException e) {
+            audit("表数据-修改行", c, database, auditSql, start, false, 0, 0, e.getMessage());
             throw e;
         } catch (Exception e) {
+            audit("表数据-修改行", c, database, auditSql, start, false, 0, 0, auditErr(e));
             throw dbFail("更新记录失败", e);
         }
     }
@@ -835,6 +919,8 @@ public class MysqlService {
             throw new ApiException("缺少行定位条件");
         }
         boolean allColumns = Boolean.TRUE.equals(body.get("allColumns"));
+        long start = System.currentTimeMillis();
+        String auditSql = "DELETE FROM " + quoteId(database) + "." + quoteId(table);
         try (Connection conn = open(c, database)) {
             List<String> cols = tableColumns(conn, database, table);
             if (cols.isEmpty()) {
@@ -865,6 +951,7 @@ public class MysqlService {
                 // tables without a primary key: touch at most one matching row
                 sb.append(" LIMIT 1");
             }
+            auditSql = renderSql(sb.toString(), params);
             try (PreparedStatement ps = conn.prepareStatement(sb.toString())) {
                 for (int i = 0; i < params.size(); i++) {
                     ps.setString(i + 1, params.get(i));
@@ -876,20 +963,28 @@ public class MysqlService {
                 Map<String, Object> out = new LinkedHashMap<>();
                 out.put("ok", true);
                 out.put("affected", n);
+                audit("表数据-删除行", c, database, auditSql, start, true, 0, n, "");
                 return out;
             }
         } catch (ApiException e) {
+            audit("表数据-删除行", c, database, auditSql, start, false, 0, 0, e.getMessage());
             throw e;
         } catch (Exception e) {
+            audit("表数据-删除行", c, database, auditSql, start, false, 0, 0, auditErr(e));
             throw dbFail("删除记录失败", e);
         }
     }
 
     public Map<String, Object> executeDdl(String connId, String database, String sql) {
+        return executeDdl(connId, database, sql, "结构变更");
+    }
+
+    public Map<String, Object> executeDdl(String connId, String database, String sql, String source) {
         ConnectionConfig c = mysqlConn(connId);
         if (sql == null || sql.isBlank()) {
             throw new ApiException("SQL 不能为空");
         }
+        long start = System.currentTimeMillis();
         try (Connection conn = open(c, database == null ? "" : database);
              Statement st = conn.createStatement()) {
             st.setQueryTimeout(60);
@@ -897,10 +992,13 @@ public class MysqlService {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("ok", true);
             out.put("message", "执行成功");
+            audit(source, c, database, sql, start, true, 0, 0, "");
             return out;
         } catch (ApiException e) {
+            audit(source, c, database, sql, start, false, 0, 0, e.getMessage());
             throw e;
         } catch (Exception e) {
+            audit(source, c, database, sql, start, false, 0, 0, auditErr(e));
             throw dbFail(null, e);
         }
     }
@@ -994,7 +1092,7 @@ public class MysqlService {
         if (!comment.isEmpty()) {
             sql.append(" COMMENT='").append(comment.replace("'", "''")).append("'");
         }
-        return executeDdl(connId, database, sql.toString());
+        return executeDdl(connId, database, sql.toString(), "新建表");
     }
 
     public Map<String, Object> alterTable(String connId, Map<String, Object> body) {
@@ -1055,7 +1153,7 @@ public class MysqlService {
             return out;
         }
         for (String stmt : stmts) {
-            executeDdl(connId, database, stmt);
+            executeDdl(connId, database, stmt, "修改表结构");
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("ok", true);
@@ -1088,7 +1186,7 @@ public class MysqlService {
         } else {
             sql.append(" DEFAULT CHARACTER SET utf8mb4");
         }
-        return executeDdl(connId, "", sql.toString());
+        return executeDdl(connId, "", sql.toString(), "新建数据库");
     }
 
     public Map<String, Object> charsets(String connId) {
@@ -1147,19 +1245,19 @@ public class MysqlService {
         if (from.isEmpty() || to.isEmpty() || !to.matches("[A-Za-z0-9_$]+")) {
             throw new ApiException("表名不合法");
         }
-        return executeDdl(connId, database, "RENAME TABLE " + quoteId(database) + "." + quoteId(from) + " TO " + quoteId(database) + "." + quoteId(to));
+        return executeDdl(connId, database, "RENAME TABLE " + quoteId(database) + "." + quoteId(from) + " TO " + quoteId(database) + "." + quoteId(to), "重命名表");
     }
 
     public Map<String, Object> truncateTable(String connId, Map<String, Object> body) {
         String database = str(body.get("database")).trim();
         String table = str(body.get("table")).trim();
-        return executeDdl(connId, database, "TRUNCATE TABLE " + quoteId(database) + "." + quoteId(table));
+        return executeDdl(connId, database, "TRUNCATE TABLE " + quoteId(database) + "." + quoteId(table), "清空表");
     }
 
     public Map<String, Object> emptyTable(String connId, Map<String, Object> body) {
         String database = str(body.get("database")).trim();
         String table = str(body.get("table")).trim();
-        return executeDdl(connId, database, "DELETE FROM " + quoteId(database) + "." + quoteId(table));
+        return executeDdl(connId, database, "DELETE FROM " + quoteId(database) + "." + quoteId(table), "清空表");
     }
 
     public Map<String, Object> dropObject(String connId, Map<String, Object> body) {
@@ -1176,7 +1274,7 @@ public class MysqlService {
             case "database" -> sql = "DROP DATABASE " + quoteId(database);
             default -> throw new ApiException("不支持的删除类型: " + kind);
         }
-        return executeDdl(connId, "database".equals(kind) ? "" : database, sql);
+        return executeDdl(connId, "database".equals(kind) ? "" : database, sql, "删除对象");
     }
 
     public Map<String, Object> dump(String connId, String database, String table) {
@@ -1281,6 +1379,7 @@ public class MysqlService {
         if (sql == null || sql.isBlank()) {
             throw new ApiException("SQL 脚本为空");
         }
+        long start = System.currentTimeMillis();
         try (Connection conn = open(c, database == null ? "" : database, true);
              Statement st = conn.createStatement()) {
             st.setQueryTimeout(180);
@@ -1302,10 +1401,13 @@ public class MysqlService {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("ok", true);
             out.put("message", "脚本执行完成：影响 " + updates + " 行" + (results > 0 ? "，返回 " + results + " 个结果集" : ""));
+            audit("脚本执行", c, database, sql, start, true, results, updates, "");
             return out;
         } catch (ApiException e) {
+            audit("脚本执行", c, database, sql, start, false, 0, 0, e.getMessage());
             throw e;
         } catch (Exception e) {
+            audit("脚本执行", c, database, sql, start, false, 0, 0, auditErr(e));
             throw dbFail("执行脚本失败", e);
         }
     }
@@ -1594,7 +1696,14 @@ public class MysqlService {
         try (Connection conn = open(c, dbName); Statement st = conn.createStatement()) {
             st.setQueryTimeout(120);
             for (String s : stmts) {
-                st.execute(s);
+                long t0 = System.currentTimeMillis();
+                try {
+                    st.execute(s);
+                    audit("表设计器", c, dbName, s, t0, true, 0, 0, "");
+                } catch (Exception ex) {
+                    audit("表设计器", c, dbName, s, t0, false, 0, 0, auditErr(ex));
+                    throw ex;
+                }
             }
         } catch (Exception e) {
             throw dbFail("执行失败", e);
