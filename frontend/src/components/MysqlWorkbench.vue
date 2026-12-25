@@ -1056,7 +1056,7 @@ async function openTable(db, table) {
       page: 1, size: 100, total: 0, orderBy: '', orderDir: 'asc', filter: '',
       showFilter: false, filters: [], sorts: [], appliedFilters: [], appliedSorts: [],
       primaryKeys: [], editable: false, editableReason: '', edits: {}, deleted: {}, newRows: [], saving: false, editing: null,
-      selectedRows: {}, selAnchor: null, selCell: null, dragging: false
+      selectedRows: {}, selAnchor: null, selCell: null, cellSel: null, cellAnchor: null, colSel: null, colAnchor: null, dragging: false
     })
     // IMPORTANT: after push, fetch the reactive proxy from tabs.value so async mutations trigger re-renders
     tab = tabs.value[tabs.value.length - 1]
@@ -1111,6 +1111,10 @@ async function loadTableData(tab) {
     tab.selectedRows = {}
     tab.selAnchor = null
     tab.selCell = null
+    tab.cellSel = null
+    tab.cellAnchor = null
+    tab.colSel = null
+    tab.colAnchor = null
     tab.dragging = false
   } catch (e) {
     if (!(e && e.name === 'AbortError')) {
@@ -1488,6 +1492,7 @@ function cancelEdit(tab, ri, ci) {
 
 // ---------- table grid: row selection, cell & row operations ----------
 let rowDrag = { tab: null, from: -1, active: false }
+let cellDrag = { tab: null, active: false }
 
 function rowRangeObj(a, b) {
   const s = Math.min(a, b)
@@ -1509,33 +1514,126 @@ function focusGrid() {
   })
 }
 
+function rectObj(r1, c1, r2, c2) {
+  return { r1: Math.min(r1, r2), c1: Math.min(c1, c2), r2: Math.max(r1, r2), c2: Math.max(c1, c2) }
+}
+
+// selected cells for batch editing: whole column(s) when a column header is selected, otherwise a rectangular cell range
+function selectedCells(tab) {
+  if (!tab || !tab.data) return []
+  const rows = tab.data.rows.length
+  const cols = tab.data.columns.length
+  const out = []
+  if (tab.colSel) {
+    const c1 = Math.max(0, Math.min(tab.colSel.c1, tab.colSel.c2))
+    const c2 = Math.min(cols - 1, Math.max(tab.colSel.c1, tab.colSel.c2))
+    for (let r = 0; r < rows; r++) for (let c = c1; c <= c2; c++) out.push([r, c])
+    return out
+  }
+  if (tab.cellSel) {
+    const cs = tab.cellSel
+    for (let r = Math.max(0, cs.r1); r <= Math.min(rows - 1, cs.r2); r++) {
+      for (let c = Math.max(0, cs.c1); c <= Math.min(cols - 1, cs.c2); c++) out.push([r, c])
+    }
+  }
+  return out
+}
+
+function pickedCellCount(tab) {
+  return selectedCells(tab).length
+}
+
+function cellInSelection(tab, ri, ci) {
+  if (!tab) return false
+  if (tab.colSel) return ci >= Math.min(tab.colSel.c1, tab.colSel.c2) && ci <= Math.max(tab.colSel.c1, tab.colSel.c2)
+  if (tab.cellSel) {
+    const cs = tab.cellSel
+    return ri >= cs.r1 && ri <= cs.r2 && ci >= cs.c1 && ci <= cs.c2
+  }
+  return false
+}
+
+function isCellPicked(tab, ri, ci) {
+  return cellInSelection(tab, ri, ci)
+}
+
+function isColPicked(tab, ci) {
+  if (!tab || !tab.colSel) return false
+  return ci >= Math.min(tab.colSel.c1, tab.colSel.c2) && ci <= Math.max(tab.colSel.c1, tab.colSel.c2)
+}
+
+function onHeaderClick(tab, ci, ev) {
+  if (!tab || !tab.data) return
+  if (tab.editing) tab.editing = null
+  if (ev && ev.shiftKey && tab.colAnchor != null) {
+    tab.colSel = { c1: Math.min(tab.colAnchor, ci), c2: Math.max(tab.colAnchor, ci) }
+  } else {
+    tab.colSel = { c1: ci, c2: ci }
+    tab.colAnchor = ci
+  }
+  tab.cellSel = null
+  tab.selCell = { r: 0, c: ci }
+  tab.selectedRows = {}
+  tab.selAnchor = null
+  focusGrid()
+}
+
 function onRowMouseDown(tab, ri, ev) {
   if (!tab || !tab.data || ev.button !== 0) return
   const t = ev.target
   if (t && t.closest && t.closest('input, textarea, select, button')) return
   const tr = ev.currentTarget
   const td = t && t.closest ? t.closest('td') : null
+  const isRowHead = !!(td && td.classList && td.classList.contains('row-idx'))
+  if (isRowHead) {
+    // row-header click / drag: multi-row selection (used for row operations)
+    if (ev.shiftKey && tab.selAnchor != null) {
+      tab.selectedRows = rowRangeObj(tab.selAnchor, ri)
+    } else if (ev.ctrlKey || ev.metaKey) {
+      const sel = { ...tab.selectedRows }
+      if (sel[ri]) delete sel[ri]
+      else sel[ri] = true
+      tab.selectedRows = sel
+      tab.selAnchor = ri
+      rowDrag = { tab, from: ri, active: true }
+      tab.dragging = true
+    } else {
+      tab.selectedRows = { [ri]: true }
+      tab.selAnchor = ri
+      rowDrag = { tab, from: ri, active: true }
+      tab.dragging = true
+    }
+    tab.colSel = null
+    tab.cellSel = null
+    tab.selCell = { r: ri, c: tab.selCell ? tab.selCell.c : 0 }
+    focusGrid()
+    return
+  }
+  // cell area: select a single cell or drag / shift-click a rectangular range
   const tdi = td ? Array.from(tr.children).indexOf(td) : -1
   const cols = tab.data.columns.length
-  let ci = 0
-  if (tdi >= 1) ci = Math.min(cols - 1, tdi - 1)
-  else if (tab.selCell && tab.selCell.r === ri) ci = tab.selCell.c
-  if (ev.shiftKey && tab.selAnchor != null) {
-    tab.selectedRows = rowRangeObj(tab.selAnchor, ri)
-  } else if (ev.ctrlKey || ev.metaKey) {
-    const sel = { ...tab.selectedRows }
-    if (sel[ri]) delete sel[ri]
-    else sel[ri] = true
-    tab.selectedRows = sel
-    tab.selAnchor = ri
+  let ci = tdi >= 1 ? Math.min(cols - 1, tdi - 1) : (tab.selCell ? tab.selCell.c : 0)
+  tab.colSel = null
+  tab.selectedRows = { [ri]: true }
+  tab.selAnchor = ri
+  tab.selCell = { r: ri, c: ci }
+  if (ev.shiftKey && tab.cellAnchor) {
+    const rc = rectObj(tab.cellAnchor.r, tab.cellAnchor.c, ri, ci)
+    tab.cellSel = (rc.r1 === rc.r2 && rc.c1 === rc.c2) ? null : rc
   } else {
-    tab.selectedRows = { [ri]: true }
-    tab.selAnchor = ri
-    rowDrag = { tab, from: ri, active: true }
+    tab.cellAnchor = { r: ri, c: ci }
+    tab.cellSel = null
+    cellDrag = { tab, active: true }
     tab.dragging = true
   }
-  tab.selCell = { r: ri, c: ci }
   focusGrid()
+}
+
+function onCellMouseEnter(tab, ri, ci) {
+  if (!cellDrag.active || cellDrag.tab !== tab || !tab.cellAnchor) return
+  const rc = rectObj(tab.cellAnchor.r, tab.cellAnchor.c, ri, ci)
+  tab.cellSel = (rc.r1 === rc.r2 && rc.c1 === rc.c2) ? null : rc
+  tab.selCell = { r: ri, c: ci }
 }
 
 function onRowMouseEnter(tab, ri) {
@@ -1545,9 +1643,95 @@ function onRowMouseEnter(tab, ri) {
 }
 
 function endRowDrag() {
-  if (!rowDrag.active) return
-  if (rowDrag.tab) rowDrag.tab.dragging = false
-  rowDrag = { tab: null, from: -1, active: false }
+  if (rowDrag.active) {
+    if (rowDrag.tab) rowDrag.tab.dragging = false
+    rowDrag = { tab: null, from: -1, active: false }
+  }
+  if (cellDrag.active) {
+    if (cellDrag.tab) cellDrag.tab.dragging = false
+    cellDrag = { tab: null, active: false }
+  }
+}
+
+// ---------- batch edit selected cells ----------
+function batchEditableCells(tab) {
+  if (!tab || !tab.editable) return []
+  return selectedCells(tab).filter(([r]) => !tab.deleted[r])
+}
+
+async function promptBatchValue(tab) {
+  if (!tab || !tab.editable) {
+    toast('当前对象不支持编辑', 'info')
+    return
+  }
+  const cells = batchEditableCells(tab)
+  if (!cells.length) {
+    toast('请先选择要修改的单元格', 'info')
+    return
+  }
+  const v = await askText(`统一修改 ${cells.length} 个单元格`, tab.selCell && tab.data && tab.data.rows[tab.selCell.r] && tab.data.rows[tab.selCell.r][tab.selCell.c] !== null && tab.data.rows[tab.selCell.r][tab.selCell.c] !== undefined ? String(tab.data.rows[tab.selCell.r][tab.selCell.c]) : '', '输入新的值（留空表示空字符串）')
+  if (v === null || v === undefined) return
+  applyBatchToCells(tab, 'value', String(v))
+}
+
+function applyBatchToCells(tab, mode, raw) {
+  if (!tab || !tab.editable) {
+    toast('当前对象不支持编辑', 'info')
+    return
+  }
+  const cells = batchEditableCells(tab)
+  if (!cells.length) {
+    toast('请先选择要修改的单元格', 'info')
+    return
+  }
+  for (const [r, c] of cells) {
+    if (mode === 'null') setCellValue(tab, r, c, null)
+    else if (mode === 'empty') setCellValue(tab, r, c, '')
+    else if (mode === 'uuid') setCellValue(tab, r, c, uuid())
+    else setCellValue(tab, r, c, raw)
+  }
+  const label = mode === 'null' ? '为 NULL' : mode === 'empty' ? '为空字符串' : mode === 'uuid' ? '为 UUID' : '为「' + String(raw).slice(0, 20) + '」'
+  toast(`已将 ${cells.length} 个单元格设置${label}（未保存，点击底部「保存」提交）`, 'success')
+}
+
+function batchMenuItems(tab) {
+  const n = pickedCellCount(tab)
+  const editable = !!tab.editable
+  const items = [
+    { label: `已选 ${n} 个单元格` + (tab.colSel ? '（整列）' : ''), icon: '▦', disabled: true },
+    { label: '统一修改为…', icon: '✎', disabled: !editable, action: () => promptBatchValue(tab) },
+    { label: '设置为 NULL', icon: '⊘', disabled: !editable, action: () => applyBatchToCells(tab, 'null') },
+    { label: '设置为空字符串', icon: '∅', disabled: !editable, action: () => applyBatchToCells(tab, 'empty') },
+    { label: '生成 UUID', icon: '#', disabled: !editable, action: () => applyBatchToCells(tab, 'uuid') }
+  ]
+  return items
+}
+
+function headerCtx(ev, tab, ci) {
+  if (!tab || !tab.data) return
+  if (tab.editing) tab.editing = null
+  const col = tab.data.columns[ci]
+  if (!col) return
+  if (!isColPicked(tab, ci)) {
+    tab.colSel = { c1: ci, c2: ci }
+    tab.colAnchor = ci
+    tab.cellSel = null
+    tab.selCell = { r: 0, c: ci }
+    tab.selectedRows = {}
+    tab.selAnchor = null
+  }
+  const hasAnySort = (tab.sorts && tab.sorts.length) || (tab.appliedSorts && tab.appliedSorts.length) || tab.orderBy
+  const dir = appliedSortDir(tab, col.label)
+  openCtx(ev, [
+    { label: `列：${col.label}（${tab.data.rows.length} 行）`, icon: '▦', disabled: true },
+    ...batchMenuItems(tab),
+    { sep: true },
+    { label: '升序排序', icon: '↑', cls: dir === 'ASC' ? 'load' : '', action: () => applyHeaderSort(tab, col.label, 'ASC') },
+    { label: '降序排序', icon: '↓', cls: dir === 'DESC' ? 'load' : '', action: () => applyHeaderSort(tab, col.label, 'DESC') },
+    { label: '移除所有排序', icon: '⊘', disabled: !hasAnySort, action: () => clearSorts(tab) },
+    { sep: true },
+    { label: '添加筛选', icon: '＋', action: () => addFilterForColumn(tab, col.label) }
+  ])
 }
 
 function onCellDblClick(tab, ri, ci) {
@@ -1827,14 +2011,24 @@ function tableRowCtx(ev, tab, ri, ci) {
   if (tab.editing) tab.editing = null
   const hasCell = ci !== null && ci !== undefined
   if (hasCell) {
+    const inside = cellInSelection(tab, ri, ci)
+    if (!inside) {
+      tab.colSel = null
+      tab.cellSel = null
+      tab.cellAnchor = { r: ri, c: ci }
+    }
     if (!tab.selectedRows[ri]) {
       tab.selectedRows = { [ri]: true }
       tab.selAnchor = ri
     }
     tab.selCell = { r: ri, c: ci }
-  } else if (!tab.selectedRows[ri]) {
-    tab.selectedRows = { [ri]: true }
-    tab.selAnchor = ri
+  } else {
+    tab.colSel = null
+    tab.cellSel = null
+    if (!tab.selectedRows[ri]) {
+      tab.selectedRows = { [ri]: true }
+      tab.selAnchor = ri
+    }
     tab.selCell = { r: ri, c: tab.selCell ? tab.selCell.c : 0 }
   }
   const idxs = selectedIdx(tab)
@@ -1842,9 +2036,13 @@ function tableRowCtx(ev, tab, ri, ci) {
   const deletedCount = idxs.filter((i) => tab.deleted[i]).length
   const editable = !!tab.editable
   const cellOk = editable && !tab.deleted[ri]
+  const batchMode = hasCell && (!!tab.colSel || (tab.cellSel && pickedCellCount(tab) > 1))
   const items = []
-  if (hasCell) {
+  if (hasCell && batchMode) {
+    items.push(...batchMenuItems(tab), { sep: true })
+  } else if (hasCell) {
     items.push(
+      { label: '统一修改为…', icon: '✎', disabled: !cellOk, action: () => promptBatchValue(tab) },
       { label: '设置为空白字符串', icon: '∅', disabled: !cellOk, action: () => setCellValue(tab, ri, ci, '') },
       { label: '设置为 NULL', icon: '⊘', disabled: !cellOk, action: () => setCellValue(tab, ri, ci, null) },
       { label: '生成 UUID', icon: '#', disabled: !cellOk, action: () => setCellValue(tab, ri, ci, uuid()) },
@@ -2635,7 +2833,7 @@ onBeforeUnmount(() => {
               <span v-if="!activeTable.editable" class="hint" style="color: var(--warn)">{{ activeTable.editableReason || '当前对象不支持行内编辑' }}</span>
               <span v-else-if="hasChanges(activeTable)" class="hint" style="color: var(--accent)">有未保存的修改，点击「保存更改」提交</span>
               <span v-else-if="!activeTable.primaryKeys.length" class="hint" style="color: var(--warn)" title="无主键表按全部字段匹配行，重复行只会影响其中 1 条">无主键表：可编辑，按全部字段匹配行（每行最多影响 1 条）</span>
-              <span v-else class="hint">单击选择，拖动 / Shift / Ctrl 多选行；双击或 Enter 编辑；右键更多操作</span>
+              <span v-else class="hint">拖动 / Shift 选择多个单元格，点击列头选整列，右键统一修改；拖动行号多选行；双击编辑</span>
             </div>
             <div class="tt-right">
               <button class="btn btn-sm icon-only" title="导出 CSV" @click="exportTableCsv(activeTable)"><Icon name="csv" /></button>
@@ -2693,7 +2891,7 @@ onBeforeUnmount(() => {
               <thead>
                 <tr>
                   <th class="row-idx">#</th>
-                  <th v-for="(c, ci) in activeTable.data.columns" :key="ci" class="th-col" v-tip="colHeaderTip(c)">
+                  <th v-for="(c, ci) in activeTable.data.columns" :key="ci" class="th-col" :class="{ 'th-sel': isColPicked(activeTable, ci) }" v-tip="colHeaderTip(c)" @click="onHeaderClick(activeTable, ci, $event)" @contextmenu.prevent.stop="headerCtx($event, activeTable, ci)">
                     <span class="th-inner">
                       <span class="th-label">{{ c.label }}<span class="col-type">{{ c.type }}</span><span v-if="appliedSortDir(activeTable, c.label)" class="th-sort-arrow">{{ appliedSortDir(activeTable, c.label) === 'DESC' ? '↓' : '↑' }}</span></span>
                       <button class="th-more" title="列操作：排序 / 筛选" @click.stop="headerMenu($event, activeTable, c.label)">⋯</button>
@@ -2715,7 +2913,8 @@ onBeforeUnmount(() => {
                     v-for="(v, ci) in row"
                     :key="ci"
                     class="cell"
-                    :class="{ 'cell-sel': activeTable.edits[ri + ':' + ci] !== undefined, 'cell-active': activeTable.selCell && activeTable.selCell.r === ri && activeTable.selCell.c === ci }"
+                    :class="{ 'cell-sel': activeTable.edits[ri + ':' + ci] !== undefined, 'cell-picked': isCellPicked(activeTable, ri, ci), 'cell-active': activeTable.selCell && activeTable.selCell.r === ri && activeTable.selCell.c === ci }"
+                    @mouseenter="onCellMouseEnter(activeTable, ri, ci)"
                     @dblclick="onCellDblClick(activeTable, ri, ci)"
                     @contextmenu.prevent.stop="tableRowCtx($event, activeTable, ri, ci)"
                   >
@@ -2765,7 +2964,7 @@ onBeforeUnmount(() => {
                 <span class="foot-act-wrap" v-tip="'撤销更改 (Esc)'"><button class="btn btn-sm icon-only foot-act" :disabled="!hasChanges(activeTable) || activeTable.saving" aria-label="撤销更改" @click="discardChanges(activeTable)"><Icon name="undo" :size="15" /></button></span>
               </div>
               <span class="foot-stats" :title="'第 ' + activeTable.page + ' / ' + Math.max(1, Math.ceil(activeTable.total / activeTable.size)) + ' 页 · 每页 ' + activeTable.size + ' 条'">
-              共 {{ activeTable.total }} 条 · {{ activeTable.page }}/{{ Math.max(1, Math.ceil(activeTable.total / activeTable.size)) }} 页<template v-if="hasChanges(activeTable)"> · 待保存更改</template><template v-if="activeTable.newRows.length"> · 新增 {{ activeTable.newRows.length }} 行</template><template v-if="selectedIdx(activeTable).length"> · 选中 {{ selectedIdx(activeTable).length }} 行</template><template v-if="activeTable.loading"> · 正在获取数据…</template>
+              共 {{ activeTable.total }} 条 · {{ activeTable.page }}/{{ Math.max(1, Math.ceil(activeTable.total / activeTable.size)) }} 页<template v-if="hasChanges(activeTable)"> · 待保存更改</template><template v-if="activeTable.newRows.length"> · 新增 {{ activeTable.newRows.length }} 行</template><template v-if="selectedIdx(activeTable).length"> · 选中 {{ selectedIdx(activeTable).length }} 行</template><template v-if="pickedCellCount(activeTable) > 1 || (activeTable.colSel && activeTable.data)"> · 已选 {{ pickedCellCount(activeTable) }} 个单元格</template><template v-if="activeTable.loading"> · 正在获取数据…</template>
               </span>
             </div>
             <span class="pager">
