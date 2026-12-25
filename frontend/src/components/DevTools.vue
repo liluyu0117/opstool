@@ -422,7 +422,7 @@ const portKnown = null
 <template>
   <!-- JSON -->
   <template v-if="tool === 'json'">
-    <div class="tool-grid-2">
+    <div class="tool-grid-2 json-grid">
       <div class="tool-pane">
         <div class="pane-head">输入 JSON</div>
         <textarea v-model="jsonIn" class="tool-textarea mono" spellcheck="false"></textarea>

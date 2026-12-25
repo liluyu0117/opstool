@@ -1413,3 +1413,10 @@ body.panel-resizing-v,body.panel-resizing-v *{cursor:row-resize !important}
 .av-sql-head{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--text-dim);font-weight:600;margin-top:2px;flex-shrink:0}
 .av-sql-head .hint{font-weight:400;font-size:11px;color:var(--text-faint)}
 .av-sql{margin:0;flex:1;min-height:120px;padding:12px 14px;background:#f7f8fa;border:1px solid var(--border);border-radius:10px;font-family:var(--mono);font-size:13px;line-height:1.7;color:#1f2937;white-space:pre-wrap;word-break:break-word;overflow:auto}
+
+/* ---- JSON tool: input / result panes fill the available height ---- */
+.tool-body-fill{overflow:hidden}
+.tool-grid-2.json-grid{flex:1;min-height:0;grid-template-rows:minmax(0,1fr)}
+.tool-grid-2.json-grid .tool-pane{height:auto;min-height:0}
+.json-grid .tool-textarea{height:auto;min-height:0;flex:1;resize:none}
+.json-grid .tool-pre{flex:1;min-height:0;max-height:none}

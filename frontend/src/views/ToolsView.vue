@@ -178,7 +178,7 @@ function levelMeta(l) {
             <div class="tool-ic">{{ currentTool.icon }}</div>
             <div><h2>{{ currentTool.name }}</h2><p>{{ currentTool.desc }}</p></div>
           </div>
-          <div class="tool-body">
+          <div class="tool-body" :class="{ 'tool-body-fill': currentTool.key === 'json' }">
             <DevTools :tool="currentTool.key" />
           </div>
         </template>
