@@ -2,6 +2,7 @@ package com.opstool.service;
 
 import com.opstool.util.ApiException;
 import com.opstool.util.AppPaths;
+import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.bouncycastle.asn1.ASN1Sequence;
 import org.bouncycastle.asn1.x500.X500Name;
@@ -93,6 +94,8 @@ public class CaptureService {
     private volatile int port = 9000;
     private volatile boolean systemProxyEnabled = false;
     private volatile String lastError = "";
+    private volatile Boolean caTrusted = null;
+    private volatile long caTrustChkAt = 0L;
     private ServerSocket serverSocket;
     private Thread acceptThread;
     private KeyPair leafKeyPair;
@@ -100,6 +103,36 @@ public class CaptureService {
     private PrivateKey caKey;
     private X509Certificate caCert;
     private SSLContext upstreamContext;
+
+    @PostConstruct
+    public void init() {
+        Thread t = new Thread(() -> {
+            try {
+                ensureCa();
+                if (isWindows()) {
+                    if (windowsSystemProxyActive()) {
+                        systemProxyEnabled = true;
+                    }
+                    checkTrustCached(true);
+                }
+            } catch (Exception ignore) {
+                // warm-up is best-effort
+            }
+        }, "opstool-capture-init");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase().contains("win");
+    }
+
+    private static String osKind() {
+        String os = System.getProperty("os.name", "").toLowerCase();
+        if (os.contains("win")) return "win";
+        if (os.contains("mac")) return "mac";
+        return "linux";
+    }
 
     // ==================== lifecycle ====================
 
@@ -196,25 +229,14 @@ public class CaptureService {
         out.put("ips", ips);
         out.put("host", ips.isEmpty() ? "127.0.0.1" : ips.get(0));
         out.put("address", (ips.isEmpty() ? "127.0.0.1" : ips.get(0)) + ":" + port);
+        out.put("localAddress", "127.0.0.1:" + port);
+        out.put("os", osKind());
         out.put("systemProxyEnabled", systemProxyEnabled);
         out.put("lastError", lastError);
         out.put("caReady", caCert != null);
+        out.put("caTrusted", checkTrustCached(false));
         out.put("caPath", dir.resolve("ca.cer").toString());
-        String fp = "";
-        if (caCert != null) {
-            try {
-                byte[] d = java.security.MessageDigest.getInstance("SHA-256").digest(caCert.getEncoded());
-                StringBuilder sb = new StringBuilder();
-                for (int i = 0; i < d.length; i++) {
-                    if (i > 0) sb.append(':');
-                    sb.append(String.format("%02X", d[i]));
-                }
-                fp = sb.toString();
-            } catch (Exception ignore) {
-                // ignore
-            }
-        }
-        out.put("caFingerprint", fp);
+        out.put("caFingerprint", caCert == null ? "" : fingerprint(caCert, "SHA-256"));
         synchronized (lock) {
             out.put("total", records.size());
         }
@@ -255,6 +277,96 @@ public class CaptureService {
         return out;
     }
 
+    private static String fingerprint(X509Certificate cert, String algo) {
+        try {
+            byte[] d = java.security.MessageDigest.getInstance(algo).digest(cert.getEncoded());
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < d.length; i++) {
+                if (i > 0) sb.append(':');
+                sb.append(String.format("%02X", d[i]));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private Boolean checkTrustCached(boolean force) {
+        if (caCert == null) {
+            return null;
+        }
+        long now = System.currentTimeMillis();
+        if (!force && caTrustChkAt > 0 && now - caTrustChkAt < 10000) {
+            return caTrusted;
+        }
+        caTrustChkAt = now;
+        try {
+            caTrusted = checkCaTrusted();
+        } catch (Exception e) {
+            caTrusted = null;
+        }
+        return caTrusted;
+    }
+
+    /** Whether the local root CA is trusted in the current user's root store (Windows only; null = unknown). */
+    private Boolean checkCaTrusted() {
+        if (caCert == null || !isWindows()) {
+            return null;
+        }
+        try {
+            String sha1 = fingerprint(caCert, "SHA-1").replace(":", "");
+            ProcessBuilder pb = new ProcessBuilder("certutil", "-user", "-store", "Root", sha1);
+            pb.redirectErrorStream(true);
+            Process p = pb.start();
+            try (InputStream in = p.getInputStream()) {
+                in.readAllBytes();
+            }
+            boolean done = p.waitFor(6, java.util.concurrent.TimeUnit.SECONDS);
+            if (!done) {
+                p.destroyForcibly();
+                return null;
+            }
+            return p.exitValue() == 0 ? Boolean.TRUE : Boolean.FALSE;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** One-click install of the local CA into the current user's Trusted Root store (Windows). */
+    public synchronized Map<String, Object> trustCa() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        try {
+            ensureCa();
+        } catch (Exception e) {
+            out.put("ok", false);
+            out.put("trusted", null);
+            out.put("message", "初始化证书失败：" + e.getMessage());
+            return out;
+        }
+        if (!isWindows()) {
+            out.put("ok", false);
+            out.put("trusted", checkTrustCached(true));
+            out.put("message", "当前系统请按弹窗中的步骤手动安装并信任根证书");
+            return out;
+        }
+        try {
+            runCmd(new String[]{"certutil", "-user", "-addstore", "-f", "Root", dir.resolve("ca.cer").toString()}, 60);
+            Boolean t = checkTrustCached(true);
+            out.put("ok", Boolean.TRUE.equals(t));
+            out.put("trusted", t);
+            out.put("message", Boolean.TRUE.equals(t)
+                    ? "证书已安装到当前用户「受信任的根证书颁发机构」，请重启浏览器（或关闭所有浏览器窗口后重新打开）再访问 HTTPS"
+                    : "证书安装命令已执行，但暂未检测到信任状态，请稍后重试或按弹窗步骤手动安装");
+        } catch (Exception e) {
+            Boolean t = checkTrustCached(true);
+            out.put("ok", Boolean.TRUE.equals(t));
+            out.put("trusted", t);
+            String m = e.getMessage() == null ? e.toString() : e.getMessage().trim();
+            out.put("message", Boolean.TRUE.equals(t) ? "证书已信任" : "安装证书失败：" + m);
+        }
+        return out;
+    }
+
     public byte[] caDer() {
         try {
             ensureCa();
@@ -285,21 +397,22 @@ public class CaptureService {
     // ==================== system proxy ====================
 
     public synchronized Map<String, Object> setSystemProxy(boolean enable) {
-        String hostPort = (localIps().isEmpty() ? "127.0.0.1" : localIps().get(0)) + ":" + port;
-        String os = System.getProperty("os.name", "").toLowerCase();
+        String local = "127.0.0.1:" + port;
+        String os = osKind();
         String msg;
         boolean ok = true;
         try {
-            if (os.contains("win")) {
+            if ("win".equals(os)) {
                 regAdd("ProxyEnable", "REG_DWORD", enable ? "1" : "0");
                 if (enable) {
-                    regAdd("ProxyServer", "REG_SZ", hostPort);
+                    regAdd("ProxyServer", "REG_SZ", local);
                     regAdd("ProxyOverride", "REG_SZ", "localhost;127.*;<local>");
                 }
-                msg = enable ? "已开启 Windows 系统代理：" + hostPort : "已关闭 Windows 系统代理";
-            } else if (os.contains("mac")) {
+                refreshWinInet();
+                msg = enable ? "已开启系统代理：" + local + "（本机浏览器立即生效；如仍不生效请重启浏览器）" : "已关闭系统代理";
+            } else if ("mac".equals(os)) {
                 List<String> services = new ArrayList<>();
-                String list = runCmd(new String[]{"networksetup", "-listallnetworkservices"});
+                String list = runCmd(new String[]{"networksetup", "-listallnetworkservices"}, 10);
                 for (String line : list.split("\n")) {
                     line = line.trim();
                     if (!line.isEmpty() && !line.startsWith("*") && !line.contains("denotes that a network service is disabled")) {
@@ -311,25 +424,25 @@ public class CaptureService {
                 }
                 for (String svc : services) {
                     if (enable) {
-                        runCmd(new String[]{"networksetup", "-setwebproxy", svc, localIps().get(0), String.valueOf(port)});
-                        runCmd(new String[]{"networksetup", "-setsecurewebproxy", svc, localIps().get(0), String.valueOf(port)});
+                        runCmd(new String[]{"networksetup", "-setwebproxy", svc, "127.0.0.1", String.valueOf(port)}, 15);
+                        runCmd(new String[]{"networksetup", "-setsecurewebproxy", svc, "127.0.0.1", String.valueOf(port)}, 15);
                     } else {
-                        runCmd(new String[]{"networksetup", "-setwebproxystate", svc, "off"});
-                        runCmd(new String[]{"networksetup", "-setsecurewebproxystate", svc, "off"});
+                        runCmd(new String[]{"networksetup", "-setwebproxystate", svc, "off"}, 15);
+                        runCmd(new String[]{"networksetup", "-setsecurewebproxystate", svc, "off"}, 15);
                     }
                 }
-                msg = enable ? "已开启 macOS 系统代理：" + hostPort : "已关闭 macOS 系统代理";
+                msg = enable ? "已开启系统代理：" + local : "已关闭系统代理";
             } else {
                 if (enable) {
-                    runCmd(new String[]{"gsettings", "set", "org.gnome.system.proxy", "mode", "manual"});
-                    runCmd(new String[]{"gsettings", "set", "org.gnome.system.proxy.http", "host", localIps().isEmpty() ? "127.0.0.1" : localIps().get(0)});
-                    runCmd(new String[]{"gsettings", "set", "org.gnome.system.proxy.http", "port", String.valueOf(port)});
-                    runCmd(new String[]{"gsettings", "set", "org.gnome.system.proxy.https", "host", localIps().isEmpty() ? "127.0.0.1" : localIps().get(0)});
-                    runCmd(new String[]{"gsettings", "set", "org.gnome.system.proxy.https", "port", String.valueOf(port)});
+                    runCmd(new String[]{"gsettings", "set", "org.gnome.system.proxy", "mode", "manual"}, 10);
+                    runCmd(new String[]{"gsettings", "set", "org.gnome.system.proxy.http", "host", "127.0.0.1"}, 10);
+                    runCmd(new String[]{"gsettings", "set", "org.gnome.system.proxy.http", "port", String.valueOf(port)}, 10);
+                    runCmd(new String[]{"gsettings", "set", "org.gnome.system.proxy.https", "host", "127.0.0.1"}, 10);
+                    runCmd(new String[]{"gsettings", "set", "org.gnome.system.proxy.https", "port", String.valueOf(port)}, 10);
                 } else {
-                    runCmd(new String[]{"gsettings", "set", "org.gnome.system.proxy", "mode", "none"});
+                    runCmd(new String[]{"gsettings", "set", "org.gnome.system.proxy", "mode", "none"}, 10);
                 }
-                msg = enable ? "已开启系统代理：" + hostPort : "已关闭系统代理";
+                msg = enable ? "已开启系统代理：" + local : "已关闭系统代理";
             }
             systemProxyEnabled = enable;
         } catch (Exception e) {
@@ -343,11 +456,53 @@ public class CaptureService {
         return out;
     }
 
+    private void refreshWinInet() {
+        try {
+            String ps = "$sig='[DllImport(\"wininet.dll\", SetLastError=true)] public static extern bool InternetSetOption(IntPtr hInternet, int dwOption, IntPtr lpBuffer, int dwBufferLength);';"
+                    + "$t=Add-Type -MemberDefinition $sig -Name WinInetRefresh -Namespace OpsTool -PassThru -ErrorAction SilentlyContinue;"
+                    + "if($t){[OpsTool.WinInetRefresh]::InternetSetOption([IntPtr]::Zero,39,[IntPtr]::Zero,0)|Out-Null;[OpsTool.WinInetRefresh]::InternetSetOption([IntPtr]::Zero,37,[IntPtr]::Zero,0)|Out-Null}";
+            runCmd(new String[]{"powershell", "-NoProfile", "-Command", ps}, 10);
+        } catch (Exception ignore) {
+            // refreshing is best-effort
+        }
+    }
+
+    private boolean windowsSystemProxyActive() {
+        try {
+            ProcessBuilder pb = new ProcessBuilder("reg", "query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings", "/v", "ProxyEnable");
+            pb.redirectErrorStream(true);
+            Process p = pb.start();
+            String out;
+            try (InputStream in = p.getInputStream()) {
+                out = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            }
+            p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
+            if (!java.util.regex.Pattern.compile("ProxyEnable\\s+REG_DWORD\\s+0x1\\b").matcher(out).find()) {
+                return false;
+            }
+            ProcessBuilder pb2 = new ProcessBuilder("reg", "query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings", "/v", "ProxyServer");
+            pb2.redirectErrorStream(true);
+            Process p2 = pb2.start();
+            String out2;
+            try (InputStream in = p2.getInputStream()) {
+                out2 = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            }
+            p2.waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
+            return out2.contains(":" + port);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private void regAdd(String name, String type, String value) throws Exception {
         runCmd(new String[]{"reg", "add", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings", "/v", name, "/t", type, "/d", value, "/f"});
     }
 
     private static String runCmd(String[] cmd) throws Exception {
+        return runCmd(cmd, 8);
+    }
+
+    private static String runCmd(String[] cmd, long timeoutSec) throws Exception {
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.redirectErrorStream(true);
         Process p = pb.start();
@@ -355,7 +510,7 @@ public class CaptureService {
         try (InputStream in = p.getInputStream()) {
             out = new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
-        boolean done = p.waitFor(8, java.util.concurrent.TimeUnit.SECONDS);
+        boolean done = p.waitFor(timeoutSec, java.util.concurrent.TimeUnit.SECONDS);
         if (!done) {
             p.destroyForcibly();
             throw new IOException("命令执行超时");
