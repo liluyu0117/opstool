@@ -169,6 +169,111 @@ public class ApiRequestStore {
         return new LinkedHashMap<>(item);
     }
 
+    /**
+     * 合并导入接口（Postman / OpenAPI / Swagger / YApi / HAR / Insomnia / OpsTool 备份）。
+     * body: { groups: [目录名...], items: [{name, group, tags, request}] }。
+     * 已存在（同目录 + 同名 + 同方法 + 同 URL）的接口会跳过，避免重复导入。
+     */
+    public synchronized Map<String, Object> importItems(Map<String, Object> body) {
+        if (body == null) {
+            body = new LinkedHashMap<>();
+        }
+        List<String> inGroups = new ArrayList<>();
+        if (body.get("groups") instanceof List<?> gl) {
+            for (Object o : gl) {
+                String g = o == null ? "" : String.valueOf(o).trim();
+                if (g.length() > 40) {
+                    g = g.substring(0, 40);
+                }
+                if (!g.isEmpty()) {
+                    inGroups.add(g);
+                }
+            }
+        }
+        List<Map<String, Object>> inItems = new ArrayList<>();
+        if (body.get("items") instanceof List<?> il) {
+            for (Object o : il) {
+                if (o instanceof Map<?, ?> m) {
+                    inItems.add(stringKeyMap(m));
+                }
+            }
+        }
+        if (inItems.isEmpty()) {
+            throw new ApiException("没有可导入的接口");
+        }
+        if (inItems.size() > 2000) {
+            inItems = inItems.subList(0, 2000);
+        }
+        java.util.Set<String> existing = new java.util.HashSet<>();
+        for (Map<String, Object> it : savedItems()) {
+            existing.add(importKey(str(it.get("group")), str(it.get("name")), it.get("request")));
+        }
+        List<String> groups = savedGroups();
+        long now = System.currentTimeMillis();
+        List<Map<String, Object>> newItems = new ArrayList<>();
+        int skipped = 0;
+        for (Map<String, Object> src : inItems) {
+            String name = str(src.get("name")).trim();
+            if (name.isEmpty()) {
+                name = "未命名接口";
+            }
+            String group = str(src.get("group")).trim();
+            if (group.isEmpty()) {
+                group = "默认";
+            }
+            if (group.length() > 40) {
+                group = group.substring(0, 40);
+            }
+            Map<String, Object> req = src.get("request") instanceof Map<?, ?> rm ? stringKeyMap(rm) : new LinkedHashMap<>();
+            String key = importKey(group, name, req);
+            if (!existing.add(key)) {
+                skipped++;
+                continue;
+            }
+            List<Object> tags = src.get("tags") instanceof List<?> tl ? new ArrayList<>(tl) : new ArrayList<>();
+            if (!groups.contains(group)) {
+                groups.add(group);
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", UUID.randomUUID().toString());
+            item.put("name", name);
+            item.put("group", group);
+            item.put("tags", tags);
+            item.put("request", req);
+            item.put("createdAt", now);
+            item.put("updatedAt", now);
+            newItems.add(item);
+        }
+        for (String g : inGroups) {
+            if (!groups.contains(g)) {
+                groups.add(g);
+            }
+        }
+        if (!newItems.isEmpty()) {
+            savedItems().addAll(0, newItems);
+            persist(savedFile, saved);
+        }
+        Map<String, Object> out = listSaved();
+        out.put("imported", newItems.size());
+        out.put("skipped", skipped);
+        out.put("total", inItems.size());
+        return out;
+    }
+
+    private static Map<String, Object> stringKeyMap(Map<?, ?> m) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> e : m.entrySet()) {
+            out.put(String.valueOf(e.getKey()), e.getValue());
+        }
+        return out;
+    }
+
+    private static String importKey(String group, String name, Object request) {
+        Map<String, Object> r = request instanceof Map<?, ?> m ? stringKeyMap(m) : new LinkedHashMap<>();
+        return (group == null || group.isEmpty() ? "默认" : group) + "|" + (name == null ? "" : name) + "|"
+                + str(r.get("method")).toUpperCase() + "|" + str(r.get("url")).trim();
+    }
+
     public synchronized Map<String, Object> addGroup(String name) {
         String n = name == null ? "" : name.trim();
         if (n.isEmpty()) {

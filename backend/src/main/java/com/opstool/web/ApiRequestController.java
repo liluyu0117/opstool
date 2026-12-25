@@ -56,6 +56,16 @@ public class ApiRequestController {
         return out;
     }
 
+    @PostMapping("/import")
+    public Map<String, Object> importItems(@RequestBody Map<String, Object> body) {
+        return store.importItems(body);
+    }
+
+    @PostMapping("/fetch-url")
+    public Map<String, Object> fetchUrl(@RequestBody Map<String, Object> body) {
+        return service.fetchUrl(body == null || body.get("url") == null ? "" : String.valueOf(body.get("url")));
+    }
+
     @PostMapping("/groups")
     public Map<String, Object> addGroup(@RequestBody Map<String, Object> body) {
         return store.addGroup(body.get("name") == null ? "" : String.valueOf(body.get("name")));

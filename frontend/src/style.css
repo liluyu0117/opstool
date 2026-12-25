@@ -1726,3 +1726,7 @@ body.panel-resizing-v,body.panel-resizing-v *{cursor:row-resize !important}
 .api-fa-btn.fa-more{font-size:14px;letter-spacing:0}
 .api-fa-btn:hover{background:rgba(15,23,42,0.08);color:var(--text);opacity:1}
 .api-folder-head .cg-count,.api-tree-root .cg-count{margin-right:1px}
+
+/* API 导入 / 导出 */
+.api-file-input{display:none}
+.api-side-tools .btn{padding:0 9px}

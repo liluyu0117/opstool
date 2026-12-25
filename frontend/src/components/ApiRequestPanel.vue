@@ -7,6 +7,7 @@ import DropSelect from './DropSelect.vue'
 import JsonTree from './JsonTree.vue'
 import PanelResizer from './PanelResizer.vue'
 import { usePanelWidth } from '../resize.js'
+import { parseImportText, exportApiData } from '../apiFormats.js'
 
 const sideW = usePanelWidth('api-side', 260, 180, 520)
 
@@ -124,6 +125,8 @@ const saveModal = reactive({ open: false, isNew: true, name: '', group: '默认'
 const curlModal = reactive({ open: false, text: '' })
 const optModal = ref(false)
 const saveBusy = ref(false)
+const fileInput = ref(null)
+const importing = ref(false)
 
 function loadVars() {
   try {
@@ -822,6 +825,101 @@ function importCurl() {
 function copyVal(v, label) {
   copyText(String(v == null ? '' : v), label || '内容')
 }
+
+/* ---------- 导入 / 导出 ---------- */
+function apiImportMenu(ev) {
+  const rect = ev.currentTarget ? ev.currentTarget.getBoundingClientRect() : null
+  openCtx(ev, [
+    { label: '导入文件…（自动识别格式）', icon: '📂', action: () => pickImportFile() },
+    { label: '从 URL 导入（Swagger / OpenAPI）', icon: '🌐', action: () => importFromUrl() },
+    { sep: true },
+    { label: 'cURL 导入…', icon: '⌘', action: () => openCurlImport() }
+  ], rect ? { anchorRect: rect } : {})
+}
+function apiExportMenu(ev) {
+  const rect = ev.currentTarget ? ev.currentTarget.getBoundingClientRect() : null
+  const noItems = !saved.items.length
+  openCtx(ev, [
+    { label: '导出 Postman Collection (v2.1)', icon: '📦', action: () => doExport('postman'), disabled: noItems },
+    { label: '导出 OpenAPI 3.0 (JSON)', icon: '📄', action: () => doExport('openapi-json'), disabled: noItems },
+    { label: '导出 OpenAPI 3.0 (YAML)', icon: '📄', action: () => doExport('openapi-yaml'), disabled: noItems },
+    { sep: true },
+    { label: '导出 OpsTool 备份 (JSON)', icon: '💾', action: () => doExport('opstool'), disabled: noItems }
+  ], rect ? { anchorRect: rect } : {})
+}
+function pickImportFile() {
+  if (!fileInput.value) return
+  fileInput.value.value = ''
+  fileInput.value.click()
+}
+async function onImportFileChange(ev) {
+  const f = ev.target && ev.target.files && ev.target.files[0]
+  if (!f) return
+  try {
+    if (f.size > 20 * 1024 * 1024) {
+      toast('文件过大（超过 20MB），请拆分后再导入', 'error', 4000)
+      return
+    }
+    const text = await f.text()
+    await handleImportText(text, f.name)
+  } catch (e) {
+    toast(e.message || '读取文件失败', 'error', 5000)
+  } finally {
+    if (ev.target) ev.target.value = ''
+  }
+}
+async function handleImportText(text, filename) {
+  if (importing.value) return
+  let res
+  try {
+    res = parseImportText(text, filename)
+  } catch (e) {
+    toast(e.message || '解析失败', 'error', 6000)
+    return
+  }
+  const customGroups = res.groups.filter((g) => g !== '默认').length
+  const summary = `识别到 ${res.label}：共 ${res.items.length} 个接口${customGroups ? '、' + customGroups + ' 个目录' : ''}。是否导入到「已保存接口」？（同名同目录同请求的接口会自动跳过）`
+  if (!(await askConfirm(summary, '导入接口'))) return
+  importing.value = true
+  try {
+    const out = await api.post('/api/api-request/import', { groups: res.groups, items: res.items })
+    saved.groups = out.groups && out.groups.length ? out.groups : saved.groups
+    saved.items = out.items || saved.items
+    sideTab.value = 'saved'
+    sideQ.value = ''
+    const msg = `已导入 ${out.imported} 个接口` + (out.skipped ? `（跳过 ${out.skipped} 个重复接口）` : '')
+    toast(msg, 'success', 4000)
+  } catch (e) {
+    toast(e.message || '导入失败', 'error', 5000)
+  } finally {
+    importing.value = false
+  }
+}
+async function importFromUrl() {
+  const input = await askText('从 URL 导入', '', 'https://example.com/openapi.json 或 Swagger 文档地址')
+  const u = String(input || '').trim()
+  if (!u) return
+  try {
+    toast('正在下载文档…', 'info', 2000)
+    const out = await api.post('/api/api-request/fetch-url', { url: u })
+    const fn = u.split('?')[0].split('#')[0].split('/').pop() || 'openapi.json'
+    await handleImportText(out.text || '', fn)
+  } catch (e) {
+    toast(e.message || '下载失败', 'error', 5000)
+  }
+}
+function doExport(kind) {
+  if (!saved.items.length) {
+    toast('还没有可导出的接口', 'info')
+    return
+  }
+  try {
+    const r = exportApiData(kind, saved.groups, saved.items)
+    toast(`已导出 ${r.count} 个接口：${r.filename}`, 'success', 3500)
+  } catch (e) {
+    toast(e.message || '导出失败', 'error', 4000)
+  }
+}
 </script>
 
 <template>
@@ -834,7 +932,12 @@ function copyVal(v, label) {
       </div>
       <div class="api-side-tools">
         <button class="btn btn-primary btn-sm" title="新建请求" @click="newRequest">＋ 新建请求</button>
-        <button v-if="sideTab === 'history'" class="btn btn-sm" :disabled="!history.length" @click="clearHistory">清空历史</button>
+        <template v-if="sideTab === 'saved'">
+          <button class="btn btn-sm" title="导入 Postman / OpenAPI / Swagger / YApi / HAR / Insomnia" @click="apiImportMenu">导入</button>
+          <button class="btn btn-sm" title="导出为 Postman / OpenAPI / 备份文件" @click="apiExportMenu">导出</button>
+        </template>
+        <button v-else class="btn btn-sm" :disabled="!history.length" @click="clearHistory">清空历史</button>
+        <input ref="fileInput" type="file" class="api-file-input" accept=".json,.yaml,.yml,.har,.txt" @change="onImportFileChange" />
       </div>
       <div class="api-side-search">
         <input v-model="sideQ" class="input" placeholder="搜索名称 / URL / 方法" />
