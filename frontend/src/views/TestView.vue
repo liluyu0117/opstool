@@ -2,6 +2,7 @@
 import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { api } from '../api.js'
 import { toast, copyText, fmtSize, askConfirm } from '../ui.js'
+import ApiRequestPanel from '../components/ApiRequestPanel.vue'
 
 const status = reactive({
   running: false,
@@ -30,6 +31,14 @@ const q = ref('')
 const proto = ref('全部')
 const typeFilter = ref('all')
 const statusFilter = ref('全部')
+const activeTab = ref('capture')
+function switchTab(t) {
+  activeTab.value = t
+  if (t === 'capture') {
+    loadStatus(true)
+    loadRequests(true)
+  }
+}
 const caModal = ref(false)
 const caInfo = reactive({ path: '', fingerprint: '', trusted: null, os: '', cerUrl: '/api/capture/ca?format=cer', pemUrl: '/api/capture/ca?format=pem' })
 const trusting = ref(false)
@@ -261,6 +270,7 @@ onMounted(async () => {
   await loadStatus()
   await loadRequests()
   timer = setInterval(() => {
+    if (activeTab.value !== 'capture') return
     loadStatus(true)
     loadRequests(true)
   }, 900)
@@ -275,11 +285,11 @@ onBeforeUnmount(() => {
   <div class="page active test-page">
     <div class="test-head">
       <div class="test-tabs">
-        <button class="test-tab active">◉ 抓包调试</button>
-        <button class="test-tab" title="后续版本支持" @click="toast('API 请求功能后续版本支持')">⇄ API 请求</button>
-        <button class="test-tab" title="后续版本支持" @click="toast('接口测试功能后续版本支持')">☰ 接口测试</button>
+        <button class="test-tab" :class="{ active: activeTab === 'capture' }" @click="switchTab('capture')">◉ 抓包调试</button>
+        <button class="test-tab" :class="{ active: activeTab === 'api' }" @click="switchTab('api')">⇄ API 请求</button>
+        <button class="test-tab" :class="{ active: activeTab === 'test' }" @click="switchTab('test')">☰ 接口测试</button>
       </div>
-      <div class="test-head-actions">
+      <div v-if="activeTab === 'capture'" class="test-head-actions">
         <button class="btn btn-sm" title="查看 / 下载 OpsTool 抓包 CA 证书" @click="openCaModal">SSL 证书</button>
         <button class="btn btn-sm" :class="{ 'btn-active': status.systemProxyEnabled }" :title="status.systemProxyEnabled ? '点击关闭系统代理' : '将系统代理指向本机抓包端口'" @click="toggleSystemProxy">系统代理{{ status.systemProxyEnabled ? '（已开）' : '' }}</button>
         <button v-if="!status.running" class="btn btn-primary btn-sm" :disabled="loading" @click="startCapture">▶ 开始抓包</button>
@@ -287,6 +297,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <template v-if="activeTab === 'capture'">
     <div v-if="status.running && !status.systemProxyEnabled" class="cap-setup-banner">
       <span class="csb-tag warn">系统代理未开启</span>
       <span class="csb-text">浏览器流量不会经过抓包代理，所以抓不到浏览器的包。点击右侧按钮开启系统代理，或手动把浏览器代理设为 <code>127.0.0.1:{{ status.port }}</code>。</span>
@@ -464,6 +475,13 @@ onBeforeUnmount(() => {
           <button class="btn btn-primary" @click="caModal = false">知道了</button>
         </div>
       </div>
+    </div>
+    </template>
+    <ApiRequestPanel v-else-if="activeTab === 'api'" />
+    <div v-else class="test-coming">
+      <div class="tc-ico">☰</div>
+      <div class="tc-title">接口测试</div>
+      <div class="tc-desc">接口测试用例、断言、批量运行与压测将在后续版本支持；当前可使用「API 请求」调试接口，或使用「抓包调试」分析流量。</div>
     </div>
   </div>
 </template>

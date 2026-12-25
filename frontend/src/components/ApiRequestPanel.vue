@@ -1,0 +1,1046 @@
+<script setup>
+import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
+import { api } from '../api.js'
+import { toast, copyText, fmtSize, askText, askConfirm } from '../ui.js'
+import { openCtx } from '../store.js'
+import DropSelect from './DropSelect.vue'
+import JsonTree from './JsonTree.vue'
+
+const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
+const methodOptions = METHODS.map((m) => ({ label: m, value: m }))
+const RAW_TYPE_OPTS = ['text/plain', 'application/json', 'application/xml', 'text/html', 'application/javascript'].map((t) => ({ label: t, value: t }))
+const AUTH_OPTS = [
+  { v: 'none', label: '无' },
+  { v: 'bearer', label: 'Bearer Token' },
+  { v: 'basic', label: 'Basic Auth' },
+  { v: 'apikey', label: 'API Key' }
+]
+const COMMON_HEADERS = [
+  ['Content-Type', 'application/json'],
+  ['Authorization', 'Bearer '],
+  ['Accept', 'application/json'],
+  ['User-Agent', 'OpsTool/0.2'],
+  ['Cookie', ''],
+  ['X-Request-Id', ''],
+  ['Origin', ''],
+  ['Referer', ''],
+  ['Accept-Language', 'zh-CN']
+]
+
+function blankRequest() {
+  return {
+    id: null,
+    name: '',
+    group: '默认',
+    tags: [],
+    method: 'GET',
+    url: '',
+    params: [],
+    headers: [],
+    bodyType: 'none',
+    body: '',
+    rawContentType: 'text/plain',
+    formFields: [],
+    auth: { type: 'none', token: '', username: '', password: '', apiKeyName: '', apiKeyValue: '', apiKeyIn: 'header' },
+    options: { timeoutSec: 30, followRedirect: true, ignoreSsl: false }
+  }
+}
+
+function normalizeRequest(data) {
+  const d = data && typeof data === 'object' ? data : {}
+  const out = blankRequest()
+  out.id = d.id || null
+  out.name = String(d.name || '')
+  out.group = String(d.group || '默认')
+  out.tags = Array.isArray(d.tags) ? d.tags.map(String) : []
+  out.method = METHODS.includes(String(d.method || '').toUpperCase()) ? String(d.method).toUpperCase() : 'GET'
+  out.url = String(d.url || '')
+  out.params = Array.isArray(d.params) ? d.params.map((p) => ({ key: String(p && p.key != null ? p.key : ''), value: String(p && p.value != null ? p.value : ''), enabled: !p || p.enabled !== false })) : []
+  out.headers = Array.isArray(d.headers) ? d.headers.map((h) => ({ key: String(h && h.key != null ? h.key : ''), value: String(h && h.value != null ? h.value : ''), enabled: !h || h.enabled !== false })) : []
+  out.bodyType = ['none', 'json', 'form-urlencoded', 'form-data', 'raw'].includes(d.bodyType) ? d.bodyType : 'none'
+  out.body = String(d.body != null ? d.body : '')
+  out.rawContentType = String(d.rawContentType || 'text/plain')
+  out.formFields = Array.isArray(d.formFields) ? d.formFields.map((f) => ({ key: String(f && f.key != null ? f.key : ''), value: String(f && f.value != null ? f.value : ''), enabled: !f || f.enabled !== false })) : []
+  const a = d.auth && typeof d.auth === 'object' ? d.auth : {}
+  out.auth = {
+    type: ['none', 'bearer', 'basic', 'apikey'].includes(a.type) ? a.type : 'none',
+    token: String(a.token != null ? a.token : ''),
+    username: String(a.username != null ? a.username : ''),
+    password: String(a.password != null ? a.password : ''),
+    apiKeyName: String(a.apiKeyName != null ? a.apiKeyName : ''),
+    apiKeyValue: String(a.apiKeyValue != null ? a.apiKeyValue : ''),
+    apiKeyIn: a.apiKeyIn === 'query' ? 'query' : 'header'
+  }
+  const o = d.options && typeof d.options === 'object' ? d.options : {}
+  const t = Number(o.timeoutSec)
+  out.options = {
+    timeoutSec: Number.isFinite(t) && t > 0 ? Math.min(300, Math.round(t)) : 30,
+    followRedirect: o.followRedirect !== false,
+    ignoreSsl: o.ignoreSsl === true
+  }
+  return out
+}
+
+const req = reactive(blankRequest())
+const response = ref(null)
+const sendError = ref('')
+const sending = ref(false)
+let controller = null
+
+const sideTab = ref('saved')
+const saved = reactive({ groups: ['默认'], items: [] })
+const history = ref([])
+const sideQ = ref('')
+const groupFilter = ref('all')
+const reqTab = ref('params')
+const respTab = ref('body')
+const respView = ref('tree')
+const respTreeSignal = ref({ v: 0, open: true })
+
+const varModal = ref(false)
+const vars = ref(loadVars())
+const saveModal = reactive({ open: false, isNew: true, name: '', group: '默认', tagsText: '' })
+const curlModal = reactive({ open: false, text: '' })
+const optModal = ref(false)
+const saveBusy = ref(false)
+
+function loadVars() {
+  try {
+    const arr = JSON.parse(localStorage.getItem('ops_api_vars') || '[]')
+    if (Array.isArray(arr)) {
+      return arr.map((v) => ({ key: String(v && v.key != null ? v.key : ''), value: String(v && v.value != null ? v.value : '') }))
+    }
+  } catch (e) { /* ignore */ }
+  return []
+}
+function persistVars() {
+  try { localStorage.setItem('ops_api_vars', JSON.stringify(vars.value)) } catch (e) { /* ignore */ }
+}
+const varsMap = computed(() => {
+  const m = new Map()
+  for (const v of vars.value) {
+    const k = String(v.key || '').trim()
+    if (k) m.set(k, String(v.value != null ? v.value : ''))
+  }
+  return m
+})
+
+function loadRequest(data) {
+  const n = normalizeRequest(data)
+  Object.assign(req, n)
+  response.value = null
+  sendError.value = ''
+}
+function newRequest() {
+  loadRequest(blankRequest())
+  reqTab.value = 'params'
+  sideTab.value = 'saved'
+  toast('已新建请求', 'success')
+}
+
+async function loadSaved() {
+  try {
+    const res = await api.get('/api/api-request/saved')
+    saved.groups = res.groups && res.groups.length ? res.groups : ['默认']
+    saved.items = res.items || []
+  } catch (e) {
+    toast(e.message, 'error', 4000)
+  }
+}
+async function loadHistory() {
+  try {
+    history.value = (await api.get('/api/api-request/history')) || []
+  } catch (e) { /* ignore */ }
+}
+onMounted(async () => {
+  await Promise.all([loadSaved(), loadHistory()])
+})
+onBeforeUnmount(() => {
+  if (controller) controller.abort()
+})
+
+const groupOptions = computed(() => [{ label: '全部分组', value: 'all' }, ...saved.groups.map((g) => ({ label: g, value: g }))])
+const savedFiltered = computed(() => {
+  const q = sideQ.value.trim().toLowerCase()
+  return (saved.items || []).filter((it) => {
+    if (groupFilter.value !== 'all' && (it.group || '默认') !== groupFilter.value) return false
+    if (!q) return true
+    const r = it.request || {}
+    return [it.name, it.group, (it.tags || []).join(' '), r.url, r.method].join(' ').toLowerCase().includes(q)
+  })
+})
+const historyFiltered = computed(() => {
+  const q = sideQ.value.trim().toLowerCase()
+  if (!q) return history.value
+  return history.value.filter((h) => [h.method, h.url, String(h.status || '')].join(' ').toLowerCase().includes(q))
+})
+const saveGroupOptions = computed(() => [...saved.groups.map((g) => ({ label: g, value: g })), { label: '＋ 新建分组…', value: '__new__' }])
+
+/* ---------- URL <-> Params sync ---------- */
+function parseQueryParams(rawUrl) {
+  const s = String(rawUrl || '')
+  const qi = s.indexOf('?')
+  if (qi < 0) return []
+  const hi = s.indexOf('#', qi)
+  const qs = s.slice(qi + 1, hi >= 0 ? hi : s.length)
+  if (!qs) return []
+  const rows = []
+  for (const part of qs.split('&')) {
+    if (!part) continue
+    const i = part.indexOf('=')
+    const rk = i < 0 ? part : part.slice(0, i)
+    const rv = i < 0 ? '' : part.slice(i + 1)
+    let k = rk
+    let v = rv
+    try { k = decodeURIComponent(rk.replace(/\+/g, ' ')) } catch (e) { /* ignore */ }
+    try { v = decodeURIComponent(rv.replace(/\+/g, ' ')) } catch (e) { /* ignore */ }
+    rows.push({ key: k, value: v, enabled: true })
+  }
+  return rows
+}
+function syncParamsFromUrl() {
+  req.params = parseQueryParams(req.url)
+}
+function rebuildUrlFromParams() {
+  const raw = String(req.url || '')
+  const hi = raw.indexOf('#')
+  const hash = hi >= 0 ? raw.slice(hi) : ''
+  const beforeHash = hi >= 0 ? raw.slice(0, hi) : raw
+  const qi = beforeHash.indexOf('?')
+  const base = qi >= 0 ? beforeHash.slice(0, qi) : beforeHash
+  const qs = req.params
+    .filter((p) => p.enabled && String(p.key || '').trim() !== '')
+    .map((p) => encodeURIComponent(String(p.key).trim()) + '=' + encodeURIComponent(String(p.value != null ? p.value : '')))
+    .join('&')
+  req.url = base + (qs ? '?' + qs : '') + hash
+}
+function addParam() {
+  req.params.push({ key: '', value: '', enabled: true })
+}
+function removeParam(i) {
+  req.params.splice(i, 1)
+  rebuildUrlFromParams()
+}
+
+/* ---------- Headers / form fields ---------- */
+function addHeader(key = '', value = '') {
+  req.headers.push({ key, value, enabled: true })
+}
+function removeHeader(i) {
+  req.headers.splice(i, 1)
+}
+function openCommonHeaders(ev) {
+  const existing = new Set(req.headers.map((h) => String(h.key || '').trim().toLowerCase()))
+  const items = COMMON_HEADERS.filter(([k]) => !existing.has(k.toLowerCase())).map(([k, v]) => ({
+    label: k,
+    icon: '＋',
+    action: () => addHeader(k, v)
+  }))
+  if (!items.length) {
+    toast('常用请求头都已添加', 'info')
+    return
+  }
+  openCtx(ev, items)
+}
+function addFormField() {
+  req.formFields.push({ key: '', value: '', enabled: true })
+}
+function removeFormField(i) {
+  req.formFields.splice(i, 1)
+}
+function setBodyType(t) {
+  req.bodyType = t
+  if (t === 'json' && !String(req.body || '').trim()) {
+    req.body = '{\n  \n}'
+  }
+  if ((t === 'form-urlencoded' || t === 'form-data') && !req.formFields.length) {
+    req.formFields.push({ key: '', value: '', enabled: true })
+  }
+}
+function formatBodyJson() {
+  const s = String(req.body || '').trim()
+  if (!s) return
+  try {
+    req.body = JSON.stringify(JSON.parse(s), null, 2)
+    toast('已格式化 JSON', 'success')
+  } catch (e) {
+    toast('JSON 格式错误：' + e.message, 'error', 4000)
+  }
+}
+
+/* ---------- Variables ---------- */
+function resolveString(str, missing) {
+  return String(str != null ? str : '').replace(/\{\{\s*([^{}\s]+)\s*\}\}/g, (m, k) => {
+    if (varsMap.value.has(k)) return varsMap.value.get(k)
+    missing.add(k)
+    return m
+  })
+}
+function addVar() {
+  vars.value.push({ key: '', value: '' })
+}
+function removeVar(i) {
+  vars.value.splice(i, 1)
+  persistVars()
+}
+function closeVarModal() {
+  vars.value = vars.value.filter((v) => String(v.key || '').trim() !== '')
+  persistVars()
+  varModal.value = false
+}
+
+/* ---------- Send ---------- */
+function buildPayload() {
+  const missing = new Set()
+  const r = (s) => resolveString(s, missing)
+  const payload = {
+    method: req.method,
+    url: r(req.url).trim(),
+    headers: req.headers
+      .filter((h) => h.enabled && String(h.key || '').trim() !== '')
+      .map((h) => ({ key: String(h.key).trim(), value: r(h.value), enabled: true })),
+    bodyType: req.bodyType,
+    body: r(req.body),
+    rawContentType: req.rawContentType,
+    formFields: req.formFields
+      .filter((f) => f.enabled && String(f.key || '').trim() !== '')
+      .map((f) => ({ key: String(f.key).trim(), value: r(f.value), enabled: true })),
+    auth: {
+      ...req.auth,
+      token: r(req.auth.token),
+      username: r(req.auth.username),
+      password: r(req.auth.password),
+      apiKeyName: r(req.auth.apiKeyName),
+      apiKeyValue: r(req.auth.apiKeyValue)
+    },
+    options: { ...req.options }
+  }
+  return { payload, missing: [...missing] }
+}
+async function sendRequest() {
+  if (sending.value) return
+  if (!String(req.url || '').trim()) {
+    toast('请输入请求 URL', 'error')
+    return
+  }
+  const { payload, missing } = buildPayload()
+  if (missing.length) {
+    toast('存在未定义的变量：' + missing.join(', ') + '（请在「变量」中配置）', 'error', 5000)
+    return
+  }
+  sending.value = true
+  response.value = null
+  sendError.value = ''
+  respTab.value = 'body'
+  respView.value = 'tree'
+  controller = new AbortController()
+  try {
+    const res = await api.post('/api/api-request/send', payload, { signal: controller.signal })
+    response.value = res
+    if (res && res.ok) {
+      toast('请求完成 · ' + res.status + ' ' + res.statusText + ' · ' + res.durationMs + ' ms', 'success')
+    } else {
+      sendError.value = (res && res.error) || '请求失败'
+      toast('请求失败：' + sendError.value, 'error', 5000)
+    }
+    loadHistory()
+  } catch (e) {
+    if (e && e.name === 'AbortError') {
+      sendError.value = '请求已取消'
+      toast('请求已取消', 'info')
+      loadHistory()
+    } else {
+      sendError.value = (e && e.message) || '请求失败'
+      toast(sendError.value, 'error', 5000)
+    }
+  } finally {
+    sending.value = false
+    controller = null
+  }
+}
+function cancelSend() {
+  if (controller) controller.abort()
+}
+const respJson = computed(() => {
+  const r = response.value
+  if (!r || !r.ok || r.bodyEncoding !== 'utf8' || !r.body) return null
+  const ct = String(r.contentType || '').toLowerCase()
+  if (!ct.includes('json') && !/^\s*[\[{]/.test(r.body)) return null
+  try { return JSON.parse(r.body) } catch (e) { return null }
+})
+
+/* ---------- Saved requests ---------- */
+function requestSnapshot() {
+  return JSON.parse(JSON.stringify({
+    method: req.method,
+    url: req.url,
+    params: req.params,
+    headers: req.headers,
+    bodyType: req.bodyType,
+    body: req.body,
+    rawContentType: req.rawContentType,
+    formFields: req.formFields,
+    auth: req.auth,
+    options: req.options
+  }))
+}
+function openSavedItem(it) {
+  loadRequest({ ...(it.request || {}), id: it.id, name: it.name, group: it.group, tags: it.tags || [] })
+  reqTab.value = 'params'
+  toast('已载入接口：' + it.name, 'success')
+}
+function openSaveModal(asNew = false) {
+  saveModal.isNew = asNew || !req.id
+  const fallback = (req.method + ' ' + String(req.url || '').replace(/^https?:\/\//, '')).trim()
+  saveModal.name = req.name || (String(req.url || '').trim() ? fallback.slice(0, 60) : '新接口')
+  saveModal.group = req.group || saved.groups[0] || '默认'
+  saveModal.tagsText = (req.tags || []).join(', ')
+  saveModal.open = true
+}
+async function onSaveGroupPick(v) {
+  if (v === '__new__') {
+    const name = await askText('新建分组', '', '分组名称，如 用户中心 / 订单')
+    const t = String(name || '').trim()
+    if (t) {
+      if (!saved.groups.includes(t)) saved.groups.push(t)
+      saveModal.group = t
+    }
+    return
+  }
+  saveModal.group = v
+}
+async function submitSave() {
+  if (saveBusy.value) return
+  const name = saveModal.name.trim()
+  if (!name) {
+    toast('请输入接口名称', 'info')
+    return
+  }
+  saveBusy.value = true
+  try {
+    const wasNew = saveModal.isNew || !req.id
+    const tags = saveModal.tagsText.split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean)
+    const body = { name, group: saveModal.group || '默认', tags, request: requestSnapshot() }
+    let savedItem
+    if (!wasNew && req.id) savedItem = await api.put('/api/api-request/saved/' + req.id, body)
+    else savedItem = await api.post('/api/api-request/saved', body)
+    req.id = savedItem.id
+    req.name = savedItem.name
+    req.group = savedItem.group
+    req.tags = savedItem.tags || []
+    saveModal.open = false
+    await loadSaved()
+    toast((wasNew ? '已保存接口：' : '已更新接口：') + savedItem.name, 'success')
+  } catch (e) {
+    toast(e.message, 'error', 5000)
+  } finally {
+    saveBusy.value = false
+  }
+}
+function savedCtx(ev, it) {
+  openCtx(ev, [
+    { label: '打开', icon: '▶', cls: 'load', action: () => openSavedItem(it) },
+    { label: '重命名接口', icon: '✎', action: () => renameSaved(it) },
+    { label: '复制接口', icon: '⧉', action: () => duplicateSaved(it) },
+    { sep: true },
+    { label: '删除接口', icon: '✕', cls: 'danger', action: () => deleteSaved(it) }
+  ])
+}
+async function renameSaved(it) {
+  const name = await askText('重命名接口', it.name, '接口名称')
+  const n = String(name || '').trim()
+  if (!n || n === it.name) return
+  try {
+    await api.put('/api/api-request/saved/' + it.id, { name: n, group: it.group, tags: it.tags || [], request: it.request || {} })
+    await loadSaved()
+    if (req.id === it.id) req.name = n
+    toast('已重命名接口', 'success')
+  } catch (e) {
+    toast(e.message, 'error', 4000)
+  }
+}
+async function duplicateSaved(it) {
+  try {
+    const copy = await api.post('/api/api-request/saved', { name: it.name + ' 副本', group: it.group, tags: it.tags || [], request: it.request || {} })
+    await loadSaved()
+    toast('已复制接口：' + copy.name, 'success')
+  } catch (e) {
+    toast(e.message, 'error', 4000)
+  }
+}
+async function deleteSaved(it) {
+  if (!(await askConfirm(`确定删除接口「${it.name}」吗？`, '删除接口'))) return
+  try {
+    await api.del('/api/api-request/saved/' + it.id)
+    if (req.id === it.id) {
+      req.id = null
+      req.name = ''
+    }
+    await loadSaved()
+    toast('已删除接口', 'success')
+  } catch (e) {
+    toast(e.message, 'error', 4000)
+  }
+}
+
+/* ---------- History ---------- */
+function openHistoryItem(h) {
+  loadRequest(h.request || {})
+  reqTab.value = 'params'
+  toast('已回填历史请求', 'success')
+}
+async function removeHistory(id) {
+  try {
+    await api.del('/api/api-request/history/' + id)
+    history.value = history.value.filter((x) => x.id !== id)
+  } catch (e) {
+    toast(e.message, 'error', 3000)
+  }
+}
+async function clearHistory() {
+  if (!history.value.length) return
+  if (!(await askConfirm('确定清空所有请求历史吗？', '清空历史'))) return
+  try {
+    await api.del('/api/api-request/history')
+    history.value = []
+    toast('历史已清空', 'success')
+  } catch (e) {
+    toast(e.message, 'error', 3000)
+  }
+}
+function timeOnly(ms) {
+  if (!ms) return ''
+  const d = new Date(Number(ms))
+  const p = (x) => String(x).padStart(2, '0')
+  return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes())
+}
+function respStatusClass(code) {
+  const n = Number(code || 0)
+  if (!n) return 'bad'
+  if (n >= 500) return 'bad'
+  if (n >= 400) return 'warn'
+  if (n >= 300) return 'info'
+  return 'ok'
+}
+
+/* ---------- cURL ---------- */
+function shellQuote(s) {
+  return "'" + String(s == null ? '' : s).replace(/'/g, "'\\''") + "'"
+}
+function buildCurl() {
+  const parts = ['curl']
+  if (req.method !== 'GET') parts.push('-X ' + req.method)
+  parts.push(shellQuote(req.url || ''))
+  for (const h of req.headers) {
+    if (h.enabled && String(h.key || '').trim()) parts.push('-H ' + shellQuote(h.key.trim() + ': ' + (h.value || '')))
+  }
+  const a = req.auth
+  if (a.type === 'bearer' && a.token) parts.push('-H ' + shellQuote('Authorization: Bearer ' + a.token))
+  if (a.type === 'basic') parts.push('-u ' + shellQuote(a.username + ':' + a.password))
+  if (req.bodyType === 'json' || req.bodyType === 'raw') {
+    if (req.body) parts.push('--data-raw ' + shellQuote(req.body))
+  } else if (req.bodyType === 'form-urlencoded') {
+    for (const f of req.formFields) {
+      if (f.enabled && String(f.key || '').trim()) parts.push('--data-urlencode ' + shellQuote(f.key.trim() + '=' + (f.value || '')))
+    }
+  }
+  return parts.join(' \\\n  ')
+}
+function copyCurl() {
+  if (!String(req.url || '').trim()) {
+    toast('请先填写请求 URL', 'info')
+    return
+  }
+  copyText(buildCurl(), 'cURL 命令')
+}
+function openCurlImport() {
+  curlModal.text = ''
+  curlModal.open = true
+}
+function parseCurl(text) {
+  let s = String(text || '').trim()
+  if (!s) throw new Error('请粘贴 cURL 命令')
+  s = s.replace(/\\\r?\n/g, ' ')
+  const tokens = []
+  let cur = ''
+  let q = null
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]
+    if (q) {
+      if (ch === q) q = null
+      else if (ch === '\\' && q === '"' && i + 1 < s.length) cur += s[++i]
+      else cur += ch
+    } else if (ch === '"' || ch === "'") q = ch
+    else if (/\s/.test(ch)) {
+      if (cur) {
+        tokens.push(cur)
+        cur = ''
+      }
+    } else cur += ch
+  }
+  if (cur) tokens.push(cur)
+  if (!tokens.length) throw new Error('不是有效的 cURL 命令')
+  if (/^curl(\.exe)?$/i.test(tokens[0])) tokens.shift()
+  else if (tokens[0] === '$' && /^curl/i.test(tokens[1] || '')) {
+    tokens.shift()
+    tokens.shift()
+  } else if (/^curl/i.test(tokens[0])) tokens.shift()
+  else throw new Error('不是有效的 cURL 命令（应以 curl 开头）')
+  let method = ''
+  let url = ''
+  const headers = []
+  const dataParts = []
+  let user = ''
+  let cookie = ''
+  let getMode = false
+  const next = () => tokens[++i] || ''
+  for (var i = 0; i < tokens.length; i++) {
+    const t = tokens[i]
+    if (t === '-X' || t === '--request') method = next().toUpperCase()
+    else if (t === '-H' || t === '--header') {
+      const h = next()
+      const ci = h.indexOf(':')
+      if (ci > 0) headers.push({ key: h.slice(0, ci).trim(), value: h.slice(ci + 1).trim(), enabled: true })
+    } else if (t === '-d' || t === '--data' || t === '--data-raw' || t === '--data-binary' || t === '--data-ascii' || t === '--data-urlencode') dataParts.push(next())
+    else if (t === '-u' || t === '--user') user = next()
+    else if (t === '-b' || t === '--cookie') cookie = next()
+    else if (t === '-A' || t === '--user-agent') headers.push({ key: 'User-Agent', value: next(), enabled: true })
+    else if (t === '-e' || t === '--referer') headers.push({ key: 'Referer', value: next(), enabled: true })
+    else if (t === '-G' || t === '--get') getMode = true
+    else if (t === '-I' || t === '--head') method = 'HEAD'
+    else if (t === '--url') url = next()
+    else if (t === '-L' || t === '--location' || t === '-k' || t === '--insecure' || t === '-s' || t === '--silent' || t === '-v' || t === '--verbose' || t === '-i' || t === '--include') { /* ignore flags */ }
+    else if (t.startsWith('-')) { /* unknown flag: skip */ }
+    else if (!url) url = t
+  }
+  if (!url) throw new Error('cURL 中未找到 URL')
+  if (cookie) headers.push({ key: 'Cookie', value: cookie, enabled: true })
+  let body = dataParts.join('&')
+  const ctHeader = headers.find((h) => h.key.toLowerCase() === 'content-type')
+  const ct = ctHeader ? ctHeader.value.toLowerCase() : ''
+  let bodyType = 'none'
+  let rawContentType = 'text/plain'
+  let formFields = []
+  if (body) {
+    if (getMode) {
+      url += (url.includes('?') ? '&' : '?') + body
+      body = ''
+    } else if (ct.includes('json') || /^[\[{]/.test(body.trim())) {
+      bodyType = 'json'
+    } else if (ct.includes('x-www-form-urlencoded')) {
+      bodyType = 'form-urlencoded'
+      formFields = body.split('&').filter(Boolean).map((p) => {
+        const idx = p.indexOf('=')
+        const rk = idx < 0 ? p : p.slice(0, idx)
+        const rv = idx < 0 ? '' : p.slice(idx + 1)
+        let k = rk
+        let v = rv
+        try { k = decodeURIComponent(rk.replace(/\+/g, ' ')) } catch (e) { /* ignore */ }
+        try { v = decodeURIComponent(rv.replace(/\+/g, ' ')) } catch (e) { /* ignore */ }
+        return { key: k, value: v, enabled: true }
+      })
+    } else {
+      bodyType = 'raw'
+      if (ctHeader && !ctHeader.value.includes(';')) rawContentType = ctHeader.value
+    }
+  }
+  const auth = { type: 'none', token: '', username: '', password: '', apiKeyName: '', apiKeyValue: '', apiKeyIn: 'header' }
+  if (user) {
+    auth.type = 'basic'
+    const idx = user.indexOf(':')
+    auth.username = idx >= 0 ? user.slice(0, idx) : user
+    auth.password = idx >= 0 ? user.slice(idx + 1) : ''
+  }
+  const finalMethod = method || (body && !getMode ? 'POST' : 'GET')
+  return { method: METHODS.includes(finalMethod) ? finalMethod : 'GET', url, headers, bodyType, body, rawContentType, auth, formFields }
+}
+function importCurl() {
+  try {
+    const p = parseCurl(curlModal.text)
+    loadRequest({ ...blankRequest(), method: p.method, url: p.url, params: parseQueryParams(p.url), headers: p.headers, bodyType: p.bodyType, body: p.body, rawContentType: p.rawContentType, auth: p.auth, formFields: p.formFields, name: req.name })
+    curlModal.open = false
+    reqTab.value = 'params'
+    toast('已从 cURL 解析并填入请求', 'success')
+  } catch (e) {
+    toast(e.message || 'cURL 解析失败', 'error', 5000)
+  }
+}
+
+function copyVal(v, label) {
+  copyText(String(v == null ? '' : v), label || '内容')
+}
+</script>
+
+<template>
+  <div class="api-root">
+    <!-- left: saved / history -->
+    <aside class="api-side">
+      <div class="api-side-tabs">
+        <button :class="{ active: sideTab === 'saved' }" @click="sideTab = 'saved'">已保存接口 <span class="cnt">{{ saved.items.length }}</span></button>
+        <button :class="{ active: sideTab === 'history' }" @click="sideTab = 'history'">历史记录 <span class="cnt">{{ history.length }}</span></button>
+      </div>
+      <div class="api-side-tools">
+        <button class="btn btn-primary btn-sm" title="新建请求" @click="newRequest">＋ 新建请求</button>
+        <button v-if="sideTab === 'history'" class="btn btn-sm" :disabled="!history.length" @click="clearHistory">清空历史</button>
+      </div>
+      <div class="api-side-search">
+        <input v-model="sideQ" class="input" placeholder="搜索名称 / URL / 方法" />
+      </div>
+      <template v-if="sideTab === 'saved'">
+        <div class="api-side-filter">
+          <DropSelect size="sm" :model-value="groupFilter" :options="groupOptions" placeholder="分组" @update:model-value="(v) => (groupFilter = v)" />
+        </div>
+        <div class="api-side-list">
+          <div v-if="!savedFiltered.length" class="lp-empty">{{ saved.items.length ? '没有匹配的接口' : '还没有保存的接口，发送请求后可点击「保存」' }}</div>
+          <div
+            v-for="it in savedFiltered"
+            :key="it.id"
+            class="api-saved-item"
+            :class="{ active: req.id === it.id }"
+            @click="openSavedItem(it)"
+            @contextmenu.prevent="savedCtx($event, it)"
+          >
+            <div class="api-saved-top">
+              <span class="cap-method" :class="'m-' + String((it.request && it.request.method) || 'get').toLowerCase()">{{ (it.request && it.request.method) || 'GET' }}</span>
+              <span class="api-saved-name">{{ it.name }}</span>
+            </div>
+            <div class="api-saved-url mono">{{ (it.request && it.request.url) || '（无 URL）' }}</div>
+            <div class="api-saved-meta"><span class="api-badge">{{ it.group || '默认' }}</span><span v-if="(it.tags || []).length" class="hint">#{{ (it.tags || []).join(' #') }}</span></div>
+          </div>
+        </div>
+      </template>
+      <template v-else>
+        <div class="api-side-list">
+          <div v-if="!historyFiltered.length" class="lp-empty">暂无请求历史</div>
+          <div v-for="h in historyFiltered" :key="h.id" class="api-hist-item" @click="openHistoryItem(h)">
+            <div class="api-hist-top">
+              <span class="cap-method" :class="'m-' + String(h.method || 'get').toLowerCase()">{{ h.method }}</span>
+              <span class="cap-status" :class="respStatusClass(h.status)">{{ h.status || 'ERR' }}</span>
+              <span class="api-hist-time">{{ timeOnly(h.at) }}</span>
+              <button class="btn btn-ghost btn-sm icon-only api-hist-del" title="删除这条历史" @click.stop="removeHistory(h.id)">✕</button>
+            </div>
+            <div class="api-saved-url mono">{{ h.url }}</div>
+            <div class="api-saved-meta"><span>{{ h.durationMs }} ms</span><span>{{ fmtSize(h.size || 0) }}</span></div>
+          </div>
+        </div>
+      </template>
+    </aside>
+
+    <!-- right: request + response -->
+    <section class="api-main">
+      <div class="api-req-bar">
+        <div class="api-method-box">
+          <DropSelect size="sm" mono :model-value="req.method" :options="methodOptions" @update:model-value="(v) => (req.method = v)" />
+        </div>
+        <input v-model="req.url" class="input mono api-url" placeholder="输入请求 URL，如 https://api.example.com/users?page=1" @blur="syncParamsFromUrl" @keydown.enter="sendRequest" />
+        <button v-if="!sending" class="btn btn-primary api-send-btn" @click="sendRequest">▶ 发送</button>
+        <button v-else class="btn btn-danger api-send-btn" @click="cancelSend">■ 取消</button>
+      </div>
+      <div class="api-req-tools">
+        <button class="btn btn-sm" title="保存当前接口" @click="openSaveModal(false)">保存</button>
+        <button class="btn btn-sm" title="另存为新接口" @click="openSaveModal(true)">另存为</button>
+        <button class="btn btn-sm" title="粘贴 cURL 命令并解析成请求" @click="openCurlImport">导入 cURL</button>
+        <button class="btn btn-sm" title="复制当前请求为 cURL 命令" @click="copyCurl">复制 cURL</button>
+        <span class="api-tool-sep"></span>
+        <button class="btn btn-sm" title="环境变量（在 URL / 参数 / 请求头 / Body 中用双花括号引用）" @click="varModal = true">变量{{ vars.length ? ' (' + vars.length + ')' : '' }}</button>
+        <button class="btn btn-sm" title="超时、重定向、证书选项" @click="optModal = true">选项</button>
+        <span class="flex1"></span>
+        <span v-if="req.id" class="hint" style="font-size: 11px">已保存：{{ req.name }} · {{ req.group }}</span>
+        <span v-else-if="req.url" class="hint" style="font-size: 11px">未保存的请求</span>
+      </div>
+
+      <div class="api-req-panel">
+        <div class="api-tabs">
+          <button class="api-tab" :class="{ active: reqTab === 'params' }" @click="reqTab = 'params'">Params <span v-if="req.params.length" class="api-tab-cnt">{{ req.params.length }}</span></button>
+          <button class="api-tab" :class="{ active: reqTab === 'headers' }" @click="reqTab = 'headers'">Headers <span v-if="req.headers.length" class="api-tab-cnt">{{ req.headers.length }}</span></button>
+          <button class="api-tab" :class="{ active: reqTab === 'body' }" @click="reqTab = 'body'">Body <span v-if="req.bodyType !== 'none'" class="api-tab-dot">●</span></button>
+          <button class="api-tab" :class="{ active: reqTab === 'auth' }" @click="reqTab = 'auth'">Auth <span v-if="req.auth.type !== 'none'" class="api-tab-dot">●</span></button>
+        </div>
+        <div class="api-tab-body">
+          <!-- Params -->
+          <template v-if="reqTab === 'params'">
+            <div class="api-kv-head"><span></span><span>Key</span><span>Value</span><span></span></div>
+            <div v-for="(p, i) in req.params" :key="'p' + i" class="api-kv-row">
+              <input type="checkbox" v-model="p.enabled" title="启用 / 禁用该参数" />
+              <input class="input mono" v-model="p.key" placeholder="参数名" @input="rebuildUrlFromParams" />
+              <input class="input mono" v-model="p.value" placeholder="参数值" @input="rebuildUrlFromParams" />
+              <button class="btn btn-ghost btn-sm icon-only" title="删除参数" @click="removeParam(i)">✕</button>
+            </div>
+            <div class="api-kv-actions">
+              <button class="btn btn-ghost btn-sm" @click="addParam">＋ 添加参数</button>
+              <button class="btn btn-ghost btn-sm" @click="syncParamsFromUrl">从 URL 同步</button>
+              <span class="hint">参数会自动拼接到 URL 的查询字符串</span>
+            </div>
+          </template>
+
+          <!-- Headers -->
+          <template v-else-if="reqTab === 'headers'">
+            <div class="api-kv-head"><span></span><span>Key</span><span>Value</span><span></span></div>
+            <div v-for="(h, i) in req.headers" :key="'h' + i" class="api-kv-row">
+              <input type="checkbox" v-model="h.enabled" title="启用 / 禁用该请求头" />
+              <input class="input mono" v-model="h.key" placeholder="Header 名称，如 Authorization" />
+              <input class="input mono" v-model="h.value" placeholder="Header 值" />
+              <button class="btn btn-ghost btn-sm icon-only" title="删除请求头" @click="removeHeader(i)">✕</button>
+            </div>
+            <div class="api-kv-actions">
+              <button class="btn btn-ghost btn-sm" @click="addHeader()">＋ 添加请求头</button>
+              <button class="btn btn-ghost btn-sm" @click="openCommonHeaders">＋ 常用请求头</button>
+              <span class="hint">Host / Content-Length / Connection 等由程序自动生成</span>
+            </div>
+          </template>
+
+          <!-- Body -->
+          <template v-else-if="reqTab === 'body'">
+            <div class="api-body-types">
+              <div class="seg">
+                <button :class="{ on: req.bodyType === 'none' }" @click="setBodyType('none')">none</button>
+                <button :class="{ on: req.bodyType === 'json' }" @click="setBodyType('json')">JSON</button>
+                <button :class="{ on: req.bodyType === 'form-urlencoded' }" @click="setBodyType('form-urlencoded')">x-www-form-urlencoded</button>
+                <button :class="{ on: req.bodyType === 'form-data' }" @click="setBodyType('form-data')">form-data</button>
+                <button :class="{ on: req.bodyType === 'raw' }" @click="setBodyType('raw')">raw</button>
+              </div>
+            </div>
+            <div v-if="req.bodyType === 'none'" class="api-none-tip">该请求没有请求体</div>
+            <template v-else-if="req.bodyType === 'json'">
+              <div class="api-body-actions">
+                <span class="hint">Content-Type: application/json（未手动设置请求头时自动添加）</span>
+                <button class="btn btn-sm" @click="formatBodyJson">格式化 JSON</button>
+              </div>
+              <textarea v-model="req.body" class="tool-textarea mono api-body-editor" spellcheck="false" placeholder='{ "key": "value" }'></textarea>
+            </template>
+            <template v-else-if="req.bodyType === 'raw'">
+              <div class="api-body-actions">
+                <span class="hint">Content-Type</span>
+                <DropSelect size="sm" mono :model-value="req.rawContentType" :options="RAW_TYPE_OPTS" @update:model-value="(v) => (req.rawContentType = v)" />
+              </div>
+              <textarea v-model="req.body" class="tool-textarea mono api-body-editor" spellcheck="false" placeholder="原始请求体内容"></textarea>
+            </template>
+            <template v-else>
+              <div class="api-kv-head"><span></span><span>Key</span><span>Value</span><span></span></div>
+              <div v-for="(f, i) in req.formFields" :key="'f' + i" class="api-kv-row">
+                <input type="checkbox" v-model="f.enabled" title="启用 / 禁用该字段" />
+                <input class="input mono" v-model="f.key" placeholder="字段名" />
+                <input class="input mono" v-model="f.value" placeholder="字段值" />
+                <button class="btn btn-ghost btn-sm icon-only" title="删除字段" @click="removeFormField(i)">✕</button>
+              </div>
+              <div class="api-kv-actions">
+                <button class="btn btn-ghost btn-sm" @click="addFormField">＋ 添加字段</button>
+                <span class="hint">{{ req.bodyType === 'form-data' ? 'Content-Type: multipart/form-data' : 'Content-Type: application/x-www-form-urlencoded' }}</span>
+              </div>
+            </template>
+          </template>
+
+          <!-- Auth -->
+          <template v-else>
+            <div class="api-body-types">
+              <div class="seg">
+                <button v-for="a in AUTH_OPTS" :key="a.v" :class="{ on: req.auth.type === a.v }" @click="req.auth.type = a.v">{{ a.label }}</button>
+              </div>
+            </div>
+            <div v-if="req.auth.type === 'none'" class="api-none-tip">不使用认证</div>
+            <div v-else-if="req.auth.type === 'bearer'" class="api-form">
+              <label>Token</label>
+              <input v-model="req.auth.token" class="input mono" placeholder="自动添加请求头 Authorization: Bearer Token" />
+            </div>
+            <div v-else-if="req.auth.type === 'basic'" class="api-form">
+              <label>用户名</label>
+              <input v-model="req.auth.username" class="input mono" placeholder="用户名" />
+              <label>密码</label>
+              <input v-model="req.auth.password" type="password" class="input mono" placeholder="密码" />
+            </div>
+            <div v-else class="api-form">
+              <label>Key 名称</label>
+              <input v-model="req.auth.apiKeyName" class="input mono" placeholder="如 X-API-Key" />
+              <label>Key 值</label>
+              <input v-model="req.auth.apiKeyValue" class="input mono" placeholder="API Key 值" />
+              <label>位置</label>
+              <div class="seg">
+                <button :class="{ on: req.auth.apiKeyIn !== 'query' }" @click="req.auth.apiKeyIn = 'header'">Header</button>
+                <button :class="{ on: req.auth.apiKeyIn === 'query' }" @click="req.auth.apiKeyIn = 'query'">Query</button>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <!-- Response -->
+      <div class="api-resp-panel">
+        <div class="api-resp-head">
+          <div class="api-resp-title">响应</div>
+          <template v-if="sending">
+            <span class="hint" style="font-size: 11.5px">请求发送中…</span>
+            <span class="flex1"></span>
+          </template>
+          <template v-else-if="response && response.ok">
+            <span class="cap-status" :class="respStatusClass(response.status)">{{ response.status }}</span>
+            <span class="api-resp-status-text">{{ response.statusText }}</span>
+            <span class="api-resp-meta">{{ response.durationMs }} ms · {{ fmtSize(response.bodySize || 0) }}</span>
+            <span v-if="response.contentType" class="api-resp-ct mono" :title="response.contentType">{{ response.contentType }}</span>
+            <span class="flex1"></span>
+            <button class="btn btn-ghost btn-sm" @click="copyVal(response.body || '', '响应内容')">复制响应</button>
+          </template>
+          <template v-else>
+            <span class="flex1"></span>
+          </template>
+        </div>
+
+        <template v-if="sending">
+          <div class="api-resp-empty">
+            <span class="spin lg"></span>
+            <div class="are-desc">正在发送请求，请稍候…</div>
+          </div>
+        </template>
+        <template v-else-if="response && !response.ok">
+          <div class="api-resp-error">
+            <div class="are-title">请求失败</div>
+            <div class="are-msg">{{ response.error || sendError || '请求失败' }}</div>
+            <div class="are-meta">{{ response.durationMs || 0 }} ms · {{ response.method || req.method }} {{ response.url || req.url }}</div>
+          </div>
+        </template>
+        <template v-else-if="sendError && !response">
+          <div class="api-resp-error">
+            <div class="are-title">请求失败</div>
+            <div class="are-msg">{{ sendError }}</div>
+          </div>
+        </template>
+        <template v-else-if="response && response.ok">
+          <div class="api-resp-tabs">
+            <button class="sub-tab" :class="{ active: respTab === 'body' }" @click="respTab = 'body'">响应体</button>
+            <button class="sub-tab" :class="{ active: respTab === 'headers' }" @click="respTab = 'headers'">响应头 ({{ (response.headers || []).length }})</button>
+            <span class="flex1"></span>
+            <template v-if="respTab === 'body' && respJson !== null">
+              <button class="btn btn-ghost btn-sm" :class="{ 'btn-active': respView === 'tree' }" @click="respView = 'tree'">树形</button>
+              <button class="btn btn-ghost btn-sm" :class="{ 'btn-active': respView === 'raw' }" @click="respView = 'raw'">原始文本</button>
+              <template v-if="respView === 'tree'">
+                <button class="btn btn-ghost btn-sm" @click="respTreeSignal = { v: respTreeSignal.v + 1, open: true }">展开全部</button>
+                <button class="btn btn-ghost btn-sm" @click="respTreeSignal = { v: respTreeSignal.v + 1, open: false }">折叠全部</button>
+              </template>
+            </template>
+            <span v-if="response.note" class="hint" style="font-size: 11px">{{ response.note }}</span>
+          </div>
+          <div class="api-resp-body-wrap">
+            <template v-if="respTab === 'headers'">
+              <div class="kv-list api-resp-headers">
+                <div v-for="(h, i) in response.headers" :key="'rh' + i" class="kv-row">
+                  <span class="kv-k" style="width: 160px; color: #1d4ed8">{{ h.name }}</span>
+                  <span class="kv-v">{{ h.value }}</span>
+                </div>
+                <div v-if="!(response.headers || []).length" class="lp-empty">没有响应头</div>
+              </div>
+            </template>
+            <template v-else>
+              <div v-if="response.bodyEncoding === 'base64'" class="api-binary">
+                <div class="ab-title">二进制响应（{{ fmtSize(response.bodySize || 0) }}）</div>
+                <div class="hint">该响应不是文本内容，下方显示 Base64 预览；可通过「复制响应」获取完整内容。</div>
+                <pre class="api-resp-pre mono">{{ response.body.slice(0, 4000) }}{{ response.body.length > 4000 ? '\n…' : '' }}</pre>
+              </div>
+              <template v-else-if="response.body">
+                <div v-if="respJson !== null && respView === 'tree'" class="tool-pre json-tree-wrap api-resp-tree"><JsonTree :value="respJson" :signal="respTreeSignal" /></div>
+                <pre v-else class="api-resp-pre mono">{{ response.body }}</pre>
+              </template>
+              <div v-else class="api-resp-empty api-resp-nobody">响应体为空（{{ response.status }} {{ response.statusText }}）</div>
+            </template>
+          </div>
+        </template>
+        <template v-else>
+          <div class="api-resp-empty">
+            <div class="are-ico">⇄</div>
+            <div class="are-title">准备发送请求</div>
+            <div class="are-desc">填写上方 URL 与参数后点击「发送」，或从左侧载入已保存的接口 / 历史记录</div>
+          </div>
+        </template>
+      </div>
+    </section>
+
+    <!-- 保存接口 -->
+    <div v-if="saveModal.open" class="modal-mask" @click.self="saveModal.open = false">
+      <div class="modal" style="width: 480px">
+        <div class="modal-head">
+          <h3>{{ saveModal.isNew ? '保存新接口' : '保存接口' }}</h3>
+          <button class="btn btn-ghost btn-sm" @click="saveModal.open = false">✕</button>
+        </div>
+        <div class="modal-body" style="gap: 10px">
+          <div class="api-form">
+            <label>接口名称</label>
+            <input v-model="saveModal.name" class="input" placeholder="如 获取用户列表" @keydown.enter="submitSave" />
+            <label>分组</label>
+            <DropSelect :model-value="saveModal.group" :options="saveGroupOptions" placeholder="选择分组" @update:model-value="onSaveGroupPick" />
+            <label>标签</label>
+            <input v-model="saveModal.tagsText" class="input" placeholder="标签，逗号分隔（可选）" />
+          </div>
+          <div class="hint">将保存当前的方法、URL、Params、Headers、Body、Auth 与请求选项</div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn" @click="saveModal.open = false">取消</button>
+          <button class="btn btn-primary" :disabled="saveBusy" @click="submitSave">{{ saveBusy ? '保存中…' : '保存' }}</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 变量 -->
+    <div v-if="varModal" class="modal-mask" @click.self="closeVarModal">
+      <div class="modal" style="width: 560px">
+        <div class="modal-head">
+          <h3>环境变量 <span class="hint" style="font-weight: 400; font-size: 12px">· 在 URL / 参数 / 请求头 / Body 中用双花括号引用，如 baseUrl</span></h3>
+          <button class="btn btn-ghost btn-sm" @click="closeVarModal">✕</button>
+        </div>
+        <div class="modal-body" style="gap: 10px">
+          <div class="hint">变量保存在本机浏览器存储中；发送前会自动替换成对应的值，未定义的变量会提示。例如：<code class="mono">baseUrl</code> → <code class="mono">https://api.example.com</code>，URL 中写 <code class="mono" v-pre>{{baseUrl}}/users</code>。</div>
+          <div class="api-kv-head" style="grid-template-columns: 1fr 1.4fr 28px"><span>变量名</span><span>值</span><span></span></div>
+          <div v-for="(v, i) in vars" :key="'v' + i" class="api-kv-row" style="grid-template-columns: 1fr 1.4fr 28px">
+            <input class="input mono" v-model="v.key" placeholder="变量名，如 baseUrl" @input="persistVars" />
+            <input class="input mono" v-model="v.value" placeholder="变量值" @input="persistVars" />
+            <button class="btn btn-ghost btn-sm icon-only" title="删除变量" @click="removeVar(i)">✕</button>
+          </div>
+          <div class="api-kv-actions">
+            <button class="btn btn-ghost btn-sm" @click="addVar">＋ 添加变量</button>
+            <span class="hint">未使用变量不影响请求</span>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-primary" @click="closeVarModal">完成</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 请求选项 -->
+    <div v-if="optModal" class="modal-mask" @click.self="optModal = false">
+      <div class="modal" style="width: 460px">
+        <div class="modal-head">
+          <h3>请求选项</h3>
+          <button class="btn btn-ghost btn-sm" @click="optModal = false">✕</button>
+        </div>
+        <div class="modal-body" style="gap: 12px">
+          <div class="api-form">
+            <label>超时时间（秒）</label>
+            <input v-model.number="req.options.timeoutSec" type="number" min="1" max="300" class="input mono" style="width: 120px" />
+          </div>
+          <label class="chk"><input type="checkbox" v-model="req.options.followRedirect" /> 自动跟随 3xx 重定向</label>
+          <label class="chk"><input type="checkbox" v-model="req.options.ignoreSsl" /> 忽略 HTTPS 证书校验（自签名证书 / 本地测试用）</label>
+          <div class="hint">这些选项会随接口一起保存。</div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-primary" @click="optModal = false">完成</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 导入 cURL -->
+    <div v-if="curlModal.open" class="modal-mask" @click.self="curlModal.open = false">
+      <div class="modal" style="width: 680px">
+        <div class="modal-head">
+          <h3>从 cURL 导入请求</h3>
+          <button class="btn btn-ghost btn-sm" @click="curlModal.open = false">✕</button>
+        </div>
+        <div class="modal-body" style="gap: 10px">
+          <div class="hint">粘贴浏览器开发者工具「Copy as cURL」或终端里的 curl 命令，自动解析方法、URL、Headers、Body、Basic Auth。</div>
+          <textarea v-model="curlModal.text" class="tool-textarea mono" style="min-height: 200px" spellcheck="false" placeholder="curl 'https://api.example.com/users?page=1' -H 'Accept: application/json' -H 'Authorization: Bearer xxx'"></textarea>
+        </div>
+        <div class="modal-foot">
+          <button class="btn" @click="curlModal.open = false">取消</button>
+          <button class="btn btn-primary" @click="importCurl">解析并填入</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
