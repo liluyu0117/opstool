@@ -79,6 +79,13 @@ public class ApiRequestService {
     }
 
     public Map<String, Object> send(Map<String, Object> req) {
+        return send(req, true);
+    }
+
+    /**
+     * @param recordHistory 是否写入请求历史（接口测试批量运行时传 false，避免污染历史记录）
+     */
+    public Map<String, Object> send(Map<String, Object> req, boolean recordHistory) {
         long start = System.currentTimeMillis();
         Map<String, Object> out = new LinkedHashMap<>();
         String method = str(req.get("method")).trim().toUpperCase(Locale.ROOT);
@@ -298,16 +305,18 @@ public class ApiRequestService {
             summary.put("error", "");
             summary.put("durationMs", out.get("durationMs"));
             summary.put("bodySize", rawBody.length);
-            try {
-                out.put("historyId", store.addHistory(req, summary).get("id"));
-            } catch (Exception ignore) {
-                // history is best-effort
+            if (recordHistory) {
+                try {
+                    out.put("historyId", store.addHistory(req, summary).get("id"));
+                } catch (Exception ignore) {
+                    // history is best-effort
+                }
             }
             return out;
         } catch (ApiException e) {
-            return errorResult(out, req, method, url, e.getMessage(), start);
+            return errorResult(out, req, method, url, e.getMessage(), start, recordHistory);
         } catch (Exception e) {
-            return errorResult(out, req, method, url, friendlyError(e), start);
+            return errorResult(out, req, method, url, friendlyError(e), start, recordHistory);
         }
     }
 
@@ -318,7 +327,7 @@ public class ApiRequestService {
         list.add(hm);
     }
 
-    private Map<String, Object> errorResult(Map<String, Object> out, Map<String, Object> req, String method, String url, String error, long start) {
+    private Map<String, Object> errorResult(Map<String, Object> out, Map<String, Object> req, String method, String url, String error, long start, boolean recordHistory) {
         long dur = System.currentTimeMillis() - start;
         out.clear();
         out.put("ok", false);
@@ -332,19 +341,21 @@ public class ApiRequestService {
         out.put("durationMs", dur);
         out.put("method", method);
         out.put("url", url);
-        try {
-            Map<String, Object> summary = new LinkedHashMap<>();
-            summary.put("method", method);
-            summary.put("url", url);
-            summary.put("status", 0);
-            summary.put("statusText", "");
-            summary.put("ok", false);
-            summary.put("error", error);
-            summary.put("durationMs", dur);
-            summary.put("bodySize", 0);
-            out.put("historyId", store.addHistory(req, summary).get("id"));
-        } catch (Exception ignore) {
-            // ignore
+        if (recordHistory) {
+            try {
+                Map<String, Object> summary = new LinkedHashMap<>();
+                summary.put("method", method);
+                summary.put("url", url);
+                summary.put("status", 0);
+                summary.put("statusText", "");
+                summary.put("ok", false);
+                summary.put("error", error);
+                summary.put("durationMs", dur);
+                summary.put("bodySize", 0);
+                out.put("historyId", store.addHistory(req, summary).get("id"));
+            } catch (Exception ignore) {
+                // ignore
+            }
         }
         return out;
     }

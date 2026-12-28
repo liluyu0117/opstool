@@ -3,6 +3,7 @@ import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { api } from '../api.js'
 import { toast, copyText, fmtSize, askConfirm } from '../ui.js'
 import ApiRequestPanel from '../components/ApiRequestPanel.vue'
+import TestRunner from '../components/TestRunner.vue'
 
 const status = reactive({
   running: false,
@@ -480,10 +481,6 @@ onBeforeUnmount(() => {
     </div>
     </template>
     <ApiRequestPanel v-else-if="activeTab === 'api'" />
-    <div v-else class="test-coming">
-      <div class="tc-ico">☰</div>
-      <div class="tc-title">接口测试</div>
-      <div class="tc-desc">接口测试用例、断言、批量运行与压测将在后续版本支持；当前可使用「API 请求」调试接口，或使用「抓包调试」分析流量。</div>
-    </div>
+    <TestRunner v-else />
   </div>
 </template>
