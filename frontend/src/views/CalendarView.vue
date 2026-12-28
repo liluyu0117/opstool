@@ -1,0 +1,1242 @@
+<script setup>
+import { onMounted, onBeforeUnmount, watch } from 'vue'
+import { api } from '../api.js'
+import { toast as toastApp } from '../ui.js'
+import { settings, resolveTheme } from '../settings.js'
+import Vditor from 'vditor'
+import 'vditor/dist/index.css'
+import '../calendar.css'
+
+function initCalendarPage() {
+
+  const TODAY = (() => { const d = new Date(); const z = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) })()
+  const CATS = [
+    { key: 'work', name: '工作', color: '#3b82f6' },
+    { key: 'ops', name: '运维', color: '#f59e0b' },
+    { key: 'personal', name: '个人', color: '#22c55e' },
+    { key: 'study', name: '学习', color: '#8b5cf6' }
+  ]
+  const PRIO = { normal: '普通', important: '重要', urgent: '紧急' }
+  const WD = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+
+  let seq = 100
+  const state = {
+    view: 'month',
+    today: TODAY,
+    cursor: (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1) })(), // 当前显示月份
+    selected: TODAY,
+    filter: 'all',
+    search: '',
+    activeCats: new Set(CATS.map((c) => c.key)),
+    todos: [
+      { id: 't1', title: '检查 MySQL 慢查询与连接数', date: '2026-12-28', time: '09:30', cat: 'ops', prio: 'important', note: '重点看 t_sdsj_approval_business 相关查询', done: false },
+      { id: 't2', title: '发布 OpsTool 0.4.0 测试包并通知同事', date: '2026-12-28', time: '11:00', cat: 'work', prio: 'urgent', note: '', done: false },
+      { id: 't3', title: '整理 SQL 审计需求与导出格式', date: '2026-12-28', time: '15:00', cat: 'work', prio: 'normal', note: 'CSV / JSON 两种格式', done: false },
+      { id: 't4', title: '健身 40 分钟', date: '2026-12-28', time: '20:00', cat: 'personal', prio: 'normal', note: '', done: true },
+      { id: 't5', title: '评审接口测试用例', date: '2026-12-29', time: '10:00', cat: 'work', prio: 'normal', note: '', done: false },
+      { id: 't6', title: '备份生产 Redis 数据', date: '2026-12-29', time: '14:00', cat: 'ops', prio: 'important', note: '确认 RDB 已同步到备份盘', done: false },
+      { id: 't7', title: '英语阅读 30 分钟', date: '2026-12-29', time: '18:00', cat: 'study', prio: 'normal', note: '', done: false },
+      { id: 't8', title: '月度运维报告', date: '2026-12-30', time: '09:00', cat: 'work', prio: 'important', note: '汇总本月故障与巡检记录', done: false },
+      { id: 't9', title: '联系运营商确认带宽扩容', date: '2026-12-30', time: '16:00', cat: 'ops', prio: 'normal', note: '', done: false },
+      { id: 't10', title: '跨年聚餐', date: '2026-12-31', time: '20:00', cat: 'personal', prio: 'normal', note: '', done: false },
+      { id: 't11', title: '上线 OpsTool 0.3.0', date: '2026-12-18', time: '10:00', cat: 'work', prio: 'urgent', note: '', done: true },
+      { id: 't12', title: '清理服务器磁盘空间', date: '2026-12-22', time: '14:30', cat: 'ops', prio: 'normal', note: '', done: true },
+      { id: 't13', title: '学习 Vue3 组合式 API', date: '2026-12-15', time: '17:00', cat: 'study', prio: 'normal', note: '', done: true },
+      { id: 't14', title: '巡检机房与交换机', date: '2026-12-26', time: '09:00', cat: 'ops', prio: 'normal', note: '', done: true },
+      { id: 't15', title: '整理云笔记与知识库', date: '2026-12-27', time: '16:00', cat: 'personal', prio: 'normal', note: '', done: true },
+      { id: 't16', title: '圣诞休息', date: '2026-12-25', time: '', cat: 'personal', prio: 'normal', note: '', done: true },
+      { id: 't17', title: '季度规划与 OKR 对齐', date: '2027-01-05', time: '10:00', cat: 'work', prio: 'important', note: '', done: false },
+      { id: 't18', title: '升级 Redis 集群节点', date: '2027-01-08', time: '22:00', cat: 'ops', prio: 'important', note: '灰度先升从节点', done: false },
+      { id: 't19', title: '年度总结初稿', date: '2026-12-08', time: '15:00', cat: 'work', prio: 'normal', note: '', done: true },
+      { id: 't20', title: '续费云服务器', date: '2026-12-12', time: '10:00', cat: 'ops', prio: 'urgent', note: '', done: false }
+    ],
+    page: 'todo',
+    loaded: false,
+    versionId: 'v040',
+    versions: [
+      {
+        id: 'v040', name: 'v0.4.0', date: '2026-12-30', status: 'pending', owner: '我', desc: '日历待办 + 版本记录（本期上线内容）',
+        requirements: [
+          { id: 'r1', title: '日历待办视图', content: '支持月 / 周 / 日三种视图；按日期记录待办，支持增删改查、完成勾选、分类与优先级、搜索与筛选、快捷添加。\n数据保存在本机 data 目录，并纳入自动备份与坚果云同步。', owner: '我', status: 'done', prio: 'important' },
+          { id: 'r2', title: '版本记录与需求管理', content: '以版本为单位归档每次上线内容：版本包含版本号、发布日期、状态、负责人、版本说明；\n版本下可挂多个需求，每个需求记录标题、内容说明、负责人、状态、优先级。\n日历在版本发布日显示版本标记，可点击跳转到版本详情。', owner: '我', status: 'doing', prio: 'important' },
+          { id: 'r3', title: '上线注意事项（Markdown）', content: '每个版本维护一份 Markdown 格式的上线注意事项，左侧编辑、右侧实时预览；\n记录发布前检查、发布步骤、回滚方案等，提供标准模板一键插入。', owner: '我', status: 'doing', prio: 'normal' }
+        ],
+        notes: '# v0.4.0 上线注意事项\n\n## 发布前\n- [x] 备份 data/ 目录（连接、SQL 库、云笔记、待办）\n- [x] 确认后端仅监听 127.0.0.1，无抓包代理残留\n- [ ] 合并 release_0.4.0 到 master 并打 tag\n\n## 发布步骤\n1. 上传安装包并通知测试同事\n2. 升级后首次启动会自动备份到 data/backups/\n3. 检查日历待办与版本记录数据加载是否正常\n\n## 回滚方案\n- 关闭应用，将 data/backups/ 最新备份覆盖回 data/ 后重装上一版本\n\n> 注意：本版本未签名，Windows 首次运行需选择「更多信息 → 仍要运行」；macOS 需右键打开。\n\n## 验证清单\n| 模块 | 验证点 | 负责人 |\n| --- | --- | --- |\n| 日历 | 月/周/日切换、增删改待办、自动保存 | 我 |\n| 版本 | 新建版本、挂需求、编辑上线注意事项 | 我 |\n| 同步 | 待办与版本记录随备份恢复 | 我 |'
+      },
+      {
+        id: 'v031', name: 'v0.3.1', date: '2026-12-22', status: 'online', owner: '我', desc: 'SQL 审计导出与脱敏修复',
+        requirements: [
+          { id: 'r4', title: 'SQL 审计导出 CSV / JSON', content: '在 SQL 审计侧边栏支持按当前筛选结果导出 CSV / JSON，并支持敏感字段脱敏。', owner: '我', status: 'done', prio: 'normal' },
+          { id: 'r5', title: '审计列表右键菜单', content: '审计记录右键支持查看详情、复制 SQL、导出筛选结果。', owner: '我', status: 'done', prio: 'normal' }
+        ],
+        notes: '# v0.3.1 上线注意事项\n\n- 仅前端 + 审计导出接口改动，无数据结构变更\n- 发布后检查 SQL 审计侧边栏「导出 CSV / JSON」按钮与脱敏开关\n- 回滚：重新安装 v0.3.0 安装包即可'
+      },
+      {
+        id: 'v030', name: 'v0.3.0', date: '2026-12-18', status: 'online', owner: '我', desc: '测试页抓包调试、API 请求、接口导入导出',
+        requirements: [
+          { id: 'r6', title: 'HTTP/HTTPS 抓包调试', content: '本机代理抓包、HTTPS 证书生成与一键信任、请求列表筛选、详情查看、复制 cURL、导出 HAR、重放到 API 请求。', owner: '我', status: 'done', prio: 'important' },
+          { id: 'r7', title: 'API 请求与接口导入导出', content: '支持 Postman / OpenAPI / Swagger / YApi / HAR / Insomnia / OpsTool 备份导入与导出；目录 / 接口级导入导出。', owner: '我', status: 'done', prio: 'important' },
+          { id: 'r8', title: '接口测试 MVP', content: '用例集、断言（状态码 / JSONPath / 包含 / 时间 / 响应头）、变量提取与批量运行。', owner: '我', status: 'done', prio: 'normal' }
+        ],
+        notes: '# v0.3.0 上线注意事项\n\n- 首次使用抓包需在「SSL 证书」中信任根证书；测试完成后请关闭系统代理\n- 升级前保留安装目录下 data/ 目录\n- 出现 TLS 报错时检查系统代理与根证书是否已还原'
+      },
+      {
+        id: 'v050', name: 'v0.5.0', date: '2027-01-05', status: 'plan', owner: '我', desc: '日历提醒与重复待办（规划中）',
+        requirements: [
+          { id: 'r9', title: '待办提醒与重复规则', content: '支持每天 / 每周 / 每月重复待办，支持桌面通知提醒。', owner: '我', status: 'todo', prio: 'normal' },
+          { id: 'r10', title: '版本与待办联动', content: '版本发布日自动生成待办；版本需求可直接转为待办事项。', owner: '我', status: 'todo', prio: 'normal' }
+        ],
+        notes: '# v0.5.0 上线注意事项（草稿）\n\n- 规划中，发布前补充'
+      }
+    ],
+    backlog: [
+      { id: 'r11', title: '待办到期桌面提醒', content: '待办设置提醒时间后，到点弹出桌面通知，支持「稍后提醒」与「标记完成」。', owner: '我', status: 'todo', prio: 'important' },
+      { id: 'r12', title: '版本发布日自动生成上线待办', content: '新建或修改版本发布日期时，自动在日历对应日期生成「上线 vX.Y.Z」待办事项。', owner: '我', status: 'todo', prio: 'normal' },
+      { id: 'r13', title: '需求关联外部链接 / 文档', content: '需求卡片支持附带设计稿、接口文档链接，方便评审与追溯。', owner: '待分配', status: 'doing', prio: 'normal' }
+    ],
+    reqView: 'board',
+    reqPrioFilter: 'all',
+    reqSearch: ''
+  }
+
+  /* ---------- helpers ---------- */
+  const $ = (s, el) => (el || document).querySelector(s)
+  const $$ = (s, el) => [...(el || document).querySelectorAll(s)]
+  const genId = (p) => p + Date.now().toString(36) + Math.floor(Math.random() * 1000)
+  const docListeners = []
+  function onDoc(type, fn, opts) {
+    document.addEventListener(type, fn, opts)
+    docListeners.push([type, fn, opts])
+  }
+  let persistTimer = null
+  function saveNow() {
+    try {
+      api.put('/api/plan', { todos: state.todos, versions: state.versions, backlog: state.backlog }).catch((e) => {
+        toastApp('保存失败：' + ((e && e.message) || e), 'error', 4000)
+      })
+    } catch (e) { /* ignore */ }
+  }
+  function schedulePersist() {
+    if (!state.loaded) return
+    clearTimeout(persistTimer)
+    persistTimer = setTimeout(saveNow, 450)
+  }
+  const pad2 = (n) => String(n).padStart(2, '0')
+  function ymd(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) }
+  function parseYmd(s) { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d) }
+  function addDays(d, n) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); return x }
+  function startOfWeek(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); const wd = (x.getDay() + 6) % 7; return addDays(x, -wd) }
+  function sameDay(a, b) { return ymd(a) === ymd(b) }
+  function catOf(key) { return CATS.find((c) => c.key === key) || CATS[0] }
+  function toast(msg, type) { toastApp(msg, type || 'success', 2000) }
+  function escapeHtml(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])) }
+
+  /* ---------- versions ---------- */
+  const VER_STATUS = {
+    plan: { label: '计划中', cls: 'plan' },
+    dev: { label: '开发中', cls: 'dev' },
+    pending: { label: '待发布', cls: 'pending' },
+    online: { label: '已上线', cls: 'online' }
+  }
+  const REQ_STATUS = {
+    todo: { label: '待开发', cls: 'st-todo' },
+    doing: { label: '开发中', cls: 'st-doing' },
+    done: { label: '已完成', cls: 'st-done' },
+    cancel: { label: '已取消', cls: 'st-cancel' }
+  }
+  const REQ_PRIO = { normal: '普通', important: '重要', urgent: '紧急' }
+  const NOTES_TEMPLATE = '# 上线注意事项\n\n## 发布前\n- [ ] 备份 data/ 目录（连接、SQL 库、云笔记、待办）\n- [ ] 确认系统代理已关闭，无抓包残留\n- [ ] 合并 release 分支到 master 并打 tag\n\n## 发布步骤\n1. 上传安装包并通知测试同事\n2. 升级后首次启动会自动备份到 data/backups/\n3. 检查版本记录与待办数据加载正常\n\n## 回滚方案\n- 关闭应用，将 data/backups/ 最新备份覆盖回 data/ 后重装上一版本\n\n> 注意：未签名版本 Windows 首次运行需选择「更多信息 → 仍要运行」'
+
+  function versionOn(dateStr) { return state.versions.find((v) => v.date === dateStr) }
+  function currentVersion() { return state.versions.find((v) => v.id === state.versionId) || state.versions[0] }
+  function allReqEntries() {
+    const out = []
+    for (const v of state.versions) for (const r of v.requirements) out.push({ req: r, version: v })
+    for (const r of state.backlog) out.push({ req: r, version: null })
+    return out
+  }
+  function findReqEntry(id) { return allReqEntries().find((e) => e.req.id === id) || null }
+  function removeReqEntry(id) {
+    for (const v of state.versions) {
+      if (v.requirements.some((r) => r.id === id)) { v.requirements = v.requirements.filter((r) => r.id !== id); return }
+    }
+    state.backlog = state.backlog.filter((r) => r.id !== id)
+  }
+
+  function inlineMd(s) {
+    let v = escapeHtml(s)
+    v = v.replace(/`([^`]+)`/g, '<code>$1</code>')
+    v = v.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    v = v.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener" style="color:#1d4ed8">$1</a>')
+    return v
+  }
+  function mdToHtml(md) {
+    const lines = String(md || '').split('\n')
+    let out = ''
+    let inCode = false
+    let codeBuf = []
+    let inList = false
+    let listTag = 'ul'
+    let inQuote = false
+    const closeList = () => { if (inList) { out += '</' + listTag + '>'; inList = false } }
+    const closeQuote = () => { if (inQuote) { out += '</blockquote>'; inQuote = false } }
+    const flush = () => { closeList(); closeQuote() }
+    for (let i = 0; i < lines.length; i++) {
+      const raw = lines[i]
+      if (raw.trim().startsWith('```')) {
+        if (inCode) { out += '<pre><code>' + escapeHtml(codeBuf.join('\n')) + '</code></pre>'; codeBuf = []; inCode = false } else { flush(); inCode = true }
+        continue
+      }
+      if (inCode) { codeBuf.push(raw); continue }
+      const line = raw.trim()
+      if (!line) { flush(); continue }
+      if (/^### /.test(line)) { flush(); out += '<h3>' + inlineMd(line.slice(4)) + '</h3>'; continue }
+      if (/^## /.test(line)) { flush(); out += '<h2>' + inlineMd(line.slice(3)) + '</h2>'; continue }
+      if (/^# /.test(line)) { flush(); out += '<h1>' + inlineMd(line.slice(2)) + '</h1>'; continue }
+      if (/^> ?/.test(line)) {
+        closeList()
+        if (!inQuote) { out += '<blockquote>'; inQuote = true } else { out += '<br/>' }
+        out += inlineMd(line.replace(/^> ?/, ''))
+        continue
+      }
+      closeQuote()
+      const task = /^- \[([ xX])\] (.*)$/.exec(line)
+      if (task) {
+        if (!inList || listTag !== 'ul') { closeList(); out += '<ul>'; inList = true; listTag = 'ul' }
+        out += '<li class="md-check">' + (task[1].trim() ? '☑' : '☐') + ' ' + inlineMd(task[2]) + '</li>'
+        continue
+      }
+      if (/^[-*] /.test(line)) {
+        if (!inList || listTag !== 'ul') { closeList(); out += '<ul>'; inList = true; listTag = 'ul' }
+        out += '<li>' + inlineMd(line.replace(/^[-*] /, '')) + '</li>'
+        continue
+      }
+      if (/^\d+\. /.test(line)) {
+        if (!inList || listTag !== 'ol') { closeList(); out += '<ol>'; inList = true; listTag = 'ol' }
+        out += '<li>' + inlineMd(line.replace(/^\d+\. /, '')) + '</li>'
+        continue
+      }
+      if (/^\|/.test(line) && /\|/.test(line.slice(1))) {
+        flush()
+        const rows = []
+        while (i < lines.length && /^\s*\|/.test(lines[i])) { rows.push(lines[i].trim()); i++ }
+        i--
+        const cells = (r) => r.replace(/^\||\|$/g, '').split('|').map((c) => c.trim())
+        let tbl = '<table>'
+        rows.forEach((r, ri) => {
+          if (ri === 1 && /^[\s:|-]+$/.test(r)) return
+          const tag = ri === 0 ? 'th' : 'td'
+          tbl += '<tr>' + cells(r).map((c) => '<' + tag + '>' + inlineMd(c) + '</' + tag + '>').join('') + '</tr>'
+        })
+        out += tbl + '</table>'
+        continue
+      }
+      flush()
+      out += '<p>' + inlineMd(line) + '</p>'
+    }
+    if (inCode) out += '<pre><code>' + escapeHtml(codeBuf.join('\n')) + '</code></pre>'
+    flush()
+    return out || '<p style="color:var(--text-faint)">（暂无内容，左侧输入 Markdown 后实时预览）</p>'
+  }
+
+  function visibleTodos() {
+    const kw = state.search.trim().toLowerCase()
+    return state.todos.filter((t) => {
+      if (!state.activeCats.has(t.cat)) return false
+      if (state.filter === 'today' && t.date !== state.today) return false
+      if (state.filter === 'done' && !t.done) return false
+      if (state.filter === 'important' && !t.done && t.prio === 'normal') return false
+      if (state.filter === 'week') {
+        const ws = ymd(startOfWeek(new Date())), we = ymd(addDays(startOfWeek(new Date()), 6))
+        if (t.date < ws || t.date > we) return false
+      }
+      if (kw) {
+        const hay = (t.title + ' ' + (t.note || '') + ' ' + catOf(t.cat).name).toLowerCase()
+        if (!hay.includes(kw)) return false
+      }
+      return true
+    })
+  }
+  function todosOn(dateStr) {
+    return visibleTodos().filter((t) => t.date === dateStr).sort((a, b) => {
+      if (a.done !== b.done) return a.done ? 1 : -1
+      const ta = a.time || '99:99', tb = b.time || '99:99'
+      return ta.localeCompare(tb)
+    })
+  }
+
+  /* ---------- rendering ---------- */
+  function render() {
+    renderHeader()
+    renderMini()
+    renderSideCounts()
+    renderMain()
+    renderDayPanel()
+    renderPage()
+    if (state.loaded) schedulePersist()
+  }
+
+  function renderPage() {
+    const page = state.page
+    const tv = $('#todoView')
+    const vv = $('#versionView')
+    if (tv) tv.hidden = page !== 'todo'
+    if (vv) vv.hidden = page !== 'vr'
+    $$('#pageTabs button').forEach((b) => b.classList.toggle('on', b.dataset.page === page))
+    if (page === 'vr') renderVersionView()
+  }
+
+  function renderHeader() {
+    const c = state.cursor
+    if (state.view === 'day') {
+      const d = parseYmd(state.selected)
+      $('#monthLabel').textContent = d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日'
+    } else {
+      $('#monthLabel').textContent = c.getFullYear() + '年' + (c.getMonth() + 1) + '月'
+    }
+    $$('#viewSeg button').forEach((b) => b.classList.toggle('on', b.dataset.view === state.view))
+  }
+
+  function renderMini() {
+    const c = state.cursor
+    $('#miniTitle').textContent = c.getFullYear() + '年' + (c.getMonth() + 1) + '月'
+    const first = new Date(c.getFullYear(), c.getMonth(), 1)
+    const start = startOfWeek(first)
+    const html = ['一', '二', '三', '四', '五', '六', '日'].map((w) => '<div class="mini-wd">' + w + '</div>').join('')
+    let cells = ''
+    const todoDates = new Set(state.todos.filter((t) => state.activeCats.has(t.cat)).map((t) => t.date))
+    for (let i = 0; i < 42; i++) {
+      const d = addDays(start, i)
+      const ds = ymd(d)
+      const cls = ['mini-day']
+      if (d.getMonth() !== c.getMonth()) cls.push('other')
+      if (ds === state.today) cls.push('today')
+      if (ds === state.selected) cls.push('selected')
+      cells += '<button class="' + cls.join(' ') + '" data-date="' + ds + '">' + d.getDate() + (todoDates.has(ds) ? '<span class="mdot"></span>' : '') + '</button>'
+    }
+    $('#miniGrid').innerHTML = html + cells
+  }
+
+  function renderSideCounts() {
+    const all = state.todos.filter((t) => state.activeCats.has(t.cat))
+    const ws = ymd(startOfWeek(new Date())), we = ymd(addDays(startOfWeek(new Date()), 6))
+    $('#cntAll').textContent = all.length
+    $('#cntToday').textContent = all.filter((t) => t.date === state.today && !t.done).length
+    $('#cntWeek').textContent = all.filter((t) => t.date >= ws && t.date <= we && !t.done).length
+    $('#cntImportant').textContent = all.filter((t) => !t.done && t.prio !== 'normal').length
+    $('#cntDone').textContent = all.filter((t) => t.done).length
+    $$('.side-item[data-filter]').forEach((b) => b.classList.toggle('active', b.dataset.filter === state.filter))
+    $('#catList').innerHTML = CATS.map((c) => {
+      const n = state.todos.filter((t) => t.cat === c.key).length
+      return '<label class="cat-item"><input type="checkbox" data-cat="' + c.key + '" ' + (state.activeCats.has(c.key) ? 'checked' : '') + ' /><span class="cat-dot" style="background:' + c.color + '"></span><span>' + c.name + '</span><span class="cat-count">' + n + '</span></label>'
+    }).join('')
+  }
+
+  function evChip(t, showTime) {
+    const cat = catOf(t.cat)
+    return '<div class="ev c-' + t.cat + (t.done ? ' done' : '') + '" data-id="' + t.id + '" title="' + escapeHtml(t.title + (t.time ? ' · ' + t.time : '') + ' · ' + cat.name) + '">' +
+      '<input type="checkbox" data-check="' + t.id + '" ' + (t.done ? 'checked' : '') + ' />' +
+      (showTime && t.time ? '<span class="ev-time">' + t.time + '</span>' : '') +
+      '<span class="ev-title">' + escapeHtml(t.title) + '</span></div>'
+  }
+
+  function renderMain() {
+    const body = $('#calBody')
+    $('#wdRow').style.display = state.view === 'month' ? '' : 'none'
+    if (state.view === 'month') renderMonth(body)
+    else if (state.view === 'week') renderWeek(body)
+    else renderDayView(body)
+  }
+
+  function renderMonth(body) {
+    const c = state.cursor
+    const start = startOfWeek(new Date(c.getFullYear(), c.getMonth(), 1))
+    let html = '<div class="month-grid">'
+    for (let i = 0; i < 42; i++) {
+      const d = addDays(start, i)
+      const ds = ymd(d)
+      const list = todosOn(ds)
+      const ver = versionOn(ds)
+      const cls = ['day-cell']
+      if (d.getMonth() !== c.getMonth()) cls.push('other')
+      if (ds === state.today) cls.push('today')
+      if (ds === state.selected) cls.push('selected')
+      if (i % 7 >= 5) cls.push('weekend')
+      const max = ver ? 2 : 3
+      const shown = list.slice(0, max)
+      html += '<button type="button" class="' + cls.join(' ') + '" data-day="' + ds + '">'
+      html += '<div class="day-top"><span class="day-num">' + d.getDate() + '</span>' +
+        (ds === state.today ? '<span class="day-more-inline" style="background:rgba(32,187,54,0.1);color:#15803d">今天</span>' : '') +
+        (d.getDate() === 1 ? '<span class="day-lunar">' + (d.getMonth() + 1) + '月</span>' : '') +
+        '</div>'
+      if (ver) {
+        html += '<div class="ver-chip" data-ver="' + ver.id + '" title="' + escapeHtml(ver.name + ' · ' + ver.requirements.length + ' 个需求 · ' + VER_STATUS[ver.status].label) + '"><span class="vc-dot"></span>' + escapeHtml(ver.name) + ' · ' + ver.requirements.length + ' 个需求</div>'
+      }
+      html += '<div class="ev-list">' + shown.map((t) => evChip(t, true)).join('') + '</div>'
+      if (list.length > max) html += '<div class="ev-more">还有 ' + (list.length - max) + ' 项 · 点击查看</div>'
+      html += '<span class="cell-add" data-add="' + ds + '" title="在 ' + ds + ' 新建待办">＋</span>'
+      html += '</button>'
+    }
+    html += '</div>'
+    body.innerHTML = html
+  }
+
+  function renderWeek(body) {
+    const base = state.view === 'week' ? startOfWeek(parseYmd(state.selected)) : parseYmd(state.selected)
+    let html = '<div class="week-view">'
+    for (let i = 0; i < 7; i++) {
+      const d = addDays(base, i)
+      const ds = ymd(d)
+      const list = todosOn(ds)
+      const ver = versionOn(ds)
+      html += '<div class="week-col' + (ds === state.today ? ' today' : '') + '">'
+      html += '<div class="week-col-head" data-day="' + ds + '"><span class="wk-wd">' + WD[d.getDay()] + '</span><span class="wk-num">' + d.getDate() + '</span></div>'
+      html += '<div class="week-col-body">'
+      if (ver) {
+        html += '<div class="ver-chip week" data-ver="' + ver.id + '" title="' + escapeHtml(ver.name + ' · ' + ver.requirements.length + ' 个需求') + '">🚀 ' + escapeHtml(ver.name) + ' · ' + ver.requirements.length + ' 需求</div>'
+      }
+      html += list.map((t) => {
+        const cat = catOf(t.cat)
+        return '<div class="week-ev c-' + t.cat + (t.done ? ' done' : '') + '" data-id="' + t.id + '">' +
+          '<div class="we-time">' + (t.time || '全天') + ' · ' + cat.name + (t.prio !== 'normal' ? ' · ' + PRIO[t.prio] : '') + '</div>' +
+          '<div class="we-title">' + escapeHtml(t.title) + '</div></div>'
+      }).join('')
+      html += '<button class="week-add" data-add="' + ds + '">＋ 添加待办</button>'
+      html += '</div></div>'
+    }
+    html += '</div>'
+    body.innerHTML = html
+  }
+
+  function renderDayView(body) {
+    const ds = state.selected
+    const d = parseYmd(ds)
+    const list = todosOn(ds)
+    let html = '<div style="flex:1;min-height:0;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:8px">'
+    const dver = versionOn(ds)
+    html += '<div style="display:flex;align-items:center;gap:8px"><span style="font-size:13px;font-weight:650">' + d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日</span><span style="font-size:11.5px;color:var(--text-faint)">' + WD[d.getDay()] + (ds === state.today ? ' · 今天' : '') + ' · 共 ' + list.length + ' 项</span><span class="spacer"></span><button class="btn-primary" data-add="' + ds + '">＋ 新建待办</button></div>'
+    if (dver) html += '<div class="dp-ver" data-ver="' + dver.id + '" style="margin:0"><span class="dv-ico">🚀</span><div class="dv-main"><div class="dv-name">版本 ' + escapeHtml(dver.name) + ' <span class="ver-badge ' + VER_STATUS[dver.status].cls + '" style="margin-left:4px">' + VER_STATUS[dver.status].label + '</span></div><div class="dv-sub">发布日 · 挂载 ' + dver.requirements.length + ' 个需求</div></div><span class="dv-go">查看版本 →</span></div>'
+    if (!list.length) html += '<div class="dp-empty"><span class="ico">▤</span>这一天还没有待办，点击右上角「新建待办」开始记录。</div>'
+    else {
+      html += list.map((t) => {
+        const cat = catOf(t.cat)
+        return '<div class="dp-item' + (t.done ? ' done' : '') + '" data-id="' + t.id + '" style="padding:10px 12px">' +
+          '<input type="checkbox" class="dp-check" data-check="' + t.id + '" ' + (t.done ? 'checked' : '') + ' />' +
+          '<div class="dp-main"><div class="dp-title" style="font-size:13px">' + escapeHtml(t.title) + '</div>' +
+          '<div class="dp-meta">' + (t.time ? '<span class="dp-time">' + t.time + '</span>' : '<span class="dp-time">全天</span>') +
+          '<span class="dp-badge c-' + t.cat + '">' + cat.name + '</span>' +
+          (t.prio !== 'normal' ? '<span class="dp-badge pr-' + t.prio + '">' + PRIO[t.prio] + '</span>' : '') + '</div>' +
+          (t.note ? '<div class="dp-note">' + escapeHtml(t.note) + '</div>' : '') + '</div></div>'
+      }).join('')
+    }
+    html += '</div>'
+    body.innerHTML = html
+  }
+
+  function renderDayPanel() {
+    const ds = state.selected
+    const d = parseYmd(ds)
+    const dver = versionOn(ds)
+    const dv = $('#dayVersion')
+    if (dv) {
+      if (dver) {
+        dv.hidden = false
+        dv.dataset.ver = dver.id
+        dv.innerHTML = '<span class="dv-ico">🚀</span><div class="dv-main"><div class="dv-name">版本 ' + escapeHtml(dver.name) + ' <span class="ver-badge ' + VER_STATUS[dver.status].cls + '" style="margin-left:4px">' + VER_STATUS[dver.status].label + '</span></div><div class="dv-sub">版本发布日 · 挂载 ' + dver.requirements.length + ' 个需求</div></div><span class="dv-go">查看版本 →</span>'
+      } else {
+        dv.hidden = true
+        dv.innerHTML = ''
+        delete dv.dataset.ver
+      }
+    }
+    $('#dayTitle').textContent = (d.getMonth() + 1) + '月' + d.getDate() + '日'
+    let sub = WD[d.getDay()]
+    if (ds === state.today) sub += ' · 今天'
+    const list = todosOn(ds)
+    const done = list.filter((t) => t.done).length
+    $('#daySub').textContent = sub + (list.length ? ' · 共 ' + list.length + ' 项' : '')
+    const pct = list.length ? Math.round((done / list.length) * 100) : 0
+    $('#dpBar').style.width = pct + '%'
+    $('#dpProgressText').textContent = list.length ? (done === list.length ? '全部完成，干得漂亮 🎉' : '未完成 ' + (list.length - done) + ' 项') : '暂无待办'
+    $('#dpDoneText').textContent = done + ' / ' + list.length
+    const wrap = $('#dayList')
+    if (!list.length) {
+      wrap.innerHTML = '<div class="dp-empty"><span class="ico">☰</span>这一天还没有待办<br/>在下方输入框快速添加，或点击右上角 ＋</div>'
+      return
+    }
+    wrap.innerHTML = list.map((t) => {
+      const cat = catOf(t.cat)
+      return '<div class="dp-item' + (t.done ? ' done' : '') + '" data-id="' + t.id + '">' +
+        '<input type="checkbox" class="dp-check" data-check="' + t.id + '" ' + (t.done ? 'checked' : '') + ' />' +
+        '<div class="dp-main">' +
+        '<div class="dp-title">' + escapeHtml(t.title) + '</div>' +
+        '<div class="dp-meta">' + (t.time ? '<span class="dp-time">' + t.time + '</span>' : '<span class="dp-time">全天</span>') +
+        '<span class="dp-badge c-' + t.cat + '">' + cat.name + '</span>' +
+        (t.prio !== 'normal' ? '<span class="dp-badge pr-' + t.prio + '">' + PRIO[t.prio] + '</span>' : '') +
+        '</div>' +
+        (t.note ? '<div class="dp-note">' + escapeHtml(t.note) + '</div>' : '') +
+        '</div></div>'
+    }).join('')
+  }
+
+  /* ---------- actions ---------- */
+  function selectDate(ds) {
+    state.selected = ds
+    const d = parseYmd(ds)
+    if (d.getMonth() !== state.cursor.getMonth() || d.getFullYear() !== state.cursor.getFullYear()) {
+      state.cursor = new Date(d.getFullYear(), d.getMonth(), 1)
+    }
+    render()
+  }
+  function toggleTodo(id) {
+    const t = state.todos.find((x) => x.id === id)
+    if (!t) return
+    t.done = !t.done
+    render()
+    toast(t.done ? '已完成：' + t.title : '已恢复为未完成：' + t.title)
+  }
+  function quickAdd() {
+    const inp = $('#quickInput')
+    const title = inp.value.trim()
+    if (!title) { inp.focus(); return }
+    const t = { id: genId('n'), title, date: state.selected, time: '', cat: 'work', prio: 'normal', note: '', done: false }
+    // 若当天已有分类，沿用第一个分类，方便连续录入
+    const first = state.todos.find((x) => x.date === state.selected && state.activeCats.has(x.cat))
+    if (first) t.cat = first.cat
+    state.todos.push(t)
+    inp.value = ''
+    render()
+    toast('已添加待办：' + title)
+  }
+
+  /* ---------- modal ---------- */
+  let editingId = null
+  let formCat = 'work'
+  let formPrio = 'normal'
+  function openModal(id, presetDate) {
+    editingId = id || null
+    const t = id ? state.todos.find((x) => x.id === id) : null
+    formCat = t ? t.cat : 'work'
+    formPrio = t ? t.prio : 'normal'
+    const date = t ? t.date : (presetDate || state.selected)
+    $('#modalRoot').innerHTML =
+      '<div class="modal-mask" id="modalMask">' +
+      '<div class="modal">' +
+      '<div class="modal-head"><h3>' + (t ? '编辑待办' : '新建待办') + '</h3><button class="mini-nav" id="modalX" style="border:none;background:transparent;font-size:14px;color:var(--text-faint);padding:4px 6px">✕</button></div>' +
+      '<div class="modal-body">' +
+      '<div class="form-row"><label>标题</label><input id="mTitle" placeholder="例如：检查 MySQL 慢查询" value="' + escapeHtml(t ? t.title : '') + '" /></div>' +
+      '<div class="form-row"><label>日期</label><div class="form-2"><input type="date" id="mDate" value="' + date + '" /><input type="time" id="mTime" value="' + (t && t.time ? t.time : '') + '" /></div></div>' +
+      '<div class="form-row"><label>分类</label><div class="prio-grp" id="mCats">' + CATS.map((c) => '<button type="button" data-cat="' + c.key + '" class="' + (c.key === formCat ? 'on' : '') + '" style="' + (c.key === formCat ? 'background:' + c.color + '1c;border-color:' + c.color + '88;color:' + c.color + ';font-weight:650' : '') + '">' + c.name + '</button>').join('') + '</div></div>' +
+      '<div class="form-row"><label>优先级</label><div class="prio-grp" id="mPrio">' + Object.keys(PRIO).map((p) => '<button type="button" data-p="' + p + '" class="' + (p === formPrio ? 'on' : '') + '">' + PRIO[p] + '</button>').join('') + '</div></div>' +
+      '<div class="form-row"><label>备注</label><textarea id="mNote" placeholder="补充说明、子步骤、链接…">' + escapeHtml(t ? t.note || '' : '') + '</textarea></div>' +
+      '</div>' +
+      '<div class="modal-foot">' +
+      (t ? '<button class="btn-danger" id="mDelete">删除</button>' : '') +
+      '<span class="spacer"></span>' +
+      '<button class="btn" id="mCancel">取消</button>' +
+      '<button class="btn-primary" id="mSave">' + (t ? '保存修改' : '创建待办') + '</button>' +
+      '</div></div></div>'
+    setTimeout(() => { const i = $('#mTitle'); if (i) i.focus() }, 30)
+    bindModal()
+  }
+  function bindModal() {
+    const mask = $('#modalMask')
+    mask.addEventListener('click', (e) => { if (e.target === mask) closeModal() })
+    $('#modalX').onclick = closeModal
+    $('#mCancel').onclick = closeModal
+    $$('#mCats button').forEach((b) => {
+      b.onclick = () => {
+        formCat = b.dataset.cat
+        $$('#mCats button').forEach((x) => {
+          const c = catOf(x.dataset.cat)
+          const on = x === b
+          x.className = on ? 'on' : ''
+          x.style.cssText = on ? 'background:' + c.color + '1c;border-color:' + c.color + '88;color:' + c.color + ';font-weight:650' : ''
+        })
+      }
+    })
+    $$('#mPrio button').forEach((b) => {
+      b.onclick = () => {
+        formPrio = b.dataset.p
+        $$('#mPrio button').forEach((x) => x.classList.toggle('on', x === b))
+      }
+    })
+    $('#mSave').onclick = saveModal
+    if ($('#mDelete')) $('#mDelete').onclick = () => {
+      if (!editingId) return
+      const t = state.todos.find((x) => x.id === editingId)
+      state.todos = state.todos.filter((x) => x.id !== editingId)
+      closeModal()
+      render()
+      toast('已删除待办：' + (t ? t.title : ''))
+    }
+    mask.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeModal()
+      if (e.key === 'Enter' && (e.target.id === 'mTitle' || e.target.id === 'mDate' || e.target.id === 'mTime')) saveModal()
+    })
+  }
+  function closeModal() { $('#modalRoot').innerHTML = '' }
+  function saveModal() {
+    const title = $('#mTitle').value.trim()
+    if (!title) { toast('请输入待办标题'); $('#mTitle').focus(); return }
+    const date = $('#mDate').value
+    if (!date) { toast('请选择日期'); return }
+    const data = { title, date, time: $('#mTime').value, cat: formCat, prio: formPrio, note: $('#mNote').value.trim() }
+    if (editingId) {
+      const t = state.todos.find((x) => x.id === editingId)
+      Object.assign(t, data)
+      toast('已保存修改：' + title)
+    } else {
+      state.todos.push({ id: genId('n'), done: false, ...data })
+      toast('已创建待办：' + title)
+    }
+    state.selected = date
+    closeModal()
+    render()
+  }
+
+  /* ---------- events ---------- */
+  /* ---------- version page ---------- */
+  function openVersion(id) {
+    if (id) state.versionId = id
+    state.page = 'vr'
+    render()
+  }
+  const KB_COLS = [
+    { key: 'todo', label: '待开发', color: '#94a3b8' },
+    { key: 'doing', label: '开发中', color: '#3b82f6' },
+    { key: 'done', label: '已完成', color: '#22c55e' },
+    { key: 'cancel', label: '已取消', color: '#ef4444' }
+  ]
+
+  /* ---------- 上线注意事项：Vditor 即时渲染（Typora 风格，与云笔记一致） ---------- */
+  let notesVditor = null
+  let notesVditing = false
+
+  function applyNotesVdTheme() {
+    if (!notesVditor) return
+    try {
+      const dark = resolveTheme() === 'dark'
+      notesVditor.setTheme(dark ? 'dark' : 'classic', dark ? 'dark' : 'light', dark ? 'native' : 'github')
+    } catch (e) { /* ignore */ }
+  }
+
+  function destroyNotesVditor() {
+    if (!notesVditor) return
+    try { notesVditor.destroy() } catch (e) { /* ignore */ }
+    notesVditor = null
+  }
+
+  function mountNotesEditor(v) {
+    const el = $('#verNotesWrap')
+    if (!el) {
+      destroyNotesVditor()
+      return
+    }
+    destroyNotesVditor()
+    notesVditing = true
+    try {
+      notesVditor = new Vditor(el, {
+        mode: 'ir',
+        cdn: '/vditor',
+        value: v.notes || '',
+        height: '420px',
+        minHeight: 260,
+        placeholder: '# ' + (v.name || '版本') + ' 上线注意事项\n\n## 发布前\n- [ ] 备份 data/ 目录\n- [ ] ...',
+        cache: { enable: false },
+        icon: 'ant',
+        toolbar: ['headings', 'bold', 'italic', 'strike', '|', 'list', 'ordered-list', 'check', 'outdent', 'indent', '|', 'quote', 'line', 'code', 'inline-code', 'link', 'table', '|', 'undo', 'redo'],
+        toolbarConfig: { pin: true },
+        outline: { enable: false },
+        preview: { delay: 100, hljs: { style: 'github', lineNumber: false } },
+        input: (value) => {
+          if (notesVditing) return
+          const cur = state.versions.find((x) => x.id === state.versionId)
+          if (cur && cur.id === v.id && cur.notes !== value) {
+            cur.notes = value
+            schedulePersist()
+          }
+        },
+        after: () => {
+          notesVditing = false
+          applyNotesVdTheme()
+        }
+      })
+    } catch (e) {
+      notesVditor = null
+      toast('Markdown 编辑器初始化失败：' + ((e && e.message) || e), 'error', 4000)
+    }
+  }
+
+  function renderVersionView() {
+    const wrap = $('#versionView')
+    if (!wrap) return
+    const vid = state.versionId
+    const entries = allReqEntries()
+    const kw = state.reqSearch.trim().toLowerCase()
+    const curVer = state.versions.find((v) => v.id === vid) || null
+    const isAll = vid === 'all'
+    const isBacklog = vid === 'backlog'
+    const filtered = entries.filter(({ req, version }) => {
+      if (isBacklog) {
+        if (version) return false
+      } else if (curVer) {
+        if (!version || version.id !== curVer.id) return false
+      }
+      if (state.reqPrioFilter !== 'all' && req.prio !== state.reqPrioFilter) return false
+      if (kw) {
+        const hay = [req.title, req.content, req.owner, version ? version.name : '需求池'].join(' ').toLowerCase()
+        if (!hay.includes(kw)) return false
+      }
+      return true
+    })
+    const prioCount = { urgent: 0, important: 0, normal: 0 }
+    entries.forEach(({ req }) => { if (prioCount[req.prio] != null) prioCount[req.prio]++ })
+
+    // ----- left sidebar: 需求视图 + 版本列表 -----
+    const sorted = [...state.versions].sort((a, b) => b.date.localeCompare(a.date))
+    let left = '<aside class="card ver-side"><div class="vs-head"><span class="vs-title">版本与需求</span><button class="btn" id="newVerBtn" style="height:26px;padding:0 9px;font-size:11.5px">＋ 新建版本</button></div>' +
+      '<input class="input rs-search" id="vrSearch" placeholder="搜索需求标题 / 内容 / 负责人" value="' + escapeHtml(state.reqSearch) + '" />' +
+      '<div class="vr-top-views">' +
+      '<button class="rs-item' + (isAll ? ' active' : '') + '" data-version="all"><span>📋 全部需求</span><span class="n">' + entries.length + '</span></button>' +
+      '<button class="rs-item' + (isBacklog ? ' active' : '') + '" data-version="backlog"><span>📥 需求池（未关联）</span><span class="n">' + state.backlog.length + '</span></button>' +
+      '</div>' +
+      '<div class="vr-prio-row">' +
+      '<button class="vr-prio' + (state.reqPrioFilter === 'all' ? ' on' : '') + '" data-rp="all">全部</button>' +
+      '<button class="vr-prio' + (state.reqPrioFilter === 'urgent' ? ' on' : '') + '" data-rp="urgent">紧急 ' + prioCount.urgent + '</button>' +
+      '<button class="vr-prio' + (state.reqPrioFilter === 'important' ? ' on' : '') + '" data-rp="important">重要 ' + prioCount.important + '</button>' +
+      '<button class="vr-prio' + (state.reqPrioFilter === 'normal' ? ' on' : '') + '" data-rp="normal">普通 ' + prioCount.normal + '</button>' +
+      '</div>' +
+      '<div class="vs-sec-h">版本列表 <span class="hint" style="font-weight:400">' + state.versions.length + ' 个</span></div>' +
+      '<div class="vs-list">'
+    left += sorted.map((v) => {
+      const st = VER_STATUS[v.status] || VER_STATUS.plan
+      const done = v.requirements.filter((r) => r.status === 'done').length
+      return '<div class="vs-item' + (curVer && v.id === curVer.id ? ' active' : '') + '" data-version="' + v.id + '">' +
+        '<div class="vs-top"><span class="vs-name">' + escapeHtml(v.name) + '</span><span class="ver-badge ' + st.cls + '">' + st.label + '</span><span class="vs-date">' + v.date + '</span></div>' +
+        '<div class="vs-desc">' + escapeHtml(v.desc || '（无版本说明）') + '</div>' +
+        '<div class="vs-meta"><span>需求 ' + v.requirements.length + ' 个</span><span>·</span><span>已完成 ' + done + '</span><span>·</span><span>负责人 ' + escapeHtml(v.owner || '—') + '</span></div></div>'
+    }).join('')
+    left += '</div><div class="ver-side-foot">版本与需求合并管理：左侧选择版本查看该版本的需求看板与上线注意事项；「全部需求 / 需求池」汇总所有需求，可拖拽修改状态，点击卡片编辑或调整所属版本。</div></aside>'
+
+    // ----- requirement section (看板 / 列表) -----
+    const secHtml = (list, opts) => {
+      const showVerTag = opts.showVerTag
+      let h = '<div class="vd-sec"><div class="vd-sec-head"><span class="vd-sec-title">需求</span><span class="vd-sec-sub">' + list.length + ' 个需求' + (kw ? '（已按搜索过滤）' : '') + ' · 拖拽卡片修改状态</span>' +
+        '<div class="seg" id="reqViewSeg" style="margin-left:6px"><button data-rv="board" class="' + (state.reqView === 'board' ? 'on' : '') + '">看板</button><button data-rv="list" class="' + (state.reqView === 'list' ? 'on' : '') + '">列表</button></div>' +
+        '<span class="spacer"></span>' +
+        '<button class="btn-primary" id="addReqBtn" style="height:28px;padding:0 11px;font-size:12px">＋ 添加需求</button></div><div class="vd-sec-body">'
+      if (!list.length) {
+        h += '<div class="req-empty">' + (entries.length ? '没有匹配的需求，请调整搜索或筛选条件' : '还没有需求，点击右上角「＋ 添加需求」') + '</div>'
+      } else if (state.reqView === 'list') {
+        h += '<div class="req-list">' + list.map(({ req, version }, i) => {
+          const rs = REQ_STATUS[req.status] || REQ_STATUS.todo
+          return '<div class="req-card' + (req.status === 'done' ? ' done' : '') + '"><div class="req-top"><span class="req-idx">' + (i + 1) + '</span><span class="req-title">' + escapeHtml(req.title) + '</span>' +
+            '<span class="req-badge ' + rs.cls + '">' + rs.label + '</span>' +
+            (req.prio && req.prio !== 'normal' ? '<span class="req-badge pr-' + req.prio + '">' + (REQ_PRIO[req.prio] || req.prio) + '</span>' : '') +
+            (showVerTag ? (version ? '<span class="kb-ver">🏷 ' + escapeHtml(version.name) + ' · ' + version.date + '</span>' : '<span class="kb-ver none">未关联版本</span>') : '') +
+            '<span class="req-actions"><button class="btn" data-edit-req="' + req.id + '" style="height:24px;padding:0 8px;font-size:11px">编辑</button><button class="btn-danger" data-del-req="' + req.id + '" style="height:24px;padding:0 8px;font-size:11px">删除</button></span></div>' +
+            '<div class="req-content">' + escapeHtml(req.content || '（暂无内容说明）') + '</div>' +
+            '<div class="req-meta"><span>负责人：' + escapeHtml(req.owner || '—') + '</span></div></div>'
+        }).join('') + '</div>'
+      } else {
+        h += '<div class="req-board">' + KB_COLS.map((col) => {
+          const colList = list.filter(({ req }) => req.status === col.key)
+          return '<div class="kb-col" data-col="' + col.key + '"><div class="kb-head"><span class="kb-dot" style="background:' + col.color + '"></span><span class="kb-title">' + col.label + '</span><span class="kb-count">' + colList.length + '</span></div><div class="kb-body">' +
+            (colList.length ? colList.map(({ req, version }) => {
+              const rs = REQ_STATUS[req.status] || REQ_STATUS.todo
+              return '<div class="kb-card" draggable="true" data-req="' + req.id + '"><div class="kb-card-top"><span class="req-badge ' + rs.cls + '">' + rs.label + '</span>' +
+                (req.prio && req.prio !== 'normal' ? '<span class="req-badge pr-' + req.prio + '">' + (REQ_PRIO[req.prio] || req.prio) + '</span>' : '') +
+                '<span class="kb-actions"><button class="kb-mini" data-edit-req="' + req.id + '">编辑</button><button class="kb-mini" data-del-req="' + req.id + '">删除</button></span></div>' +
+                '<div class="kb-card-title">' + escapeHtml(req.title) + '</div>' +
+                '<div class="kb-card-content">' + escapeHtml(req.content || '（暂无内容说明）') + '</div>' +
+                '<div class="kb-card-foot">' + (showVerTag ? (version ? '<span class="kb-ver">🏷 ' + escapeHtml(version.name) + ' · ' + version.date + '</span>' : '<span class="kb-ver none">未关联版本</span>') : '') + '<span>负责人 ' + escapeHtml(req.owner || '—') + '</span></div></div>'
+            }).join('') : '<div class="kb-empty">暂无需求</div>') +
+            '</div></div>'
+        }).join('') + '</div>'
+      }
+      h += '</div></div>'
+      return h
+    }
+
+    let right = ''
+    if (curVer) {
+      const v = curVer
+      const st = VER_STATUS[v.status] || VER_STATUS.plan
+      const total = v.requirements.length
+      const done = v.requirements.filter((r) => r.status === 'done').length
+      const doing = v.requirements.filter((r) => r.status === 'doing').length
+      right = '<section class="card ver-detail"><div class="vd-scroll">' +
+        '<div class="vd-head"><div><div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap"><span class="vd-name">' + escapeHtml(v.name) + '</span><span class="ver-badge ' + st.cls + '">' + st.label + '</span></div><div class="vd-sub">发布日期 ' + v.date + ' · 负责人 ' + escapeHtml(v.owner || '—') + ' · 共 ' + total + ' 个需求</div></div>' +
+        '<div class="vd-actions"><select class="vd-status" id="vdStatus">' + Object.keys(VER_STATUS).map((k) => '<option value="' + k + '" ' + (k === v.status ? 'selected' : '') + '>状态：' + VER_STATUS[k].label + '</option>').join('') + '</select><button class="btn" id="editVerBtn">编辑版本</button></div></div>' +
+        '<p class="vd-desc">' + escapeHtml(v.desc || '（暂无版本说明）') + '</p>' +
+        '<div class="vd-stats"><div class="vd-stat"><span class="n">' + total + '</span><span class="l">需求总数</span></div><div class="vd-stat"><span class="n" style="color:#1d4ed8">' + doing + '</span><span class="l">开发中</span></div><div class="vd-stat"><span class="n" style="color:#15803d">' + done + '</span><span class="l">已完成</span></div><div class="vd-stat"><span class="n">' + (v.notes || '').split('\n').filter((x) => x.trim()).length + '</span><span class="l">上线注意事项行数</span></div></div>' +
+        secHtml(filtered, { showVerTag: false }) +
+        '<div class="vd-sec"><div class="vd-sec-head"><span class="vd-sec-title">上线注意事项</span><span class="vd-sec-sub">Markdown · 即时渲染（Typora 风格），边写边看</span><span class="spacer"></span><button class="btn" id="notesTplBtn" style="height:26px;padding:0 9px;font-size:11.5px">插入模板</button></div><div class="vd-sec-body"><div class="vd-notes-wrap"><div id="verNotesWrap" class="vd-notes-editor"></div></div><div class="md-hint">直接输入 Markdown：标题、列表、任务清单(- [ ] / - [x])、表格、代码块、引用会即时渲染；内容随版本自动保存。</div></div></div>' +
+        '</div></section>'
+    } else {
+      const title = isBacklog ? '需求池（未关联版本）' : '全部需求'
+      const sub = isBacklog ? '暂未分配到版本的需求 · 可在编辑需求时选择所属版本' : '跨版本汇总所有需求 · 点击卡片可修改所属版本'
+      const todoN = filtered.filter(({ req }) => req.status === 'todo').length
+      const doingN = filtered.filter(({ req }) => req.status === 'doing').length
+      const doneN = filtered.filter(({ req }) => req.status === 'done').length
+      right = '<section class="card ver-detail"><div class="vd-scroll vd-all-wrap">' +
+        '<div class="vd-head"><div><div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap"><span class="vd-name" style="font-family:var(--sans);font-size:17px">' + title + '</span><span class="ver-badge ' + (isBacklog ? 'plan' : 'dev') + '">' + (isBacklog ? '需求池' : '汇总视图') + '</span></div><div class="vd-sub">' + sub + '</div></div></div>' +
+        '<div class="vd-stats"><div class="vd-stat"><span class="n">' + filtered.length + '</span><span class="l">需求总数</span></div><div class="vd-stat"><span class="n" style="color:#64748b">' + todoN + '</span><span class="l">待开发</span></div><div class="vd-stat"><span class="n" style="color:#1d4ed8">' + doingN + '</span><span class="l">开发中</span></div><div class="vd-stat"><span class="n" style="color:#15803d">' + doneN + '</span><span class="l">已完成</span></div></div>' +
+        secHtml(filtered, { showVerTag: true }) +
+        '</div></section>'
+    }
+    wrap.innerHTML = '<div class="ver-layout">' + left + right + '</div>'
+    bindVersionEvents()
+    if (curVer) mountNotesEditor(curVer)
+    else destroyNotesVditor()
+  }
+
+  function bindVersionEvents() {
+    const wrap = $('#versionView')
+    if (!wrap) return
+    $$('#versionView [data-version]').forEach((el) => {
+      el.onclick = () => { state.versionId = el.dataset.version; render() }
+    })
+    const newBtn = $('#newVerBtn')
+    if (newBtn) newBtn.onclick = () => openVersionModal()
+    const editBtn = $('#editVerBtn')
+    if (editBtn) editBtn.onclick = () => { const v = state.versions.find((x) => x.id === state.versionId); if (v) openVersionModal(v.id) }
+    const stSel = $('#vdStatus')
+    if (stSel) stSel.onchange = () => {
+      const v = state.versions.find((x) => x.id === state.versionId)
+      if (!v) return
+      v.status = stSel.value
+      toast('版本状态已更新：' + (VER_STATUS[v.status] || {}).label)
+      render()
+    }
+    const search = $('#vrSearch')
+    if (search) {
+      search.addEventListener('input', () => {
+        state.reqSearch = search.value
+        renderVersionView()
+        const again = $('#vrSearch')
+        if (again) {
+          again.focus()
+          try { again.setSelectionRange(again.value.length, again.value.length) } catch (e) { /* ignore */ }
+        }
+      })
+    }
+    $$('#versionView [data-rp]').forEach((b) => {
+      b.onclick = () => { state.reqPrioFilter = b.dataset.rp; renderVersionView() }
+    })
+    $$('#versionView #reqViewSeg button[data-rv]').forEach((b) => {
+      b.onclick = () => { state.reqView = b.dataset.rv; renderVersionView() }
+    })
+    const addReq = $('#addReqBtn')
+    if (addReq) addReq.onclick = () => {
+      const vid = state.versionId
+      const preset = vid !== 'all' && vid !== 'backlog' ? vid : 'backlog'
+      openReqModal(null, preset)
+    }
+    $$('#versionView [data-edit-req]').forEach((b) => {
+      b.onclick = (e) => { e.stopPropagation(); openReqModal(b.dataset.editReq) }
+    })
+    $$('#versionView [data-del-req]').forEach((b) => {
+      b.onclick = (e) => {
+        e.stopPropagation()
+        const entry = findReqEntry(b.dataset.delReq)
+        removeReqEntry(b.dataset.delReq)
+        toast('已删除需求：' + (entry ? entry.req.title : ''))
+        render()
+      }
+    })
+    $$('#versionView .kb-card').forEach((card) => {
+      card.onclick = (e) => { if (e.target.closest('button')) return; openReqModal(card.dataset.req) }
+      card.addEventListener('dragstart', (e) => {
+        e.dataTransfer.setData('text/plain', card.dataset.req)
+        e.dataTransfer.effectAllowed = 'move'
+        card.classList.add('dragging')
+      })
+      card.addEventListener('dragend', () => card.classList.remove('dragging'))
+    })
+    $$('#versionView .kb-col').forEach((col) => {
+      col.addEventListener('dragover', (e) => { e.preventDefault(); col.classList.add('drag-over') })
+      col.addEventListener('dragleave', () => col.classList.remove('drag-over'))
+      col.addEventListener('drop', (e) => {
+        e.preventDefault()
+        col.classList.remove('drag-over')
+        const id = e.dataTransfer.getData('text/plain')
+        const entry = id ? findReqEntry(id) : null
+        if (!entry) return
+        const target = col.dataset.col
+        if (entry.req.status === target) return
+        entry.req.status = target
+        toast('需求「' + entry.req.title + '」已移动到「' + (REQ_STATUS[target] || {}).label + '」')
+        render()
+      })
+    })
+    const tplBtn = $('#notesTplBtn')
+    if (tplBtn) tplBtn.onclick = () => {
+      const v = state.versions.find((x) => x.id === state.versionId)
+      if (!v) return
+      v.notes = (v.notes || '').trim() ? (v.notes.trim() + '\n\n' + NOTES_TEMPLATE) : NOTES_TEMPLATE
+      toast('已插入上线注意事项模板')
+      render()
+    }
+  }
+
+  function openVersionModal(id) {
+    const v = id ? state.versions.find((x) => x.id === id) : null
+    let vstatus = v ? v.status : 'plan'
+    $('#modalRoot').innerHTML =
+      '<div class="modal-mask" id="modalMask"><div class="modal">' +
+      '<div class="modal-head"><h3>' + (v ? '编辑版本' : '新建版本') + '</h3><button id="modalX" style="border:none;background:transparent;font-size:14px;color:var(--text-faint);padding:4px 6px">✕</button></div>' +
+      '<div class="modal-body">' +
+      '<div class="form-row"><label>版本号</label><input id="vName" placeholder="如 v0.4.1" value="' + escapeHtml(v ? v.name : '') + '" /></div>' +
+      '<div class="form-row"><label>发布日期</label><input type="date" id="vDate" value="' + (v ? v.date : state.selected) + '" /></div>' +
+      '<div class="form-row"><label>负责人</label><input id="vOwner" placeholder="负责人" value="' + escapeHtml(v ? v.owner || '' : '我') + '" /></div>' +
+      '<div class="form-row"><label>状态</label><div class="prio-grp" id="vStatusG">' + Object.keys(VER_STATUS).map((k) => '<button type="button" data-s="' + k + '" class="' + (vstatus === k ? 'on' : '') + '">' + VER_STATUS[k].label + '</button>').join('') + '</div></div>' +
+      '<div class="form-row"><label>版本说明</label><textarea id="vDesc" placeholder="本次版本主要包含什么…">' + escapeHtml(v ? v.desc || '' : '') + '</textarea></div>' +
+      '</div><div class="modal-foot"><span class="spacer"></span><button class="btn" id="mCancel">取消</button><button class="btn-primary" id="mSave">' + (v ? '保存修改' : '创建版本') + '</button></div></div></div>'
+    $$('#vStatusG button').forEach((b) => {
+      b.onclick = () => {
+        vstatus = b.dataset.s
+        $$('#vStatusG button').forEach((x) => {
+          x.className = x === b ? 'on' : ''
+          x.style.cssText = x === b ? 'background:rgba(124,58,237,0.12);border-color:rgba(124,58,237,0.45);color:#6d28d9;font-weight:650' : ''
+        })
+      }
+    })
+    const mask = $('#modalMask')
+    mask.addEventListener('click', (e) => { if (e.target === mask) closeModal() })
+    $('#modalX').onclick = closeModal
+    $('#mCancel').onclick = closeModal
+    $('#mSave').onclick = () => {
+      const name = $('#vName').value.trim()
+      if (!name) { toast('请输入版本号'); return }
+      const date = $('#vDate').value
+      if (!date) { toast('请选择发布日期'); return }
+      const data = { name, date, owner: $('#vOwner').value.trim(), desc: $('#vDesc').value.trim(), status: vstatus }
+      if (v) {
+        Object.assign(v, data)
+        toast('版本已保存：' + name)
+      } else {
+        const nv = { id: genId('v'), ...data, requirements: [], notes: '' }
+        state.versions.push(nv)
+        state.versionId = nv.id
+        toast('已创建版本：' + name)
+      }
+      closeModal()
+      render()
+    }
+    setTimeout(() => { const i = $('#vName'); if (i) i.focus() }, 30)
+  }
+
+  function openReqModal(reqId, presetVersionId) {
+    const entry = reqId ? findReqEntry(reqId) : null
+    const r = entry ? entry.req : null
+    let rstatus = r ? r.status : 'todo'
+    let rprio = r ? r.prio : 'normal'
+    const verOpts = [{ id: 'backlog', label: '未关联版本（需求池）' }].concat(state.versions.map((v) => ({ id: v.id, label: v.name + ' · ' + v.date + '（' + ((VER_STATUS[v.status] || {}).label || '') + '）' })))
+    const curVerId = r ? (entry.version ? entry.version.id : 'backlog') : (presetVersionId || 'backlog')
+    $('#modalRoot').innerHTML =
+      '<div class="modal-mask" id="modalMask"><div class="modal">' +
+      '<div class="modal-head"><h3>' + (r ? '编辑需求' : '新建需求') + '</h3><button id="modalX" style="border:none;background:transparent;font-size:14px;color:var(--text-faint);padding:4px 6px">✕</button></div>' +
+      '<div class="modal-body">' +
+      '<div class="form-row"><label>需求标题</label><input id="rTitle" placeholder="如 日历待办视图" value="' + escapeHtml(r ? r.title : '') + '" /></div>' +
+      '<div class="form-row"><label>需求内容</label><textarea id="rContent" style="height:96px" placeholder="这个需求具体要做什么、验收标准…">' + escapeHtml(r ? r.content || '' : '') + '</textarea></div>' +
+      '<div class="form-row"><label>负责人</label><input id="rOwner" placeholder="负责人" value="' + escapeHtml(r ? r.owner || '' : '我') + '" /></div>' +
+      '<div class="form-row"><label>所属版本</label><select id="rVer">' + verOpts.map((o) => '<option value="' + o.id + '" ' + (o.id === curVerId ? 'selected' : '') + '>' + escapeHtml(o.label) + '</option>').join('') + '</select></div>' +
+      '<div class="form-row"><label>状态</label><div class="prio-grp" id="rStatusG">' + Object.keys(REQ_STATUS).map((k) => '<button type="button" data-s="' + k + '" class="' + (rstatus === k ? 'on' : '') + '">' + REQ_STATUS[k].label + '</button>').join('') + '</div></div>' +
+      '<div class="form-row"><label>优先级</label><div class="prio-grp" id="rPrioG">' + Object.keys(REQ_PRIO).map((k) => '<button type="button" data-p="' + k + '" class="' + (rprio === k ? 'on' : '') + '">' + REQ_PRIO[k] + '</button>').join('') + '</div></div>' +
+      '</div><div class="modal-foot"><span class="spacer"></span><button class="btn" id="mCancel">取消</button><button class="btn-primary" id="mSave">' + (r ? '保存修改' : '创建需求') + '</button></div></div></div>'
+    $$('#rStatusG button').forEach((b) => {
+      b.onclick = () => {
+        rstatus = b.dataset.s
+        $$('#rStatusG button').forEach((x) => {
+          x.className = x === b ? 'on' : ''
+          x.style.cssText = x === b ? 'background:rgba(124,58,237,0.12);border-color:rgba(124,58,237,0.45);color:#6d28d9;font-weight:650' : ''
+        })
+      }
+    })
+    $$('#rPrioG button').forEach((b) => {
+      b.onclick = () => {
+        rprio = b.dataset.p
+        $$('#rPrioG button').forEach((x) => x.classList.toggle('on', x === b))
+      }
+    })
+    const mask = $('#modalMask')
+    mask.addEventListener('click', (e) => { if (e.target === mask) closeModal() })
+    $('#modalX').onclick = closeModal
+    $('#mCancel').onclick = closeModal
+    $('#mSave').onclick = () => {
+      const title = $('#rTitle').value.trim()
+      if (!title) { toast('请输入需求标题'); return }
+      const targetVerId = $('#rVer').value
+      const targetVersion = state.versions.find((v) => v.id === targetVerId) || null
+      const targetContainer = targetVersion ? targetVersion.requirements : state.backlog
+      const data = { title, content: $('#rContent').value.trim(), owner: $('#rOwner').value.trim(), status: rstatus, prio: rprio }
+      if (r) {
+        const oldVersion = entry.version
+        const wasBacklog = !oldVersion
+        const sameContainer = (wasBacklog && !targetVersion) || (oldVersion && targetVersion && oldVersion.id === targetVersion.id)
+        if (!sameContainer) {
+          if (wasBacklog) state.backlog = state.backlog.filter((x) => x.id !== r.id)
+          else oldVersion.requirements = oldVersion.requirements.filter((x) => x.id !== r.id)
+          Object.assign(r, data)
+          targetContainer.push(r)
+          toast('需求已保存并移动到「' + (targetVersion ? targetVersion.name : '需求池') + '」')
+        } else {
+          Object.assign(r, data)
+          toast('需求已保存：' + title)
+        }
+      } else {
+        targetContainer.push({ id: genId('r'), ...data })
+        toast('已创建需求：' + title + (targetVersion ? '（' + targetVersion.name + '）' : '（需求池）'))
+      }
+      closeModal()
+      render()
+    }
+    setTimeout(() => { const i = $('#rTitle'); if (i) i.focus() }, 30)
+  }
+
+  function bindGlobal() {
+    onDoc('click', (e) => {
+      const verEl = e.target.closest('[data-ver]')
+      if (verEl) {
+        e.stopPropagation()
+        openVersion(verEl.dataset.ver)
+        return
+      }
+      const addEl = e.target.closest('[data-add]')
+      if (addEl) {
+        e.stopPropagation()
+        const ds = addEl.dataset.add
+        if (ds) state.selected = ds
+        openModal(null, ds || state.selected)
+        return
+      }
+      const chk = e.target.closest('[data-check]')
+      if (chk) {
+        e.stopPropagation()
+        toggleTodo(chk.dataset.check)
+        return
+      }
+      const ev = e.target.closest('[data-id]')
+      if (ev && !ev.classList.contains('week-col-head')) {
+        e.stopPropagation()
+        openModal(ev.dataset.id)
+        return
+      }
+      const dayEl = e.target.closest('[data-day]')
+      if (dayEl) {
+        selectDate(dayEl.dataset.day)
+        return
+      }
+      const mini = e.target.closest('.mini-day')
+      if (mini && mini.dataset.date) {
+        selectDate(mini.dataset.date)
+        return
+      }
+    })
+    // 月视图空白格双击新建
+    onDoc('dblclick', (e) => {
+      const cell = e.target.closest('.day-cell')
+      if (cell && cell.dataset.day && !e.target.closest('.ev')) {
+        state.selected = cell.dataset.day
+        openModal(null, cell.dataset.day)
+      }
+    })
+    $('#pageTabs').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-page]')
+      if (!b) return
+      state.page = b.dataset.page
+      render()
+    })
+    $('#viewSeg').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-view]')
+      if (!b) return
+      state.view = b.dataset.view
+      if (state.view === 'week' || state.view === 'day') {
+        // 以选中日期为基准
+        const d = parseYmd(state.selected)
+        state.cursor = new Date(d.getFullYear(), d.getMonth(), 1)
+      }
+      render()
+    })
+    $('#todayBtn').onclick = () => {
+      state.selected = state.today
+      const d = parseYmd(state.today)
+      state.cursor = new Date(d.getFullYear(), d.getMonth(), 1)
+      render()
+      toast('已回到今天')
+    }
+    $('#prevBtn').onclick = () => shift(-1)
+    $('#nextBtn').onclick = () => shift(1)
+    function shift(dir) {
+      if (state.view === 'month') {
+        state.cursor = new Date(state.cursor.getFullYear(), state.cursor.getMonth() + dir, 1)
+      } else if (state.view === 'week') {
+        const d = addDays(parseYmd(state.selected), dir * 7)
+        state.selected = ymd(d)
+        state.cursor = new Date(d.getFullYear(), d.getMonth(), 1)
+      } else {
+        const d = addDays(parseYmd(state.selected), dir)
+        state.selected = ymd(d)
+        state.cursor = new Date(d.getFullYear(), d.getMonth(), 1)
+      }
+      render()
+    }
+    $('#miniPrev').onclick = () => { state.cursor = new Date(state.cursor.getFullYear(), state.cursor.getMonth() - 1, 1); render() }
+    $('#miniNext').onclick = () => { state.cursor = new Date(state.cursor.getFullYear(), state.cursor.getMonth() + 1, 1); render() }
+    $('#searchInput').addEventListener('input', (e) => { state.search = e.target.value; render() })
+    $('#addBtn').onclick = () => openModal(null, state.selected)
+    $('#dayAdd').onclick = () => openModal(null, state.selected)
+    $('#quickAddBtn').onclick = quickAdd
+    $('#quickInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') quickAdd() })
+    $$('.side-item[data-filter]').forEach((b) => { b.onclick = () => { state.filter = b.dataset.filter; render() } })
+    // 分类 checkbox（用事件委托，因为每次 render 会重建）
+    onDoc('change', (e) => {
+      const cb = e.target.closest('input[data-cat]')
+      if (!cb) return
+      const k = cb.dataset.cat
+      if (cb.checked) state.activeCats.add(k); else state.activeCats.delete(k)
+      render()
+    })
+    onDoc('keydown', (e) => {
+      if (e.key === 'Escape') closeModal()
+    })
+  }
+
+  bindGlobal()
+  ;(async () => {
+    try {
+      const res = await api.get('/api/plan')
+      if (res && Array.isArray(res.todos)) state.todos = res.todos
+      if (res && Array.isArray(res.versions)) state.versions = res.versions
+      if (res && Array.isArray(res.backlog)) state.backlog = res.backlog
+      if (state.versionId !== 'all' && state.versionId !== 'backlog' && !state.versions.some((v) => v.id === state.versionId)) {
+        state.versionId = state.versions.length ? state.versions[0].id : 'all'
+      }
+      state.reqSearch = ''
+      state.reqPrioFilter = 'all'
+    } catch (e) {
+      toastApp('加载日历/版本数据失败：' + ((e && e.message) || e), 'error', 4000)
+    }
+    state.loaded = true
+    render()
+  })()
+
+  return {
+    applyTheme: applyNotesVdTheme,
+    destroy() {
+      destroyNotesVditor()
+      for (const [t, f, o] of docListeners) document.removeEventListener(t, f, o)
+      docListeners.length = 0
+      if (persistTimer) clearTimeout(persistTimer)
+      if (state.loaded) saveNow()
+    }
+  }
+}
+
+let instance = null
+onMounted(() => { instance = initCalendarPage() })
+watch(() => settings.theme, () => { if (instance) instance.applyTheme() })
+onBeforeUnmount(() => { if (instance) { instance.destroy(); instance = null } })
+</script>
+
+<template>
+  <div class="page active cal-page">
+
+        <div class="view-tabs" id="pageTabs">
+          <button data-page="todo" class="on">📅 日历待办</button>
+          <button data-page="vr">🏷 版本与需求</button>
+        </div>
+
+        <div id="todoView" class="view-pane">
+        <div class="cal-head">
+          <div class="cal-title">
+            <h1>日历待办</h1>
+            <span class="sub">按日期记录待办、运维事项与提醒 · 点击日期查看/添加</span>
+          </div>
+          <div class="spacer"></div>
+          <div class="seg" id="viewSeg">
+            <button data-view="month" class="on">月</button>
+            <button data-view="week">周</button>
+            <button data-view="day">日</button>
+          </div>
+          <button class="today-btn" id="todayBtn">今天</button>
+          <button class="nav-btn" id="prevBtn" title="上一页">‹</button>
+          <div class="month-label" id="monthLabel">2026年12月</div>
+          <button class="nav-btn" id="nextBtn" title="下一页">›</button>
+          <input class="search-box" id="searchInput" placeholder="搜索待办标题 / 备注…" />
+          <button class="btn-primary" id="addBtn">＋ 新建待办</button>
+        </div>
+
+        <div class="cal-layout">
+          <!-- left sidebar -->
+          <aside class="cal-side">
+            <div class="card mini-card">
+              <div class="mini-head">
+                <div class="mini-title" id="miniTitle">2026年12月</div>
+                <div class="mini-nav">
+                  <button id="miniPrev" title="上个月">‹</button>
+                  <button id="miniNext" title="下个月">›</button>
+                </div>
+              </div>
+              <div class="mini-grid" id="miniGrid"></div>
+            </div>
+
+            <div class="card side-card">
+              <div class="side-h">快速筛选</div>
+              <button class="side-item active" data-filter="all"><span class="si-ico">▤</span>全部待办<span class="si-count" id="cntAll">0</span></button>
+              <button class="side-item" data-filter="today"><span class="si-ico">☀</span>今天<span class="si-count" id="cntToday">0</span></button>
+              <button class="side-item" data-filter="week"><span class="si-ico">▦</span>本周<span class="si-count" id="cntWeek">0</span></button>
+              <button class="side-item" data-filter="important"><span class="si-ico">!</span>重要 / 紧急<span class="si-count" id="cntImportant">0</span></button>
+              <button class="side-item" data-filter="done"><span class="si-ico">✓</span>已完成<span class="si-count" id="cntDone">0</span></button>
+            </div>
+
+            <div class="card side-card">
+              <div class="side-h">分类</div>
+              <div id="catList"></div>
+            </div>
+
+            <div class="side-tip">
+              <b>原型说明</b>：这是可点击的交互原型 —— 切换月/周/日视图、点击日期、勾选待办、双击空白格或点击 hover 出现的 ＋ 新建待办、点击待办查看/编辑详情。
+            </div>
+          </aside>
+
+          <!-- main calendar -->
+          <section class="cal-main">
+            <div class="card cal-card">
+              <div class="wd-row" id="wdRow">
+                <div class="wd-cell">周一</div><div class="wd-cell">周二</div><div class="wd-cell">周三</div><div class="wd-cell">周四</div><div class="wd-cell">周五</div><div class="wd-cell weekend">周六</div><div class="wd-cell weekend">周日</div>
+              </div>
+              <div id="calBody" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>
+            </div>
+          </section>
+
+          <!-- right day panel -->
+          <aside class="card day-panel">
+            <div class="dp-head">
+              <div>
+                <div class="dp-date" id="dayTitle">12月28日</div>
+                <div class="dp-sub" id="daySub">周一 · 今天</div>
+              </div>
+              <button class="dp-add" id="dayAdd" title="在当天新建待办">＋</button>
+            </div>
+            <div class="dp-ver" id="dayVersion" hidden></div>
+            <div class="dp-progress">
+              <div class="dp-bar"><i id="dpBar" style="width:0%"></i></div>
+              <div class="dp-progress-text"><span id="dpProgressText">未完成 0 项</span><span id="dpDoneText">0 / 0</span></div>
+            </div>
+            <div class="dp-list" id="dayList"></div>
+            <div class="dp-quick">
+              <input id="quickInput" placeholder="添加待办，回车保存" />
+              <button id="quickAddBtn">添加</button>
+            </div>
+          </aside>
+        </div>
+        </div><!-- /todoView -->
+
+        <div id="versionView" class="view-pane" hidden></div>
+  
+    <div id="modalRoot"></div>
+  </div>
+</template>

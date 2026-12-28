@@ -1,44 +1,15 @@
 <script setup>
-import { ref, reactive, computed, onMounted, watch, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, onMounted, watch, onBeforeUnmount, nextTick } from 'vue'
 import { api } from '../api.js'
 import { store, openModal, openCtx, closeCtx } from '../store.js'
 import { toast, copyText, fmtTime, askText, askConfirm } from '../ui.js'
 import PanelResizer from './PanelResizer.vue'
 import { usePanelWidth } from '../resize.js'
+import { settings, resolveTheme } from '../settings.js'
+import Vditor from 'vditor'
+import 'vditor/dist/index.css'
 
 const notesW = usePanelWidth('notes-side', 252, 200, 480)
-const mdWrapRef = ref(null)
-const mdRatio = ref((() => {
-  const v = Number(localStorage.getItem('ops_md_ratio') || 0.5)
-  return v >= 0.2 && v <= 0.8 ? v : 0.5
-})())
-let mdDragging = false
-function mdDown(e) {
-  if (e.button !== 0) return
-  e.preventDefault()
-  mdDragging = true
-  document.body.classList.add('panel-resizing')
-  window.addEventListener('mousemove', mdMove)
-  window.addEventListener('mouseup', mdUp)
-}
-function mdMove(e) {
-  if (!mdDragging || !mdWrapRef.value) return
-  const r = mdWrapRef.value.getBoundingClientRect()
-  const ratio = Math.min(0.8, Math.max(0.2, (e.clientX - r.left) / r.width))
-  mdRatio.value = Math.round(ratio * 100) / 100
-}
-function mdUp() {
-  if (!mdDragging) return
-  mdDragging = false
-  document.body.classList.remove('panel-resizing')
-  window.removeEventListener('mousemove', mdMove)
-  window.removeEventListener('mouseup', mdUp)
-  try { localStorage.setItem('ops_md_ratio', String(mdRatio.value)) } catch (e) { /* ignore */ }
-}
-function mdReset() {
-  mdRatio.value = 0.5
-  try { localStorage.setItem('ops_md_ratio', '0.5') } catch (e) { /* ignore */ }
-}
 const tree = ref([])
 const loading = ref(false)
 const selCell = ref('A1')
@@ -181,8 +152,12 @@ function insertImage() {
   const n = selected.value
   if (!n) return
   if (n.type === 'markdown') {
-    n.content = (n.content || '') + '\n![图片](https://example.com/demo.png)\n'
-    scheduleSave(n)
+    if (vditor) {
+      vditor.insertValue('\n![图片](https://example.com/demo.png)\n')
+    } else {
+      n.content = (n.content || '') + '\n![图片](https://example.com/demo.png)\n'
+      scheduleSave(n)
+    }
     toast('已插入图片占位', 'success')
   } else {
     toast('仅 Markdown 笔记支持插入图片')
@@ -269,44 +244,75 @@ async function deleteNote(n) {
   }
 }
 
-// ---------- markdown ----------
-function escHtml(s) {
-  return String(s == null ? '' : s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]))
-}
-function inlineMd(s) {
-  return s
-    .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '<span class="md-img">🖼 $1</span>')
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<span class="md-link">$1</span>')
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/`([^`]+)`/g, '<code class="md-ic">$1</code>')
-}
-function mdToHtml(md) {
-  const lines = String(md || '').split('\n')
-  let html = ''
-  let inCode = false
-  for (const raw of lines) {
-    const line = escHtml(raw)
-    if (line.trim().startsWith('```')) {
-      if (inCode) { html += '</code></pre>'; inCode = false } else { html += '<pre class="md-code"><code>'; inCode = true }
-      continue
-    }
-    if (inCode) { html += line + '\n'; continue }
-    if (/^### /.test(line)) html += '<h3>' + inlineMd(line.slice(4)) + '</h3>'
-    else if (/^## /.test(line)) html += '<h2>' + inlineMd(line.slice(3)) + '</h2>'
-    else if (/^# /.test(line)) html += '<h1>' + inlineMd(line.slice(2)) + '</h1>'
-    else if (/^\s*[-*] /.test(line)) html += '<div class="md-li">• ' + inlineMd(line.replace(/^\s*[-*] /, '')) + '</div>'
-    else if (line.trim() === '') html += '<div class="md-p"></div>'
-    else html += '<div class="md-p">' + inlineMd(line) + '</div>'
-  }
-  if (inCode) html += '</code></pre>'
-  return html
+// ---------- markdown：Vditor 即时渲染（IR 模式，Typora 风格所见即所得） ----------
+const vdRef = ref(null)
+let vditor = null
+let vditing = false
+
+function applyVdTheme() {
+  if (!vditor) return
+  try {
+    const dark = resolveTheme() === 'dark'
+    vditor.setTheme(dark ? 'dark' : 'classic', dark ? 'dark' : 'light', dark ? 'native' : 'github')
+  } catch (e) { /* ignore */ }
 }
 
-const mdPreviewHtml = computed(() => {
+function destroyVditor() {
+  if (!vditor) return
+  try { vditor.destroy() } catch (e) { /* ignore */ }
+  vditor = null
+}
+
+function initVditor() {
   const n = selected.value
-  if (!n) return ''
-  return n.content ? mdToHtml(n.content) : '<div class="md-ph">支持 Markdown，可以写标题、列表、代码，也可以插入图片。</div>'
-})
+  if (!n || n.type !== 'markdown' || !vdRef.value) {
+    destroyVditor()
+    return
+  }
+  destroyVditor()
+  vditing = true
+  try {
+    vditor = new Vditor(vdRef.value, {
+      mode: 'ir',
+      cdn: '/vditor',
+      value: n.content || '',
+      height: '100%',
+      minHeight: 240,
+      placeholder: '支持 Markdown，可以写标题、列表、代码，也可以插入图片…（即时渲染，边写边看）',
+      cache: { enable: false },
+      icon: 'ant',
+      toolbar: ['headings', 'bold', 'italic', 'strike', '|', 'list', 'ordered-list', 'check', 'outdent', 'indent', '|', 'quote', 'line', 'code', 'inline-code', 'link', 'table', '|', 'undo', 'redo'],
+      toolbarConfig: { pin: true },
+      outline: { enable: false },
+      preview: { delay: 100, hljs: { style: 'github', lineNumber: false } },
+      input: (value) => {
+        if (!vditing && selected.value && selected.value.type === 'markdown' && selected.value.id === n.id) {
+          if (selected.value.content !== value) {
+            selected.value.content = value
+            scheduleSave(selected.value)
+          }
+        }
+      },
+      after: () => {
+        vditing = false
+        applyVdTheme()
+      }
+    })
+  } catch (e) {
+    vditor = null
+    toast('Markdown 编辑器初始化失败：' + ((e && e.message) || e), 'error', 4000)
+  }
+}
+
+watch(
+  () => [store.noteId, selected.value && selected.value.type],
+  async () => {
+    await nextTick()
+    initVditor()
+  },
+  { immediate: true }
+)
+watch(() => settings.theme, () => applyVdTheme())
 
 // ---------- sheet ----------
 function cellVal(ref) {
@@ -337,7 +343,7 @@ watch(() => store.notesVersion, async () => {
 watch(() => store.noteId, () => { selCell.value = 'A1' })
 onBeforeUnmount(() => {
   for (const t of saveTimers.values()) clearTimeout(t)
-  if (mdDragging) mdUp()
+  destroyVditor()
 })
 </script>
 
@@ -387,10 +393,8 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div v-if="selected.type === 'markdown'" ref="mdWrapRef" class="md-wrap">
-        <textarea v-model="selected.content" class="md-edit" :style="{ width: (mdRatio * 100) + '%', flex: '0 0 auto' }" spellcheck="false" placeholder="支持 Markdown，可以写标题、列表、代码，也可以插入图片。" @input="scheduleSave(selected)"></textarea>
-        <div class="md-splitter" title="拖动调整编辑/预览宽度，双击恢复 1:1" @mousedown="mdDown" @dblclick="mdReset"></div>
-        <div class="md-preview" v-html="mdPreviewHtml"></div>
+      <div v-if="selected.type === 'markdown'" class="md-wrap md-wysiwyg">
+        <div ref="vdRef" class="md-vditor"></div>
       </div>
 
       <textarea v-else-if="selected.type === 'doc'" v-model="selected.content" class="doc-edit" spellcheck="false" placeholder="开始输入内容…" @input="scheduleSave(selected)"></textarea>

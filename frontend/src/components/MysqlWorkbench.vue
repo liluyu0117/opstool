@@ -2606,7 +2606,9 @@ async function runQuery(overrideSql = null) {
   try {
     const res = await api.post('/api/mysql/query', { connId: q.connId || connId, database: q.db || '', sql: text })
     q.result = res
-    q.message = (overrideSql != null ? '已执行选中的 SQL' : '执行成功') + '，耗时 ' + res.elapsedMs + ' ms'
+    q.explainJson = null
+    q.explainRows = null
+    q.message = (overrideSql != null ? '已执行选中的 SQL' : '执行成功') + (res.statementCount > 1 ? '（共执行 ' + res.statementCount + ' 条语句）' : '') + '，耗时 ' + res.elapsedMs + ' ms'
     q.resultTab = 'result'
     q.selCell = { r: 0, c: 0 }
     pushHistory({
@@ -2726,24 +2728,51 @@ async function explainQuery(overrideSql = null) {
     return
   }
   let text = stripLeadingSqlComments(stmts[0])
-  if (!/^explain\b/i.test(text)) text = 'EXPLAIN ' + text
+  if (/^explain\b/i.test(text)) text = text.replace(/^explain\b/i, '').trim()
+  if (!text) {
+    toast('请先输入要解释的 SQL', 'error')
+    return
+  }
   q.explaining = true
   q.error = ''
   try {
-    const res = await api.post('/api/mysql/query', { connId: q.connId || connId, database: q.db || '', sql: text })
-    if (res.kind === 'rows') {
-      q.result = res
-      q.selCell = { r: 0, c: 0 }
-      q.message = '执行计划 · 耗时 ' + res.elapsedMs + ' ms'
-      q.resultTab = 'result'
-      toast('已生成执行计划' + (overrideSql != null ? '（选中的 SQL）' : ''), 'success')
-    } else {
-      q.result = null
-      q.message = 'EXPLAIN 执行成功，影响 ' + res.updateCount + ' 行，耗时 ' + res.elapsedMs + ' ms'
-      q.resultTab = 'message'
+    // 优先 EXPLAIN FORMAT=JSON，前端渲染为可读树
+    let jsonObj = null
+    let res = null
+    try {
+      const jsonRes = await api.post('/api/mysql/query', { connId: q.connId || connId, database: q.db || '', sql: 'EXPLAIN FORMAT=JSON ' + text })
+      if (jsonRes.kind === 'rows' && jsonRes.rows && jsonRes.rows.length && (jsonRes.rows[0] || []).length) {
+        const raw = jsonRes.rows[0][0]
+        jsonObj = typeof raw === 'string' ? JSON.parse(raw) : raw
+        res = jsonRes
+      }
+    } catch (e) {
+      jsonObj = null
     }
+    if (!jsonObj) {
+      const plain = await api.post('/api/mysql/query', { connId: q.connId || connId, database: q.db || '', sql: 'EXPLAIN ' + text })
+      if (plain.kind === 'rows') {
+        res = plain
+      } else {
+        q.result = null
+        q.message = 'EXPLAIN 执行成功，影响 ' + plain.updateCount + ' 行，耗时 ' + plain.elapsedMs + ' ms'
+        q.resultTab = 'message'
+        q.explainJson = null
+        q.explainRows = null
+        return
+      }
+    }
+    q.result = res
+    q.selCell = { r: 0, c: 0 }
+    q.explainJson = jsonObj
+    q.explainRows = jsonObj ? null : { columns: res.columns || [], rows: res.rows || [] }
+    q.message = '执行计划 · 耗时 ' + res.elapsedMs + ' ms'
+    q.resultTab = 'explain'
+    toast('已生成执行计划' + (overrideSql != null ? '（选中的 SQL）' : ''), 'success')
   } catch (e) {
     q.result = null
+    q.explainJson = null
+    q.explainRows = null
     q.error = e.message
     q.message = e.message
     q.resultTab = 'message'
@@ -2751,6 +2780,45 @@ async function explainQuery(overrideSql = null) {
   } finally {
     q.explaining = false
   }
+}
+
+function explainTreeText(obj) {
+  const lines = []
+  const walk = (v, depth, label) => {
+    const pad = '  '.repeat(depth)
+    if (v === null || v === undefined) {
+      lines.push(pad + (label ? label + ': NULL' : 'NULL'))
+      return
+    }
+    if (typeof v !== 'object') {
+      lines.push(pad + (label ? label + ': ' : '') + String(v))
+      return
+    }
+    if (Array.isArray(v)) {
+      v.forEach((item, i) => {
+        const lb = label ? label + '[' + i + ']' : '[' + i + ']'
+        if (item && typeof item === 'object') {
+          lines.push(pad + lb)
+          walk(item, depth + 1, '')
+        } else {
+          lines.push(pad + lb + ': ' + String(item))
+        }
+      })
+      return
+    }
+    if (label) lines.push(pad + label + (v.select_id != null ? '  #select_id=' + v.select_id : ''))
+    const childPad = '  '.repeat(depth + (label ? 1 : 0))
+    for (const [k, val] of Object.entries(v)) {
+      if (val && typeof val === 'object') {
+        lines.push(childPad + k)
+        walk(val, depth + (label ? 2 : 1), '')
+      } else {
+        lines.push(childPad + k + ': ' + (val === null ? 'NULL' : String(val)))
+      }
+    }
+  }
+  walk(obj, 0, '')
+  return lines.join('\n')
 }
 
 function formatSqlText(sql) {
@@ -3177,6 +3245,7 @@ onBeforeUnmount(() => {
               <button class="sub-tab" :class="{ active: activeQuery.resultTab === 'message' }" @click="activeQuery.resultTab = 'message'">消息</button>
               <button class="sub-tab" :class="{ active: activeQuery.resultTab === 'summary' }" @click="activeQuery.resultTab = 'summary'">摘要</button>
               <button class="sub-tab" :class="{ active: activeQuery.resultTab === 'result' }" @click="activeQuery.resultTab = 'result'">结果 1</button>
+              <button v-if="activeQuery.explainJson || activeQuery.explainRows" class="sub-tab" :class="{ active: activeQuery.resultTab === 'explain' }" @click="activeQuery.resultTab = 'explain'">执行计划</button>
               <span class="flex1"></span>
               <span class="result-db">数据库：{{ activeQuery.db || '未指定' }} · {{ readOnly ? '只读已开启' : '可写' }}</span>
             </div>
@@ -3186,6 +3255,27 @@ onBeforeUnmount(() => {
             </template>
             <template v-else-if="activeQuery.resultTab === 'summary'">
               <div class="msg-box">{{ summaryText }}</div>
+            </template>
+            <template v-else-if="activeQuery.resultTab === 'explain'">
+              <div v-if="activeQuery.explainJson" class="explain-wrap">
+                <div class="explain-head">执行计划（EXPLAIN FORMAT=JSON） <span class="hint">· {{ activeQuery.message }}</span></div>
+                <pre class="explain-tree mono">{{ explainTreeText(activeQuery.explainJson) }}</pre>
+              </div>
+              <div v-else-if="activeQuery.explainRows" class="explain-wrap">
+                <div class="explain-head">执行计划（EXPLAIN）</div>
+                <div class="grid-scroll">
+                  <table class="data-table">
+                    <thead><tr><th class="row-idx">#</th><th v-for="(c, i) in activeQuery.explainRows.columns" :key="i">{{ c.label || c.name || c }}</th></tr></thead>
+                    <tbody>
+                      <tr v-for="(row, ri) in activeQuery.explainRows.rows" :key="ri">
+                        <td class="row-idx">{{ ri + 1 }}</td>
+                        <td v-for="(v, ci) in row" :key="ci" class="cell">{{ v === null || v === undefined ? 'NULL' : v }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <div v-else class="result-empty">还没有执行计划，请点击「解释 SQL」</div>
             </template>
             <template v-else>
               <div v-if="!activeQuery.result" class="result-empty">按 F5 或点击「运行」执行 SQL，结果会显示在这里</div>

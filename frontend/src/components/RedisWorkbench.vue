@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { api } from '../api.js'
 import { openModal, openCtx } from '../store.js'
 import { toast, fmtTtl, askConfirm, askText, copyText } from '../ui.js'
@@ -387,7 +387,20 @@ async function runCli() {
   }
 }
 
+const REDIS_CMDS = ['GET', 'SET', 'DEL', 'KEYS', 'SCAN', 'TYPE', 'TTL', 'PTTL', 'EXPIRE', 'HGETALL', 'HGET', 'HSET', 'HDEL', 'HLEN', 'LPUSH', 'RPUSH', 'LRANGE', 'LPOP', 'RPOP', 'LLEN', 'SADD', 'SMEMBERS', 'SREM', 'SCARD', 'ZADD', 'ZRANGE', 'ZCARD', 'ZREM', 'XADD', 'XRANGE', 'XLEN', 'INFO', 'DBSIZE', 'PING', 'SELECT', 'MEMORY', 'SLOWLOG', 'CLUSTER', 'COMMAND', 'FLUSHDB', 'RENAME', 'INCR', 'DECR', 'MGET', 'MSET', 'EXISTS']
 function cliHistoryKey(e) {
+  if (e.key === 'Tab') {
+    const v = String(cliInput.value || '')
+    const m = /^(\S*)$/.exec(v)
+    if (m) {
+      e.preventDefault()
+      const prefix = m[1].toUpperCase()
+      const hit = REDIS_CMDS.filter((c) => c.startsWith(prefix))
+      if (hit.length) cliInput.value = hit[0] + ' '
+      else if (prefix) toast('没有匹配的命令：' + prefix, 'info', 1500)
+    }
+    return
+  }
   if (e.key === 'ArrowUp') {
     if (!cliHist.value.length) return
     e.preventDefault()
@@ -765,6 +778,98 @@ async function init() {
   }
 }
 
+/* ---------- 诊断：大 key / 慢查询 / 集群节点 / 批量删除 ---------- */
+const diag = reactive({ open: false, tab: 'bigkeys', loading: false, error: '', bigkeys: [], scanned: 0, slowlog: [], nodesText: '', infoText: '', cluster: false, keysText: '', deleting: false })
+function openDiag(tab) {
+  diag.open = true
+  diag.tab = tab || 'bigkeys'
+  diag.error = ''
+  loadDiag()
+}
+function loadDiag() {
+  if (diag.tab === 'bigkeys') loadBigKeys()
+  else if (diag.tab === 'slowlog') loadSlowlog()
+  else if (diag.tab === 'cluster') loadCluster()
+}
+async function loadBigKeys() {
+  diag.loading = true
+  diag.error = ''
+  try {
+    const res = await api.get('/api/redis/bigkeys?connId=' + encodeURIComponent(connId.value) + '&db=' + dbIndex.value + '&count=20')
+    if (res && res.ok) {
+      diag.bigkeys = res.items || []
+      diag.scanned = res.scanned || 0
+    } else {
+      diag.bigkeys = []
+      diag.error = (res && res.error) || '大 key 扫描失败'
+    }
+  } catch (e) {
+    diag.error = e.message || '大 key 扫描失败'
+  } finally {
+    diag.loading = false
+  }
+}
+async function loadSlowlog() {
+  diag.loading = true
+  diag.error = ''
+  try {
+    const res = await api.get('/api/redis/slowlog?connId=' + encodeURIComponent(connId.value) + '&count=30')
+    if (res && res.ok) diag.slowlog = Array.isArray(res.items) ? res.items : []
+    else diag.error = (res && res.error) || '读取慢查询失败'
+  } catch (e) {
+    diag.error = e.message || '读取慢查询失败'
+  } finally {
+    diag.loading = false
+  }
+}
+async function loadCluster() {
+  diag.loading = true
+  diag.error = ''
+  try {
+    const res = await api.get('/api/redis/cluster?connId=' + encodeURIComponent(connId.value))
+    diag.cluster = !!(res && res.cluster)
+    diag.nodesText = (res && res.nodes != null) ? String(res.nodes) : ''
+    diag.infoText = (res && res.info != null) ? String(res.info) : ''
+    if (res && !res.ok) diag.error = res.error || '读取集群信息失败'
+  } catch (e) {
+    diag.error = e.message || '读取集群信息失败'
+  } finally {
+    diag.loading = false
+  }
+}
+async function runBatchDelete() {
+  if (diag.deleting) return
+  const keys = String(diag.keysText || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+  if (!keys.length) {
+    toast('请输入要删除的 key（每行一个）', 'info')
+    return
+  }
+  if (!(await askConfirm(`确定在当前数据库批量删除 ${keys.length} 个 key 吗？此操作不可恢复。`, '批量删除 Key'))) return
+  diag.deleting = true
+  try {
+    const res = await api.post('/api/redis/batch-delete', { connId: connId.value, keys, db: dbIndex.value })
+    const failed = (res && res.failed) || []
+    toast(`已删除 ${(res && res.deleted) || 0} 个 key` + (failed.length ? `，失败 ${failed.length} 个` : ''), failed.length ? 'error' : 'success', 4000)
+    if ((res && res.deleted) || 0) diag.keysText = ''
+    scan(true)
+  } catch (e) {
+    toast(e.message || '批量删除失败', 'error', 4000)
+  } finally {
+    diag.deleting = false
+  }
+}
+function bytesText(b) {
+  const n = Number(b || 0)
+  if (!Number.isFinite(n) || n < 0) return '—'
+  if (n < 1024) return n + ' B'
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB'
+  return (n / 1024 / 1024).toFixed(2) + ' MB'
+}
+function slowlogTime(ts) {
+  if (!ts) return '-'
+  try { return new Date(Number(ts) * 1000).toLocaleString() } catch (e) { return String(ts) }
+}
+
 onMounted(() => {
   init()
   ttlTimer = setInterval(() => {
@@ -799,6 +904,7 @@ watch(() => props.conn.id, () => {
     </div>
     <div class="wb-top-right">
       <button class="btn btn-sm icon-only" title="刷新" @click="loadInfo(); scan(true)"><Icon name="refresh" /></button>
+      <button class="btn btn-sm" title="大 key 扫描 / 慢查询 / 集群节点 / 批量删除" @click="openDiag('bigkeys')">诊断</button>
       <button class="btn btn-sm" @click="openModal({ type: 'share', connId: conn.id })">分享</button>
       <button class="btn btn-sm" @click="emit('disconnect')">断开</button>
     </div>
@@ -1203,6 +1309,69 @@ watch(() => props.conn.id, () => {
   </div>
 
   <!-- 新建 Key -->
+  <div v-if="diag.open" class="modal-mask" @click.self="diag.open = false">
+    <div class="modal" style="width: 700px">
+      <div class="modal-head">
+        <h3>Redis 诊断 <span class="hint" style="font-weight: 400; font-size: 12px">· db{{ dbIndex }}{{ isCluster ? ' · 集群' : '' }}</span></h3>
+        <button class="btn btn-ghost btn-sm" @click="diag.open = false">✕</button>
+      </div>
+      <div class="modal-body" style="gap: 10px">
+        <div class="rd-diag-tabs">
+          <button class="sub-tab" :class="{ active: diag.tab === 'bigkeys' }" @click="diag.tab = 'bigkeys'; loadDiag()">大 Key 扫描</button>
+          <button class="sub-tab" :class="{ active: diag.tab === 'slowlog' }" @click="diag.tab = 'slowlog'; loadDiag()">慢查询</button>
+          <button class="sub-tab" :class="{ active: diag.tab === 'cluster' }" @click="diag.tab = 'cluster'; loadDiag()">集群节点</button>
+          <button class="sub-tab" :class="{ active: diag.tab === 'batchdel' }" @click="diag.tab = 'batchdel'">批量删除</button>
+          <span class="flex1"></span>
+          <button v-if="diag.tab !== 'batchdel'" class="btn btn-sm" :disabled="diag.loading" @click="loadDiag">{{ diag.loading ? '加载中…' : '刷新' }}</button>
+        </div>
+        <div v-if="diag.error" class="err-banner">{{ diag.error }}</div>
+        <template v-if="diag.tab === 'bigkeys'">
+          <div class="hint">扫描最多 2000 个 key，按 MEMORY USAGE 占用从大到小显示 Top 20（共扫描 {{ diag.scanned }} 个）。</div>
+          <div v-if="!diag.bigkeys.length && !diag.loading" class="lp-empty">暂无数据</div>
+          <div v-else class="rd-diag-list">
+            <div v-for="(it, i) in diag.bigkeys" :key="it.key" class="rd-diag-row">
+              <span class="rd-diag-idx">{{ i + 1 }}</span>
+              <span class="badge badge-gray">{{ it.type || '?' }}</span>
+              <span class="mono rd-diag-key" :title="it.key">{{ it.key }}</span>
+              <span class="mono rd-diag-size">{{ bytesText(it.bytes) }}</span>
+              <button class="btn btn-ghost btn-sm" @click="copyText(it.key, 'Key')">复制</button>
+            </div>
+          </div>
+        </template>
+        <template v-else-if="diag.tab === 'slowlog'">
+          <div class="hint">Redis SLOWLOG（默认只记录超过 slowlog-log-slower-than 的命令，可在命令行执行 CONFIG SET slowlog-log-slower-than 0 调整）。</div>
+          <div v-if="!diag.slowlog.length && !diag.loading" class="lp-empty">暂无慢查询记录</div>
+          <div v-else class="rd-diag-list">
+            <div v-for="(s, i) in diag.slowlog" :key="i" class="rd-diag-slow">
+              <div class="rd-diag-slow-top">
+                <span class="mono">#{{ Array.isArray(s) ? s[0] : i }}</span>
+                <span class="hint">{{ Array.isArray(s) ? slowlogTime(s[1]) : '' }}</span>
+                <span class="hint">耗时 {{ Array.isArray(s) ? (Number(s[2]) / 1000).toFixed(2) + ' ms' : '' }}</span>
+              </div>
+              <pre class="rd-diag-cmd mono">{{ Array.isArray(s) ? (Array.isArray(s[3]) ? s[3].join(' ') : String(s[3] || '')) : JSON.stringify(s) }}</pre>
+            </div>
+          </div>
+        </template>
+        <template v-else-if="diag.tab === 'cluster'">
+          <div class="hint">执行 CLUSTER NODES / CLUSTER INFO 查看集群节点与槽位状态{{ diag.cluster ? '' : '（当前连接不是集群模式，可能返回错误）' }}。</div>
+          <pre class="rd-diag-pre mono">{{ diag.infoText || '（无 CLUSTER INFO 输出）' }}</pre>
+          <pre class="rd-diag-pre mono">{{ diag.nodesText || '（无 CLUSTER NODES 输出）' }}</pre>
+        </template>
+        <template v-else>
+          <div class="hint">输入要删除的 key（每行一个），将在当前数据库 db{{ dbIndex }} 中逐个删除；不可恢复。</div>
+          <textarea v-model="diag.keysText" class="tool-textarea mono" style="height: 150px !important; flex: none !important" spellcheck="false" placeholder="user:1001&#10;cache:home:feed"></textarea>
+          <div class="sync-actions">
+            <button class="btn btn-danger btn-sm" :disabled="diag.deleting" @click="runBatchDelete">{{ diag.deleting ? '删除中…' : '批量删除' }}</button>
+            <span class="hint">当前输入 {{ (diag.keysText || '').split(/\r?\n/).filter((s) => s.trim()).length }} 个 key</span>
+          </div>
+        </template>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-primary" @click="diag.open = false">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <div v-if="newKey" class="modal-mask" @click.self="newKey = null">
     <div class="modal" style="width: 460px">
       <div class="modal-head">

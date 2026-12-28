@@ -1,13 +1,17 @@
 <script setup>
-import { computed, onMounted, onBeforeUnmount, ref, nextTick, watch } from 'vue'
-import { store, go, closeModal, closeCtx, handleCtxItem, loadConnections, openModal, ctxMenuHeight } from './store.js'
+import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, nextTick, watch } from 'vue'
+import { store, go, closeModal, closeCtx, handleCtxItem, loadConnections, openModal, ctxMenuHeight, openCtx } from './store.js'
 import { ui, toast, answerAsk } from './ui.js'
-import HomeView from './views/HomeView.vue'
-import DevView from './views/DevView.vue'
-import OpsView from './views/OpsView.vue'
-import TestView from './views/TestView.vue'
-import ToolsView from './views/ToolsView.vue'
-import SettingsView from './views/SettingsView.vue'
+import { applyTheme, settings, updateSettings } from './settings.js'
+
+// 页面按需懒加载，减小首屏体积
+const HomeView = defineAsyncComponent(() => import('./views/HomeView.vue'))
+const DevView = defineAsyncComponent(() => import('./views/DevView.vue'))
+const OpsView = defineAsyncComponent(() => import('./views/OpsView.vue'))
+const TestView = defineAsyncComponent(() => import('./views/TestView.vue'))
+const ToolsView = defineAsyncComponent(() => import('./views/ToolsView.vue'))
+const CalendarView = defineAsyncComponent(() => import('./views/CalendarView.vue'))
+const SettingsView = defineAsyncComponent(() => import('./views/SettingsView.vue'))
 import NewConnWizard from './components/NewConnWizard.vue'
 import ConnEditModal from './components/ConnEditModal.vue'
 import ShareModal from './components/ShareModal.vue'
@@ -15,7 +19,7 @@ import ShareCenterModal from './components/ShareCenterModal.vue'
 import DockerModal from './components/DockerModal.vue'
 import NoteModal from './components/NoteModal.vue'
 
-const views = { home: HomeView, dev: DevView, ops: OpsView, test: TestView, tools: ToolsView, settings: SettingsView }
+const views = { home: HomeView, dev: DevView, ops: OpsView, test: TestView, tools: ToolsView, calendar: CalendarView, settings: SettingsView }
 const currentView = computed(() => views[store.page] || HomeView)
 const navs = [
   { key: 'home', label: '首页' },
@@ -23,6 +27,7 @@ const navs = [
   { key: 'ops', label: '运维' },
   { key: 'test', label: '测试' },
   { key: 'tools', label: '工具箱' },
+  { key: 'calendar', label: '日历' },
   { key: 'settings', label: '设置' }
 ]
 
@@ -34,6 +39,29 @@ const ctxStyle = computed(() => {
   return { left: x + 'px', top: y + 'px' }
 })
 const ctxSubSide = computed(() => (store.ctx && store.ctx.x > window.innerWidth - 470 ? 'left' : 'right'))
+
+const THEME_META = {
+  light: { label: '浅色', icon: '☀' },
+  dark: { label: '深色', icon: '☾' },
+  system: { label: '跟随系统', icon: '◐' }
+}
+const themeMeta = computed(() => THEME_META[settings.theme] || THEME_META.light)
+function setTheme(t) {
+  updateSettings({ theme: t })
+  const m = THEME_META[t] || THEME_META.light
+  toast('界面主题已切换为：' + m.label, 'success', 1800)
+}
+function openThemeMenu(ev) {
+  const rect = ev.currentTarget ? ev.currentTarget.getBoundingClientRect() : null
+  const cur = settings.theme
+  openCtx(ev, [
+    { label: (cur === 'light' ? '✓ ' : '') + '☀ 浅色', action: () => setTheme('light') },
+    { label: (cur === 'dark' ? '✓ ' : '') + '☾ 深色', action: () => setTheme('dark') },
+    { label: (cur === 'system' ? '✓ ' : '') + '◐ 跟随系统', action: () => setTheme('system') },
+    { sep: true },
+    { label: '更多主题设置…', icon: '⚙', action: () => go('settings') }
+  ], rect ? { anchorRect: rect } : {})
+}
 
 const askValue = ref('')
 const askInput = ref(null)
@@ -52,21 +80,52 @@ function answerAskOk() {
   answerAsk(ui.ask.kind === 'confirm' ? true : askValue.value)
 }
 
+function focusGlobalSearch() {
+  const sels = [
+    '.api-side-search input',
+    'input[data-global-search]',
+    '.audit-side input[placeholder*="搜索"]',
+    '.lp-search input',
+    'input[placeholder*="搜索"]:not([disabled])',
+    'input[placeholder*="筛选"]:not([disabled])'
+  ]
+  for (const s of sels) {
+    const el = document.querySelector(s)
+    if (el && el.offsetParent !== null) {
+      el.focus()
+      try { el.select() } catch (err) { /* ignore */ }
+      return true
+    }
+  }
+  return false
+}
+
 function onKey(e) {
-  if (e.key !== 'Escape') return
-  if (ui.ask) answerAsk(null)
-  else if (store.ctx) closeCtx()
-  else if (store.modal) closeModal()
+  if (e.key === 'Escape') {
+    if (ui.ask) answerAsk(null)
+    else if (store.ctx) closeCtx()
+    else if (store.modal) closeModal()
+    // 让页面内自定义弹窗/面板也能响应 Esc
+    window.dispatchEvent(new CustomEvent('ops-esc'))
+    return
+  }
+  const mod = e.ctrlKey || e.metaKey
+  if (!mod || e.altKey || e.shiftKey) return
+  if (e.key === 'f' || e.key === 'F') {
+    if (ui.ask || store.modal) return
+    if (focusGlobalSearch()) e.preventDefault()
+  }
 }
 
 onMounted(() => {
+  applyTheme()
   loadConnections().catch((e) => toast(e.message, 'error'))
-  document.addEventListener('keydown', onKey)
+  document.addEventListener('keydown', onKey, true)
   document.addEventListener('click', closeCtx)
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('keydown', onKey)
+  document.removeEventListener('keydown', onKey, true)
   document.removeEventListener('click', closeCtx)
 })
 </script>
@@ -90,6 +149,7 @@ onBeforeUnmount(() => {
       </nav>
       <div class="top-actions">
         <span class="env-pill"><span class="dot ok"></span> 本地模式</span>
+        <button class="btn btn-ghost btn-sm top-theme-btn" title="切换界面主题（浅色 / 深色 / 跟随系统）" @click="openThemeMenu($event)">{{ themeMeta.icon }} {{ themeMeta.label }}</button>
         <button class="btn btn-ghost btn-sm" @click="openModal({ type: 'share-center', tab: 'mine' })">⇄ 共享中心</button>
         <div class="avatar" title="本地用户">本</div>
       </div>

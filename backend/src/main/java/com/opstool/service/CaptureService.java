@@ -268,6 +268,154 @@ public class CaptureService {
         throw new ApiException("抓包记录不存在（可能已被新的请求覆盖）");
     }
 
+    /** 导出当前抓包记录为 HAR 1.2（按时间从旧到新）。 */
+    public Map<String, Object> exportHar() {
+        List<Map<String, Object>> entries = new ArrayList<>();
+        synchronized (lock) {
+            for (int i = records.size() - 1; i >= 0; i--) {
+                Map<String, Object> r = records.get(i);
+                Map<String, Object> e = new LinkedHashMap<>();
+                long at = harLong(r.get("at"));
+                long dur = harLong(r.get("durationMs"));
+                e.put("startedDateTime", java.time.Instant.ofEpochMilli(at).toString());
+                e.put("time", dur);
+                Map<String, Object> req = new LinkedHashMap<>();
+                req.put("method", harStr(r.get("method")));
+                req.put("url", harStr(r.get("url")));
+                req.put("httpVersion", harStr(r.get("protocol")));
+                req.put("cookies", new ArrayList<>());
+                req.put("headers", harHeaders(r.get("requestHeaders")));
+                req.put("queryString", harQuery(harStr(r.get("path"))));
+                req.put("headersSize", -1);
+                req.put("bodySize", harLong(r.get("requestSize")));
+                String reqCt = harHeaderValue(r.get("requestHeaders"), "content-type");
+                String reqBody = harStr(r.get("requestBody"));
+                if (!reqBody.isEmpty()) {
+                    Map<String, Object> pd = new LinkedHashMap<>();
+                    pd.put("mimeType", reqCt);
+                    pd.put("text", reqBody);
+                    req.put("postData", pd);
+                }
+                e.put("request", req);
+                Map<String, Object> resp = new LinkedHashMap<>();
+                resp.put("status", harLong(r.get("status")));
+                resp.put("statusText", harStr(r.get("statusText")));
+                resp.put("httpVersion", harStr(r.get("protocol")));
+                resp.put("cookies", new ArrayList<>());
+                resp.put("headers", harHeaders(r.get("responseHeaders")));
+                Map<String, Object> content = new LinkedHashMap<>();
+                content.put("size", harLong(r.get("responseSize")));
+                content.put("mimeType", harStr(r.get("contentType")));
+                content.put("text", harStr(r.get("responseBody")));
+                if ("base64".equalsIgnoreCase(harStr(r.get("responseBodyEncoding")))) {
+                    content.put("encoding", "base64");
+                }
+                resp.put("content", content);
+                resp.put("redirectURL", harHeaderValue(r.get("responseHeaders"), "location"));
+                resp.put("headersSize", -1);
+                resp.put("bodySize", harLong(r.get("responseSize")));
+                e.put("response", resp);
+                e.put("cache", new LinkedHashMap<>());
+                Map<String, Object> timings = new LinkedHashMap<>();
+                timings.put("send", 0);
+                timings.put("wait", dur);
+                timings.put("receive", 0);
+                e.put("timings", timings);
+                e.put("serverIPAddress", harStr(r.get("host")));
+                entries.add(e);
+            }
+        }
+        Map<String, Object> creator = new LinkedHashMap<>();
+        creator.put("name", "OpsTool Capture");
+        creator.put("version", "0.4.0");
+        Map<String, Object> log = new LinkedHashMap<>();
+        log.put("version", "1.2");
+        log.put("creator", creator);
+        log.put("entries", entries);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("log", log);
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, String>> harHeaders(Object o) {
+        List<Map<String, String>> out = new ArrayList<>();
+        if (o instanceof List<?> l) {
+            for (Object item : l) {
+                if (item instanceof Map<?, ?> m) {
+                    String name = harStr(m.get("name"));
+                    if (name.isEmpty() || name.startsWith(":")) {
+                        continue;
+                    }
+                    Map<String, String> hm = new LinkedHashMap<>();
+                    hm.put("name", name);
+                    hm.put("value", harStr(m.get("value")));
+                    out.add(hm);
+                }
+            }
+        }
+        return out;
+    }
+
+    private static String harHeaderValue(Object o, String name) {
+        if (o instanceof List<?> l) {
+            for (Object item : l) {
+                if (item instanceof Map<?, ?> m && name.equalsIgnoreCase(harStr(m.get("name")))) {
+                    return harStr(m.get("value"));
+                }
+            }
+        }
+        return "";
+    }
+
+    private static List<Map<String, String>> harQuery(String path) {
+        List<Map<String, String>> out = new ArrayList<>();
+        int qi = path == null ? -1 : path.indexOf('?');
+        if (qi < 0) {
+            return out;
+        }
+        String qs = path.substring(qi + 1);
+        int hi = qs.indexOf('#');
+        if (hi >= 0) {
+            qs = qs.substring(0, hi);
+        }
+        for (String part : qs.split("&")) {
+            if (part.isEmpty()) {
+                continue;
+            }
+            int idx = part.indexOf('=');
+            String k = idx < 0 ? part : part.substring(0, idx);
+            String v = idx < 0 ? "" : part.substring(idx + 1);
+            try {
+                k = java.net.URLDecoder.decode(k, StandardCharsets.UTF_8);
+            } catch (Exception ignore) {
+                // ignore
+            }
+            try {
+                v = java.net.URLDecoder.decode(v, StandardCharsets.UTF_8);
+            } catch (Exception ignore) {
+                // ignore
+            }
+            Map<String, String> pair = new LinkedHashMap<>();
+            pair.put("name", k);
+            pair.put("value", v);
+            out.add(pair);
+        }
+        return out;
+    }
+
+    private static String harStr(Object o) {
+        return o == null ? "" : String.valueOf(o);
+    }
+
+    private static long harLong(Object o) {
+        try {
+            return Long.parseLong(String.valueOf(o).trim());
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
     public Map<String, Object> clearRequests() {
         synchronized (lock) {
             records.clear();
@@ -726,6 +874,36 @@ public class CaptureService {
     }
 
     private void handleHttp(InputStream rawIn, OutputStream rawOut, HttpMsg req, String clientIp) {
+        // 手机/其他设备可通过 http://<本机IP>:<端口>/__opstool/ca.cer 直接下载根证书
+        String special = req.target == null ? "" : req.target;
+        int qIdx = special.indexOf('?');
+        if (qIdx >= 0) {
+            special = special.substring(0, qIdx);
+        }
+        if (special.endsWith("/__opstool/ca.cer") || special.endsWith("/__opstool/ca.pem")) {
+            try {
+                boolean pem = special.endsWith(".pem");
+                Path f = dir.resolve(pem ? "ca.pem" : "ca.cer");
+                if (!Files.exists(f)) {
+                    ensureCa();
+                }
+                byte[] data = Files.readAllBytes(f);
+                String ct = pem ? "application/x-pem-file" : "application/x-x509-ca-cert";
+                String head = "HTTP/1.1 200 OK\r\nContent-Type: " + ct
+                        + "\r\nContent-Disposition: attachment; filename=\"" + f.getFileName() + "\""
+                        + "\r\nContent-Length: " + data.length + "\r\nConnection: close\r\n\r\n";
+                rawOut.write(head.getBytes(StandardCharsets.ISO_8859_1));
+                rawOut.write(data);
+                rawOut.flush();
+            } catch (Exception e) {
+                try {
+                    writeSimpleResponse(rawOut, 500, "Internal Server Error", "证书导出失败：" + e.getMessage());
+                } catch (Exception ignore) {
+                    // ignore
+                }
+            }
+            return;
+        }
         String scheme = "http";
         String host;
         int port = 80;

@@ -41,6 +41,11 @@ public class SyncController {
         return syncService.push();
     }
 
+    @PostMapping("/preview")
+    public Map<String, Object> preview() {
+        return syncService.preview();
+    }
+
     @PostMapping("/restore")
     public Map<String, Object> restore() {
         return syncService.restore();

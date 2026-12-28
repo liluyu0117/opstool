@@ -2,19 +2,141 @@
 import { ref, computed, onMounted } from 'vue'
 import { api } from '../api.js'
 import { store, openModal, loadConnections } from '../store.js'
-import { toast, askConfirm, fmtTime } from '../ui.js'
+import { toast, askConfirm, fmtTime, copyText } from '../ui.js'
 import { loadSqlLib } from '../sqlLib.js'
+import { settings, updateSettings, resetSettings } from '../settings.js'
+import DropSelect from '../components/DropSelect.vue'
 
-const tab = ref('share')
+const tab = ref('general')
 const tabs = [
   ['general', '通用'],
   ['security', '安全与凭据'],
   ['share', '共享与同步'],
-  ['package', '打包与关于']
+  ['about', '关于']
 ]
 
 const backendAddr = location.host
 const exportedSize = computed(() => JSON.stringify(store.connections || []).length)
+const isDesktop = !!(window.opstool && window.opstool.isDesktop)
+
+const appInfo = ref({ name: 'OpsTool', version: '0.3.0', java: '', os: '', dataDir: '', startedAt: 0 })
+const dataDir = ref('')
+const logFile = ref('')
+const backups = ref([])
+const backupBusy = ref(false)
+
+// ---------- 自动更新 ----------
+const updateStatus = ref({ state: 'idle', message: '尚未检查更新', version: '', percent: 0 })
+const updateBusy = ref(false)
+function applyUpdateStatus(s) {
+  if (s && typeof s === 'object') updateStatus.value = { ...updateStatus.value, ...s }
+}
+async function checkUpdate() {
+  if (!(window.opstool && window.opstool.checkUpdate)) {
+    toast('自动更新仅在桌面安装版中可用', 'info')
+    return
+  }
+  updateBusy.value = true
+  try {
+    const r = await window.opstool.checkUpdate()
+    if (r && r.status) applyUpdateStatus(r.status)
+    if (r && !r.ok && r.message) toast(r.message, 'error', 5000)
+  } catch (e) {
+    toast(e.message || '检查更新失败', 'error', 5000)
+  } finally {
+    updateBusy.value = false
+  }
+}
+async function downloadUpdate() {
+  if (!(window.opstool && window.opstool.downloadUpdate)) return
+  try {
+    const r = await window.opstool.downloadUpdate()
+    if (r && !r.ok) toast(r.message || '下载更新失败', 'error', 5000)
+  } catch (e) {
+    toast(e.message || '下载更新失败', 'error', 5000)
+  }
+}
+async function installUpdate() {
+  if (!(window.opstool && window.opstool.installUpdate)) return
+  try {
+    const r = await window.opstool.installUpdate()
+    if (r && !r.ok) toast(r.message || '安装更新失败', 'error', 5000)
+  } catch (e) {
+    toast(e.message || '安装更新失败', 'error', 5000)
+  }
+}
+
+async function loadBackups() {
+  try {
+    backups.value = (await api.get('/api/system/backups')) || []
+  } catch (e) {
+    backups.value = []
+  }
+}
+async function createBackup() {
+  if (backupBusy.value) return
+  backupBusy.value = true
+  try {
+    const r = await api.post('/api/system/backup', {})
+    if (r && r.ok) {
+      toast(`已备份 ${r.files} 个文件到 ${r.dir}`, 'success', 4000)
+      await loadBackups()
+    } else {
+      toast((r && r.error) || '备份失败', 'error', 4000)
+    }
+  } catch (e) {
+    toast(e.message || '备份失败', 'error', 4000)
+  } finally {
+    backupBusy.value = false
+  }
+}
+
+const themeOptions = [
+  { label: '浅色', value: 'light' },
+  { label: '深色', value: 'dark' },
+  { label: '跟随系统', value: 'system' }
+]
+
+function setTheme(v) {
+  updateSettings({ theme: v })
+  toast('主题已切换为：' + (themeOptions.find((t) => t.value === v)?.label || v), 'success')
+}
+function setTimeoutSec(e) {
+  updateSettings({ defaultTimeoutSec: e.target.value })
+}
+function setProxy(e) {
+  updateSettings({ proxyUrl: e.target.value })
+  toast('代理设置已保存', 'success')
+}
+function resetDefaults() {
+  resetSettings()
+  toast('已恢复默认设置', 'success')
+}
+
+async function openDataDir() {
+  if (isDesktop) {
+    try {
+      const r = await window.opstool.openDataDir()
+      if (!r.ok) toast(r.error || '打开失败', 'error')
+    } catch (e) {
+      toast(e.message || '打开失败', 'error')
+    }
+  } else {
+    copyText(dataDir.value || '', '数据目录')
+  }
+}
+async function openLogFile() {
+  if (isDesktop) {
+    try {
+      const r = await window.opstool.openLogFile()
+      if (!r.ok) toast(r.error || '日志文件不存在', 'error')
+    } catch (e) {
+      toast(e.message || '打开失败', 'error')
+    }
+  } else {
+    copyText(logFile.value || '', '日志文件路径')
+  }
+}
 
 function exportAll() {
   const payload = {
@@ -37,7 +159,6 @@ function exportAll() {
 }
 
 // ---------- 坚果云 WebDAV 云盘同步 ----------
-const dataDir = ref('')
 const sync = ref({ url: 'https://dav.jianguoyun.com/dav/', username: '', password: '', remoteDir: 'OpsTool', hasPassword: false, lastSyncAt: 0, lastRestoreAt: 0 })
 const syncBusy = ref('')
 const syncResult = ref(null)
@@ -53,10 +174,34 @@ async function loadSyncConfig() {
 }
 onMounted(async () => {
   loadSyncConfig()
+  loadBackups()
   try {
     const p = await api.get('/api/system/paths')
     dataDir.value = (p && p.dataDir) || ''
   } catch (e) { /* ignore */ }
+  try {
+    const info = await api.get('/api/system/info')
+    if (info) appInfo.value = { ...appInfo.value, ...info }
+    if (info && info.dataDir) dataDir.value = info.dataDir
+  } catch (e) { /* ignore */ }
+  if (window.opstool && window.opstool.runtime) {
+    try {
+      const rt = await window.opstool.runtime()
+      if (rt) {
+        logFile.value = rt.logFile || ''
+        if (rt.version) appInfo.value.version = rt.version
+      }
+    } catch (e) { /* ignore */ }
+  } else if (dataDir.value) {
+    logFile.value = dataDir.value + '/backend.log'
+  }
+  if (window.opstool && window.opstool.onUpdateStatus) {
+    window.opstool.onUpdateStatus(applyUpdateStatus)
+    try {
+      const s = await window.opstool.updateStatus()
+      if (s) applyUpdateStatus(s)
+    } catch (e) { /* ignore */ }
+  }
 })
 
 function syncPayload() {
@@ -108,10 +253,27 @@ async function pushSync() {
   }
 }
 
+async function previewSync() {
+  if (syncBusy.value) return
+  if (!(await saveSync(true))) return
+  syncBusy.value = 'preview'
+  syncResult.value = null
+  try {
+    const res = await api.post('/api/sync/preview')
+    syncResult.value = { type: 'preview', ...res }
+    toast('已生成云盘差异预览（未修改本地数据）', 'success', 3000)
+  } catch (e) {
+    syncResult.value = { type: 'error', message: e.message }
+    toast(e.message, 'error', 5000)
+  } finally {
+    syncBusy.value = ''
+  }
+}
+
 async function restoreSync() {
   if (syncBusy.value) return
   if (!(await saveSync(true))) return
-  const ok = await askConfirm('将从坚果云下载备份并与本地数据「合并恢复」：\n\n· 云盘记录较新 → 更新本地\n· 本地记录较新 → 保留本地\n· 云盘独有 → 新增到本地\n· 本地独有 → 保留不删除\n· 时间相同但内容不同 → 保留本地并列出冲突\n\n恢复前会自动备份当前本地数据到 ~/.opstool/backups。继续吗？', '从云盘恢复（合并）')
+  const ok = await askConfirm('将从坚果云下载备份并与本地数据「合并恢复」：\n\n· 云盘记录较新 → 更新本地\n· 本地记录较新 → 保留本地\n· 云盘独有 → 新增到本地\n· 本地独有 → 保留不删除\n· 时间相同但内容不同 → 保留本地并列出冲突\n\n恢复前会自动备份当前本地数据到数据目录下的 backups。继续吗？', '从云盘恢复（合并）')
   if (!ok) return
   syncBusy.value = 'restore'
   syncResult.value = null
@@ -138,7 +300,21 @@ function reportRows(report) {
   for (const key of ['notes', 'sqlLibrary', 'connections']) {
     const r = report[key]
     if (!r) continue
-    rows.push({ key, label: REPORT_LABELS[key], added: r.added || 0, updated: r.updated || 0, keptLocal: r.keptLocal || 0, unchanged: r.unchanged || 0, conflicts: r.conflicts || [] })
+    rows.push({
+      key,
+      label: REPORT_LABELS[key],
+      added: r.added || 0,
+      updated: r.updated || 0,
+      keptLocal: r.keptLocal || 0,
+      unchanged: r.unchanged || 0,
+      conflicts: r.conflicts || [],
+      remoteCount: r.remoteCount || 0,
+      localCount: r.localCount || 0,
+      newFromRemote: r.newFromRemote || 0,
+      localOnly: r.localOnly || 0,
+      sameName: r.sameName || 0,
+      remoteOnlyNames: r.remoteOnlyNames || []
+    })
   }
   return rows
 }
@@ -152,24 +328,58 @@ function reportRows(report) {
     <div class="settings-wrap">
       <template v-if="tab === 'general'">
         <div class="set-card">
-          <h4>工作区</h4>
-          <div class="set-row"><span class="sk">启动时打开</span><span class="sv">首页（我的连接）</span></div>
-          <div class="set-row"><span class="sk">界面主题</span><span class="sv">浅色（Xboard 风格）</span></div>
-          <div class="set-row"><span class="sk">数据保存位置</span><span class="sv mono" :title="dataDir">{{ dataDir || '应用安装目录/data' }}</span></div>
+          <h4>外观</h4>
+          <div class="sync-form">
+            <div class="sync-row"><label>界面主题</label>
+              <DropSelect :model-value="settings.theme" :options="themeOptions" @update:model-value="setTheme" />
+            </div>
+          </div>
+          <div class="set-desc">主题选择会立即生效并记住；「跟随系统」会随操作系统的浅色 / 深色设置切换。</div>
         </div>
         <div class="set-card">
-          <h4>工作台默认行为</h4>
-          <div class="set-row"><span class="sk">SQL 查询最大返回行数</span><span class="sv">500（后端限制）</span></div>
-          <div class="set-row"><span class="sk">查询超时（秒）</span><span class="sv">30</span></div>
-          <div class="set-row"><span class="sk">表格数据预览上限</span><span class="sv">200 行</span></div>
+          <h4>API 请求默认项</h4>
+          <div class="sync-form">
+            <div class="sync-row"><label>默认超时</label><input class="input" type="number" min="1" max="300" :value="settings.defaultTimeoutSec" @change="setTimeoutSec" /><span class="hint">秒（1–300）</span></div>
+            <div class="sync-row"><label>HTTP 代理</label><input class="input" v-model="settings.proxyUrl" placeholder="http://127.0.0.1:7890（留空不使用）" @change="setProxy" /></div>
+          </div>
+          <div class="set-row">
+            <span class="sk">默认跟随重定向（3xx）</span>
+            <span class="sv"><label class="set-check"><input type="checkbox" :checked="settings.followRedirect" @change="updateSettings({ followRedirect: $event.target.checked })" /> 自动跟随</label></span>
+          </div>
+          <div class="set-row">
+            <span class="sk">默认忽略 HTTPS 证书校验</span>
+            <span class="sv"><label class="set-check"><input type="checkbox" :checked="settings.ignoreSsl" @change="updateSettings({ ignoreSsl: $event.target.checked })" /> 自签名证书跳过校验</label></span>
+          </div>
+          <div class="sync-actions">
+            <button class="btn btn-sm" @click="resetDefaults">恢复默认设置</button>
+            <span class="hint">新建 API 请求时会读取以上默认值；代理对所有 API 请求生效。</span>
+          </div>
+        </div>
+        <div class="set-card">
+          <h4>工作区与数据</h4>
+          <div class="set-row"><span class="sk">启动时打开</span><span class="sv">首页（我的连接）</span></div>
+          <div class="set-row"><span class="sk">数据保存位置</span><span class="sv mono" :title="dataDir">{{ dataDir || '应用安装目录/data' }}</span></div>
+          <div class="set-row"><span class="sk">后端日志</span><span class="sv mono" :title="logFile">{{ logFile || '—' }}</span></div>
+          <div class="sync-actions">
+            <button class="btn btn-sm" @click="openDataDir">{{ isDesktop ? '打开数据目录' : '复制数据目录路径' }}</button>
+            <button class="btn btn-sm" @click="openLogFile">{{ isDesktop ? '打开日志文件' : '复制日志路径' }}</button>
+          </div>
+        </div>
+        <div class="set-card">
+          <h4>快捷键</h4>
+          <div class="set-row"><span class="sk"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span><span class="sv">API 请求：发送当前请求；SQL 编辑器：执行查询</span></div>
+          <div class="set-row"><span class="sk"><kbd>Ctrl</kbd> + <kbd>S</kbd></span><span class="sv">API 请求：保存当前接口；SQL 编辑器：保存</span></div>
+          <div class="set-row"><span class="sk"><kbd>Ctrl</kbd> + <kbd>F</kbd></span><span class="sv">聚焦当前面板的搜索框</span></div>
+          <div class="set-row"><span class="sk"><kbd>Esc</kbd></span><span class="sv">关闭弹窗 / 右键菜单</span></div>
         </div>
       </template>
 
       <template v-else-if="tab === 'security'">
         <div class="set-card">
           <h4>凭据保护</h4>
-          <div class="set-desc">所有连接密码使用 AES-GCM 加密后保存在本机数据目录 <code>connections.json</code>，密钥文件独立存放在 <code>secret.key</code>（数据目录默认位于应用安装目录下的 <code>data</code>，不占用 C 盘用户目录）；分享给他人时默认不携带密码。</div>
+          <div class="set-desc">所有连接密码使用 AES-GCM 加密后保存在本机数据目录 <code>connections.json</code>，密钥文件独立存放在 <code>secret.key</code>（数据目录默认位于应用安装目录下的 <code>data</code>，不占用 C 盘用户目录）；坚果云应用密码同样加密保存在 <code>sync.json</code>；分享给他人时默认不携带密码。</div>
           <div class="set-row"><span class="sk">凭据存储</span><span class="sv"><span class="badge badge-emerald">AES-GCM 已启用</span></span></div>
+          <div class="set-row"><span class="sk">后端监听地址</span><span class="sv"><span class="badge badge-emerald">仅本机 127.0.0.1</span></span></div>
           <div class="set-row"><span class="sk">分享默认策略</span><span class="sv">默认不携带密码、有效期 7 天</span></div>
         </div>
       </template>
@@ -177,7 +387,7 @@ function reportRows(report) {
       <template v-else-if="tab === 'share'">
         <div class="set-card">
           <h4>连接共享</h4>
-          <div class="set-desc">把连接以「分享码」形式共享给同事，接收方在共享中心导入；支持有效期、权限（只读 / 可使用 / 可编辑）与撤销。分享记录保存在 <code>~/.opstool/shares.json</code>。</div>
+          <div class="set-desc">把连接以「分享码」形式共享给同事，接收方在共享中心导入；支持有效期、权限（只读 / 可使用 / 可编辑）与撤销。分享记录保存在数据目录下的 <code>shares.json</code>。</div>
           <div class="set-row"><span class="sk">共享中心</span><span class="sv"><button class="btn btn-sm" @click="openModal({ type: 'share-center', tab: 'mine' })">打开共享中心</button></span></div>
           <div class="set-row"><span class="sk">导入连接</span><span class="sv"><button class="btn btn-sm" @click="openModal({ type: 'share-center', tab: 'import' })">粘贴分享码导入</button></span></div>
           <div class="set-row"><span class="sk">导出全部连接（不含密码）</span><span class="sv"><span class="hint">{{ store.connections.length }} 个连接 · {{ exportedSize }} 字节</span><button class="btn btn-sm" @click="exportAll">导出 JSON</button></span></div>
@@ -195,6 +405,7 @@ function reportRows(report) {
             <button class="btn btn-sm" :disabled="!!syncBusy" @click="saveSync()">保存配置</button>
             <button class="btn btn-sm" :disabled="!!syncBusy" @click="testSync">{{ syncBusy === 'test' ? '测试中…' : '测试连接' }}</button>
             <button class="btn btn-primary btn-sm" :disabled="!!syncBusy" @click="pushSync">{{ syncBusy === 'push' ? '同步中…' : '同步到云盘' }}</button>
+            <button class="btn btn-sm" :disabled="!!syncBusy" @click="previewSync">{{ syncBusy === 'preview' ? '对比中…' : '预览差异' }}</button>
             <button class="btn btn-sm" :disabled="!!syncBusy" @click="restoreSync">{{ syncBusy === 'restore' ? '恢复中…' : '从云盘恢复（合并）' }}</button>
           </div>
           <div class="set-row"><span class="sk">上次同步到云盘</span><span class="sv mono">{{ sync.lastSyncAt ? fmtTime(sync.lastSyncAt) : '从未同步' }}</span></div>
@@ -204,6 +415,27 @@ function reportRows(report) {
             <template v-if="syncResult.type === 'push'">
               <div class="sync-result-title">✓ 已同步到云盘 <span class="hint">· {{ fmtTime(syncResult.syncedAt) }} · 目录 {{ syncResult.remoteDir }}</span></div>
               <div class="hint">云笔记 {{ syncResult.notesCount }} 个顶层条目 · SQL 库 {{ syncResult.sqlCount }} 个脚本 · 连接 {{ syncResult.connCount }} 个 · 文件：{{ (syncResult.files || []).join('、') }}</div>
+            </template>
+            <template v-else-if="syncResult.type === 'preview'">
+              <div class="sync-result-title">云盘差异预览 <span class="hint">· 云盘备份时间 {{ syncResult.remoteSyncedAt ? fmtTime(syncResult.remoteSyncedAt) : '未知' }} · 目录 {{ syncResult.remoteDir }}</span></div>
+              <table class="sync-report">
+                <thead><tr><th>模块</th><th>云盘条目</th><th>本地条目</th><th>云盘独有（将新增）</th><th>本地独有（保留）</th><th>同名</th></tr></thead>
+                <tbody>
+                  <tr v-for="row in reportRows(syncResult.report)" :key="'p-' + row.key">
+                    <td>{{ row.label }}</td>
+                    <td class="mono">{{ row.remoteCount }}</td>
+                    <td class="mono">{{ row.localCount }}</td>
+                    <td class="mono">{{ row.newFromRemote }}</td>
+                    <td class="mono">{{ row.localOnly }}</td>
+                    <td class="mono">{{ row.sameName }}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <div v-for="row in reportRows(syncResult.report).filter(r => r.remoteOnlyNames && r.remoteOnlyNames.length)" :key="'pn-' + row.key" class="hint">
+                {{ row.label }}云盘独有：{{ row.remoteOnlyNames.join('、') }}
+              </div>
+              <div class="hint">预览不会修改本地数据；确认无误后点击「从云盘恢复（合并）」才会写入（恢复前会自动备份本地数据到 <code>backups/</code>）。</div>
+              <div v-for="(w, i) in (syncResult.warnings || [])" :key="'pw-' + i" class="sync-warning">⚠ {{ w }}</div>
             </template>
             <template v-else-if="syncResult.type === 'restore'">
               <div class="sync-result-title">✓ 合并恢复完成 <span class="hint">· 本次恢复 {{ fmtTime(syncResult.restoredAt) }}{{ syncResult.remoteSyncedAt ? ' · 云盘备份时间 ' + fmtTime(syncResult.remoteSyncedAt) : '' }}</span></div>
@@ -231,21 +463,51 @@ function reportRows(report) {
 
       <template v-else>
         <div class="set-card">
-          <h4>Windows 桌面版（exe）</h4>
-          <div class="set-desc">应用将打包为可直接运行的 Windows exe：内置 JRE 17 与前端页面，双击启动后由内嵌 Spring Boot 提供本地服务并打开应用窗口，不要求用户预装 Java。</div>
-          <div class="root-callout">
-            <div>打包方案：<code>jpackage</code>（JDK 17 自带）+ 内嵌 JRE</div>
-            <div>安装版：<code>OpsTool-0.2.0.exe</code>（开始菜单快捷方式 / 可选开机自启）</div>
-            <div>绿色版：<code>OpsTool-portable.zip</code>（解压后运行 <code>OpsTool.exe</code>）</div>
-            <div>桌面窗口：以默认浏览器打开 <code>127.0.0.1:端口</code>，后续可加 Tauri/WebView2 壳</div>
+          <h4>关于 OpsTool</h4>
+          <div class="set-row"><span class="sk">版本</span><span class="sv mono">v{{ appInfo.version }} · Spring Boot 3 + Vue 3 + Electron</span></div>
+          <div class="set-row"><span class="sk">后端地址</span><span class="sv mono">{{ backendAddr }}（仅本机访问）</span></div>
+          <div class="set-row"><span class="sk">Java</span><span class="sv mono">{{ appInfo.java || '—' }}</span></div>
+          <div class="set-row"><span class="sk">操作系统</span><span class="sv mono">{{ appInfo.os || '—' }}</span></div>
+          <div class="set-row"><span class="sk">数据位置</span><span class="sv mono" :title="dataDir">{{ dataDir || '应用安装目录/data' }}</span></div>
+          <div class="set-row"><span class="sk">本次启动时间</span><span class="sv mono">{{ appInfo.startedAt ? fmtTime(appInfo.startedAt) : '—' }}</span></div>
+          <div class="sync-actions">
+            <button class="btn btn-sm" @click="openDataDir">{{ isDesktop ? '打开数据目录' : '复制数据目录路径' }}</button>
+            <button class="btn btn-sm" @click="openLogFile">{{ isDesktop ? '打开日志文件' : '复制日志路径' }}</button>
           </div>
-          <div class="set-row"><span class="sk">打包状态</span><span class="sv"><span class="badge badge-amber">待打包</span></span></div>
         </div>
         <div class="set-card">
-          <h4>关于</h4>
-          <div class="set-row"><span class="sk">OpsTool</span><span class="sv">v0.2.0 · Spring Boot 3 + Vue 3</span></div>
-          <div class="set-row"><span class="sk">后端地址</span><span class="sv mono">{{ backendAddr }}</span></div>
-          <div class="set-row"><span class="sk">数据位置</span><span class="sv mono" :title="dataDir">{{ dataDir || '应用安装目录/data' }}</span></div>
+          <h4>软件更新</h4>
+          <div class="set-desc">自动更新会从 GitHub Releases（liluyu0117/opstool）检查新版本；下载完成后点击重启安装。当前未做代码签名，更新包首次运行仍可能出现系统安全提示。</div>
+          <div class="set-row"><span class="sk">当前版本</span><span class="sv mono">v{{ appInfo.version }}</span></div>
+          <div class="set-row"><span class="sk">更新状态</span><span class="sv">{{ updateStatus.message }}<span v-if="updateStatus.state === 'downloading'" class="mono"> {{ updateStatus.percent }}%</span></span></div>
+          <div class="sync-actions">
+            <button class="btn btn-sm" :disabled="updateBusy || ['checking', 'downloading'].includes(updateStatus.state)" @click="checkUpdate">{{ updateStatus.state === 'checking' ? '检查中…' : '检查更新' }}</button>
+            <button v-if="updateStatus.state === 'available'" class="btn btn-primary btn-sm" @click="downloadUpdate">下载更新</button>
+            <button v-if="updateStatus.state === 'downloaded'" class="btn btn-primary btn-sm" @click="installUpdate">重启并安装</button>
+            <span class="hint">仅在桌面安装版中可用</span>
+          </div>
+        </div>
+        <div class="set-card">
+          <h4>数据备份</h4>
+          <div class="set-desc">每天首次启动会自动备份数据目录下的 JSON 到 <code>backups/auto-日期</code>（保留最近 7 份）。也可以随时手动备份；恢复时请先关闭 OpsTool，把备份目录里的文件复制回 <code>data/</code> 覆盖后重新启动。</div>
+          <div class="sync-actions">
+            <button class="btn btn-primary btn-sm" :disabled="backupBusy" @click="createBackup">{{ backupBusy ? '备份中…' : '立即备份' }}</button>
+            <button class="btn btn-sm" @click="openDataDir">{{ isDesktop ? '打开数据目录' : '复制数据目录路径' }}</button>
+            <span class="hint">共 {{ backups.length }} 份备份</span>
+          </div>
+          <div v-if="backups.length" class="set-backup-list">
+            <div v-for="b in backups.slice(0, 5)" :key="b.name" class="set-backup-row">
+              <span class="mono">{{ b.name }}</span>
+              <span class="hint">{{ fmtTime(b.at) }} · {{ b.files }} 个文件{{ b.auto ? ' · 自动' : ' · 手动' }}</span>
+            </div>
+          </div>
+          <div v-else class="hint">暂无备份（下次启动会自动创建今日备份）</div>
+        </div>
+        <div class="set-card">
+          <h4>桌面端与安装包</h4>
+          <div class="set-desc">Windows 安装包（NSIS）、macOS 安装包（DMG，x64 / arm64）由 Electron + electron-builder 打包，内置 JRE 17 与前端页面；安装版与绿色版都可用。当前版本未做代码签名：Windows 首次运行请在 SmartScreen 中选择「更多信息 → 仍要运行」；macOS 首次打开请右键 → 打开，或执行 <code>xattr -dr com.apple.quarantine /Applications/OpsTool.app</code>。</div>
+          <div class="set-row"><span class="sk">安装包命名</span><span class="sv mono">OpsTool-Setup-{{ appInfo.version }}-win-x64.exe / OpsTool-{{ appInfo.version }}-mac-{x64,arm64}.dmg</span></div>
+          <div class="set-row"><span class="sk">数据与备份</span><span class="sv">数据保存在安装目录 <code>data/</code>，重装/升级前请保留该目录；启动时会自动备份到 <code>data/backups/</code></span></div>
         </div>
       </template>
     </div>

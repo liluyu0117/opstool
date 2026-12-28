@@ -79,6 +79,13 @@ public class ApiRequestService {
     }
 
     public Map<String, Object> send(Map<String, Object> req) {
+        return send(req, true);
+    }
+
+    /**
+     * @param recordHistory 是否写入请求历史（接口测试批量运行时传 false，避免污染历史记录）
+     */
+    public Map<String, Object> send(Map<String, Object> req, boolean recordHistory) {
         long start = System.currentTimeMillis();
         Map<String, Object> out = new LinkedHashMap<>();
         String method = str(req.get("method")).trim().toUpperCase(Locale.ROOT);
@@ -176,9 +183,23 @@ public class ApiRequestService {
                         if (!enabled || k.isEmpty()) {
                             continue;
                         }
+                        String fileName = str(f.get("fileName"));
+                        String fileBase64 = str(f.get("fileBase64"));
                         baos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
-                        baos.write(("Content-Disposition: form-data; name=\"" + k.replace("\"", "%22") + "\"\r\n\r\n").getBytes(StandardCharsets.UTF_8));
-                        baos.write(str(f.get("value")).getBytes(StandardCharsets.UTF_8));
+                        if (!fileName.isEmpty() && !fileBase64.isEmpty()) {
+                            byte[] fileBytes;
+                            try {
+                                fileBytes = Base64.getDecoder().decode(fileBase64);
+                            } catch (Exception e) {
+                                throw new ApiException("文件「" + fileName + "」内容无法解析（Base64 解码失败）");
+                            }
+                            baos.write(("Content-Disposition: form-data; name=\"" + k.replace("\"", "%22") + "\"; filename=\"" + fileName.replace("\"", "%22") + "\"\r\n").getBytes(StandardCharsets.UTF_8));
+                            baos.write("Content-Type: application/octet-stream\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+                            baos.write(fileBytes);
+                        } else {
+                            baos.write(("Content-Disposition: form-data; name=\"" + k.replace("\"", "%22") + "\"\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                            baos.write(str(f.get("value")).getBytes(StandardCharsets.UTF_8));
+                        }
                         baos.write("\r\n".getBytes(StandardCharsets.UTF_8));
                     }
                     baos.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
@@ -192,6 +213,10 @@ public class ApiRequestService {
                     .version(HttpClient.Version.HTTP_1_1)
                     .connectTimeout(Duration.ofSeconds(Math.min(timeoutSec, 30)))
                     .followRedirects(follow ? HttpClient.Redirect.NORMAL : HttpClient.Redirect.NEVER);
+            String proxy = str(options.get("proxy")).trim();
+            if (!proxy.isEmpty()) {
+                cb.proxy(proxySelector(proxy));
+            }
             if (ignoreSsl) {
                 SSLContext sc = trustAllContext();
                 SSLParameters sp = new SSLParameters();
@@ -294,16 +319,18 @@ public class ApiRequestService {
             summary.put("error", "");
             summary.put("durationMs", out.get("durationMs"));
             summary.put("bodySize", rawBody.length);
-            try {
-                out.put("historyId", store.addHistory(req, summary).get("id"));
-            } catch (Exception ignore) {
-                // history is best-effort
+            if (recordHistory) {
+                try {
+                    out.put("historyId", store.addHistory(req, summary).get("id"));
+                } catch (Exception ignore) {
+                    // history is best-effort
+                }
             }
             return out;
         } catch (ApiException e) {
-            return errorResult(out, req, method, url, e.getMessage(), start);
+            return errorResult(out, req, method, url, e.getMessage(), start, recordHistory);
         } catch (Exception e) {
-            return errorResult(out, req, method, url, friendlyError(e), start);
+            return errorResult(out, req, method, url, friendlyError(e), start, recordHistory);
         }
     }
 
@@ -314,7 +341,7 @@ public class ApiRequestService {
         list.add(hm);
     }
 
-    private Map<String, Object> errorResult(Map<String, Object> out, Map<String, Object> req, String method, String url, String error, long start) {
+    private Map<String, Object> errorResult(Map<String, Object> out, Map<String, Object> req, String method, String url, String error, long start, boolean recordHistory) {
         long dur = System.currentTimeMillis() - start;
         out.clear();
         out.put("ok", false);
@@ -328,19 +355,21 @@ public class ApiRequestService {
         out.put("durationMs", dur);
         out.put("method", method);
         out.put("url", url);
-        try {
-            Map<String, Object> summary = new LinkedHashMap<>();
-            summary.put("method", method);
-            summary.put("url", url);
-            summary.put("status", 0);
-            summary.put("statusText", "");
-            summary.put("ok", false);
-            summary.put("error", error);
-            summary.put("durationMs", dur);
-            summary.put("bodySize", 0);
-            out.put("historyId", store.addHistory(req, summary).get("id"));
-        } catch (Exception ignore) {
-            // ignore
+        if (recordHistory) {
+            try {
+                Map<String, Object> summary = new LinkedHashMap<>();
+                summary.put("method", method);
+                summary.put("url", url);
+                summary.put("status", 0);
+                summary.put("statusText", "");
+                summary.put("ok", false);
+                summary.put("error", error);
+                summary.put("durationMs", dur);
+                summary.put("bodySize", 0);
+                out.put("historyId", store.addHistory(req, summary).get("id"));
+            } catch (Exception ignore) {
+                // ignore
+            }
         }
         return out;
     }
@@ -391,6 +420,31 @@ public class ApiRequestService {
         } catch (Exception e) {
             throw new ApiException("下载文档失败：" + friendlyError(e));
         }
+    }
+
+    private static java.net.ProxySelector proxySelector(String proxy) {
+        String p = proxy == null ? "" : proxy.trim();
+        if (p.isEmpty()) {
+            return null;
+        }
+        if (!p.contains("://")) {
+            p = "http://" + p;
+        }
+        URI u;
+        try {
+            u = URI.create(p);
+        } catch (Exception e) {
+            throw new ApiException("代理地址格式不正确：" + proxy + "（示例：http://127.0.0.1:7890）");
+        }
+        String host = u.getHost();
+        int port = u.getPort();
+        if (host == null || host.isEmpty()) {
+            throw new ApiException("代理地址格式不正确：" + proxy + "（示例：http://127.0.0.1:7890）");
+        }
+        if (port <= 0) {
+            port = 80;
+        }
+        return java.net.ProxySelector.of(new java.net.InetSocketAddress(host, port));
     }
 
     private static String friendlyError(Throwable e) {

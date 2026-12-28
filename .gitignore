@@ -28,3 +28,6 @@ dist/
 .DS_Store
 Thumbs.db
 *.log
+
+# Vditor runtime assets (copied from node_modules by npm run prebuild)
+frontend/public/vditor/

@@ -88,3 +88,34 @@ git push origin v0.2.0
 > 提示：GitHub 托管的 macOS Runner 偶发排队超时（`The job was not acquired by Runner of type hosted`），在 Actions 运行记录里点击 “Re-run failed jobs” 重试即可。
 
 流水线步骤：前端 `npm ci && npm run build` → 后端 `mvn package` → 将 jar 与 `jlink` 生成当前平台精简 JRE 放入 `desktop/build-resources` → `electron-builder` 生成安装包 → 上传到 GitHub Release（可在仓库 Releases 页面下载）。也支持在 Actions 页面手动 `workflow_dispatch` 触发（不上传 Release，产物在运行记录的 Artifacts 中）。
+
+## 未签名安装说明（当前版本）
+
+当前发布包**没有配置代码签名证书**，系统可能给出安全提示，属于正常现象：
+
+- **Windows**：双击 `OpsTool-Setup-<version>-win-x64.exe`，若出现 SmartScreen 蓝色提示，点击「更多信息」→「仍要运行」。
+- **macOS**：首次打开若提示「无法验证开发者」，在 Finder 中右键 OpsTool →「打开」，或执行：
+  ```bash
+  xattr -dr com.apple.quarantine /Applications/OpsTool.app
+  ```
+
+### 预留签名配置（拿到证书后直接生效）
+
+电子打包使用 electron-builder，已兼容其标准环境变量，无需改代码：
+
+| 变量 | 用途 |
+| --- | --- |
+| `CSC_LINK` | 证书文件路径或 base64（Windows `.pfx` / macOS `.p12`） |
+| `CSC_KEY_PASSWORD` | 证书密码 |
+| `APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` + `APPLE_TEAM_ID` | macOS 公证（notarize） |
+
+将以上变量配置到 GitHub 仓库 Secrets，并在 workflow 中注入即可产出已签名/公证安装包。Windows OV/EV 证书自 2023 年起需要硬件 Token 或云 HSM（如 Azure Trusted Signing、DigiCert KeyLocker、SSL.com eSigner）。
+
+## 测试
+
+```bash
+cd frontend
+npm test        # vitest：接口导入导出格式转换单测
+```
+
+CI（`.github/workflows/release.yml`）会在 PR 与 `master` 推送时运行单测；tag `v*` 推送时执行三平台打包并发布 Release。
