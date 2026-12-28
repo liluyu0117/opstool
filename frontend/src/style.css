@@ -2004,3 +2004,23 @@ kbd{font-family:var(--mono);font-size:11px;padding:1px 5px;border-radius:4px;bor
 .explain-tree{margin:0;padding:12px 14px;flex:1;min-height:0;overflow:auto;font-size:12px;line-height:1.7;white-space:pre;color:var(--text);background:var(--panel-3)}
 
 .top-theme-btn{flex-shrink:0}
+
+/* 云笔记 Markdown 即时渲染（Vditor IR 模式，Typora 风格） */
+.md-wysiwyg{display:flex;flex-direction:column;padding:0;overflow:hidden}
+.md-vditor{flex:1;min-height:0;height:100%;width:100%;display:flex;flex-direction:column;overflow:hidden}
+.md-vditor .vditor{height:100% !important;border:none;border-radius:0;background:var(--panel);flex:1;min-height:0}
+.md-vditor .vditor-toolbar{border-bottom:1px solid var(--border-soft);background:var(--panel);padding:4px 10px}
+.md-vditor .vditor-content{background:var(--panel);flex:1;min-height:0}
+.md-vditor .vditor-ir pre.vditor-reset{background:var(--panel);padding:18px 26px;min-height:100%}
+.md-vditor .vditor-reset{color:var(--text);font-size:14px;line-height:1.85}
+.md-vditor .vditor-reset h1,.md-vditor .vditor-reset h2{border-bottom-color:var(--border-soft)}
+.md-vditor .vditor-reset code:not(.hljs){background:var(--panel-3);color:var(--text)}
+.md-vditor .vditor-reset pre>code{background:var(--panel-3)}
+.md-vditor .vditor-reset blockquote{border-left-color:var(--border);color:var(--text-dim)}
+.md-vditor .vditor-toolbar__item button{color:var(--text-dim)}
+.md-vditor .vditor-toolbar__item button:hover{background:rgba(15,23,42,0.06)}
+.md-vditor .vditor-panel,.md-vditor .vditor-hint{background:var(--panel);border-color:var(--border);color:var(--text)}
+.md-vditor .vditor-hint button{color:var(--text-dim)}
+.md-vditor .vditor-reset table td,.md-vditor .vditor-reset table th{border-color:var(--border-soft)}
+html[data-theme="dark"] .md-vditor .vditor{--textarea-background-color:#161b22;--textarea-text-color:#e6edf3}
+html[data-theme="dark"] .md-vditor .vditor-toolbar__item button:hover{background:rgba(255,255,255,0.08)}
