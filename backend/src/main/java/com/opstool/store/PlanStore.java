@@ -18,8 +18,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 日历待办 / 版本记录 / 需求 的数据存储（{@code <dataDir>/plan.json}）。
- * 结构：{ todos: [...], versions: [{ ..., requirements: [...] }], backlog: [...] }。
+ * 日历待办 / 版本记录 / 需求 / 工作记录 的数据存储（{@code <dataDir>/plan.json}）。
+ * 结构：{ todos: [...], versions: [{ ..., requirements: [...] }], backlog: [...], worklogs: [...] }。
  * 首次启动（文件不存在）时加载 {@code plan-default.json} 作为示例数据。
  */
 @Component
@@ -78,6 +78,7 @@ public class PlanStore {
         empty.put("todos", new ArrayList<>());
         empty.put("versions", new ArrayList<>());
         empty.put("backlog", new ArrayList<>());
+        empty.put("worklogs", new ArrayList<>());
         return empty;
     }
 
@@ -132,10 +133,12 @@ public class PlanStore {
             }
         }
         List<Map<String, Object>> backlog = normalizeRequirements(src.get("backlog"));
+        List<Map<String, Object>> worklogs = normalizeWorklogs(src.get("worklogs"));
         data.clear();
         data.put("todos", todos);
         data.put("versions", versions);
         data.put("backlog", backlog);
+        data.put("worklogs", worklogs);
         data.put("updatedAt", lng(src.get("updatedAt")));
     }
 
@@ -155,7 +158,58 @@ public class PlanStore {
         if (m == null) {
             return 0;
         }
-        return sizeOf(m.get("todos")) + sizeOf(m.get("versions")) + sizeOf(m.get("backlog"));
+        return sizeOf(m.get("todos")) + sizeOf(m.get("versions")) + sizeOf(m.get("backlog")) + sizeOf(m.get("worklogs"));
+    }
+
+    private List<Map<String, Object>> normalizeWorklogs(Object o) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (o instanceof List<?> list) {
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> m) {
+                    Map<String, Object> w = stringKeyMap(m);
+                    String id = str(w.get("id")).trim();
+                    if (id.isEmpty()) {
+                        continue;
+                    }
+                    String content = str(w.get("content"));
+                    if (content.trim().isEmpty()) {
+                        continue;
+                    }
+                    Map<String, Object> norm = new LinkedHashMap<>();
+                    norm.put("id", id);
+                    norm.put("date", str(w.get("date")));
+                    norm.put("reqId", str(w.get("reqId")));
+                    norm.put("content", content);
+                    double hours = 0;
+                    try {
+                        hours = Double.parseDouble(str(w.get("hours")).trim());
+                    } catch (Exception ignore) {
+                        hours = 0;
+                    }
+                    if (hours < 0 || Double.isNaN(hours) || Double.isInfinite(hours)) {
+                        hours = 0;
+                    }
+                    norm.put("hours", Math.round(hours * 10) / 10.0);
+                    Object p = w.get("progress");
+                    if (p == null || str(p).trim().isEmpty()) {
+                        norm.put("progress", null);
+                    } else {
+                        double pn = 0;
+                        try {
+                            pn = Double.parseDouble(str(p).trim());
+                        } catch (Exception ignore) {
+                            pn = 0;
+                        }
+                        if (Double.isNaN(pn) || Double.isInfinite(pn)) {
+                            pn = 0;
+                        }
+                        norm.put("progress", (int) Math.max(0, Math.min(100, Math.round(pn))));
+                    }
+                    out.add(norm);
+                }
+            }
+        }
+        return out;
     }
 
     private List<Map<String, Object>> normalizeRequirements(Object o) {
@@ -189,12 +243,17 @@ public class PlanStore {
         out.put("todos", data.getOrDefault("todos", new ArrayList<>()));
         out.put("versions", data.getOrDefault("versions", new ArrayList<>()));
         out.put("backlog", data.getOrDefault("backlog", new ArrayList<>()));
+        out.put("worklogs", data.getOrDefault("worklogs", new ArrayList<>()));
         out.put("updatedAt", lng(data.get("updatedAt")));
         return out;
     }
 
     public synchronized Map<String, Object> save(Map<String, Object> body) {
         Map<String, Object> src = body == null ? new LinkedHashMap<>() : new LinkedHashMap<>(body);
+        // 旧版本客户端（未包含 worklogs 字段）保存时保留已有工作记录，避免误清空
+        if (body != null && !body.containsKey("worklogs") && data.containsKey("worklogs")) {
+            src.put("worklogs", data.get("worklogs"));
+        }
         src.put("updatedAt", System.currentTimeMillis());
         normalizeInto(src);
         try {
@@ -240,6 +299,7 @@ public class PlanStore {
             report.put("todos", sizeOf(data.get("todos")));
             report.put("versions", sizeOf(data.get("versions")));
             report.put("backlog", sizeOf(data.get("backlog")));
+            report.put("worklogs", sizeOf(data.get("worklogs")));
         } else {
             boolean same;
             try {

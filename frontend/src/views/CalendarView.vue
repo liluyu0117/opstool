@@ -94,6 +94,14 @@ function initCalendarPage() {
       { id: 'r12', title: '版本发布日自动生成上线待办', content: '新建或修改版本发布日期时，自动在日历对应日期生成「上线 vX.Y.Z」待办事项。', owner: '我', status: 'todo', prio: 'normal' },
       { id: 'r13', title: '需求关联外部链接 / 文档', content: '需求卡片支持附带设计稿、接口文档链接，方便评审与追溯。', owner: '待分配', status: 'doing', prio: 'normal' }
     ],
+    dpTab: 'todo',
+    worklogs: [
+      { id: 'w1', date: '2026-12-28', reqId: 'r2', content: '开发版本与需求合并页面：完成看板 / 列表切换、需求池筛选与拖拽改状态', hours: 3.5, progress: 75 },
+      { id: 'w2', date: '2026-12-28', reqId: 'r3', content: '上线注意事项接入 Vditor 即时渲染，支持模板插入与自动保存', hours: 1.5, progress: 100 },
+      { id: 'w3', date: '2026-12-29', reqId: '', content: '整理发布文档：README 功能介绍、截图与 MIT License', hours: 1, progress: 80 },
+      { id: 'w4', date: '2026-12-25', reqId: 'r1', content: '完成日历待办月 / 周 / 日视图与待办增删改查', hours: 4, progress: 100 },
+      { id: 'w5', date: '2026-12-22', reqId: 'r4', content: 'SQL 审计导出 CSV / JSON 与敏感字段脱敏', hours: 2, progress: 100 }
+    ],
     reqView: 'board',
     reqPrioFilter: 'all',
     reqSearch: ''
@@ -111,7 +119,7 @@ function initCalendarPage() {
   let persistTimer = null
   function saveNow() {
     try {
-      api.put('/api/plan', { todos: state.todos, versions: state.versions, backlog: state.backlog }).catch((e) => {
+      api.put('/api/plan', { todos: state.todos, versions: state.versions, backlog: state.backlog, worklogs: state.worklogs }).catch((e) => {
         toastApp('保存失败：' + ((e && e.message) || e), 'error', 4000)
       })
     } catch (e) { /* ignore */ }
@@ -386,6 +394,73 @@ function initCalendarPage() {
     return out || '<p style="color:var(--text-faint)">（暂无内容，左侧输入 Markdown 后实时预览）</p>'
   }
 
+  /* ---------- 工作记录 ---------- */
+  function worklogsOn(dateStr) {
+    return (state.worklogs || []).filter((w) => w.date === dateStr)
+  }
+  function totalHours(list) {
+    let h = 0
+    for (const w of list || []) h += Number(w.hours) || 0
+    return Math.round(h * 10) / 10
+  }
+  function hoursText(h) {
+    const n = Number(h) || 0
+    return (Math.round(n * 10) / 10) + 'h'
+  }
+  function reqInfo(reqId) {
+    if (!reqId) return null
+    const entry = findReqEntry(reqId)
+    if (!entry) return null
+    return { title: entry.req.title, version: entry.version ? entry.version.name : '需求池' }
+  }
+  function reqOptionsHtml(selectedId) {
+    let html = '<option value="">不关联需求</option>'
+    for (const v of state.versions) {
+      if (!v.requirements.length) continue
+      html += '<optgroup label="' + escapeHtml(v.name + ' · ' + v.date) + '">' + v.requirements.map((r) => '<option value="' + r.id + '" ' + (r.id === selectedId ? 'selected' : '') + '>' + escapeHtml(r.title) + '</option>').join('') + '</optgroup>'
+    }
+    if (state.backlog.length) {
+      html += '<optgroup label="需求池（未关联版本）">' + state.backlog.map((r) => '<option value="' + r.id + '" ' + (r.id === selectedId ? 'selected' : '') + '>' + escapeHtml(r.title) + '</option>').join('') + '</optgroup>'
+    }
+    return html
+  }
+  function workCardHtml(w) {
+    const ri = reqInfo(w.reqId)
+    const prog = w.progress === '' || w.progress == null ? null : Math.max(0, Math.min(100, Number(w.progress)))
+    return '<div class="wk-card" data-work-id="' + w.id + '">' +
+      '<div class="wk-top"><span class="wk-hours">⏱ ' + hoursText(w.hours) + '</span>' +
+      (ri ? '<span class="wk-req" title="' + escapeHtml(ri.version + ' · ' + ri.title) + '">🏷 ' + escapeHtml(ri.version) + ' · ' + escapeHtml(ri.title) + '</span>' : '<span class="wk-req none">未关联需求</span>') +
+      '<span class="wk-acts"><button type="button" class="wk-act" data-work-del="' + w.id + '">删除</button></span></div>' +
+      '<div class="wk-content">' + escapeHtml(w.content) + '</div>' +
+      (prog !== null && !isNaN(prog) ? '<div class="wk-prog"><div class="wk-prog-bar"><i style="width:' + prog + '%"></i></div><span>' + prog + '%</span></div>' : '') +
+      '</div>'
+  }
+  function renderWorkPane(ds) {
+    const pane = $('#dpWorkPane')
+    if (!pane) return
+    const wlist = worklogsOn(ds)
+    const hrs = totalHours(wlist)
+    pane.innerHTML =
+      '<div class="wk-summary"><div class="wk-sum-item"><span class="n">' + hoursText(hrs) + '</span><span class="l">当日工时</span></div>' +
+      '<div class="wk-sum-item"><span class="n">' + wlist.length + '</span><span class="l">工作记录</span></div>' +
+      '<span class="spacer"></span>' +
+      '<button type="button" class="btn-primary wk-new-btn" data-work-add="' + ds + '">＋ 记录工作</button></div>' +
+      '<div class="dp-list" id="workList">' + (wlist.length ? wlist.map((w) => workCardHtml(w)).join('') : '<div class="dp-empty"><span class="ico">📝</span>这一天还没有工作记录<br/>点击「＋ 记录工作」写下今天开发了什么、完成了多少</div>') + '</div>' +
+      '<div class="dp-quick"><input id="workQuickInput" placeholder="今天做了什么？回车快速记一条（默认 1h）" /><button id="workQuickBtn">记录</button></div>'
+    const inp = $('#workQuickInput')
+    const qbtn = $('#workQuickBtn')
+    const addQuickWork = () => {
+      const content = String(inp.value || '').trim()
+      if (!content) { inp.focus(); return }
+      state.worklogs = state.worklogs || []
+      state.worklogs.push({ id: genId('w'), date: ds, reqId: '', content, hours: 1, progress: null })
+      toast('已记录工作：' + (content.length > 18 ? content.slice(0, 18) + '…' : content))
+      render()
+    }
+    if (qbtn) qbtn.onclick = addQuickWork
+    if (inp) inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') addQuickWork() })
+  }
+
   function visibleTodos() {
     const kw = state.search.trim().toLowerCase()
     return state.todos.filter((t) => {
@@ -452,6 +527,7 @@ function initCalendarPage() {
     const html = ['一', '二', '三', '四', '五', '六', '日'].map((w) => '<div class="mini-wd">' + w + '</div>').join('')
     let cells = ''
     const todoDates = new Set(state.todos.filter((t) => state.activeCats.has(t.cat)).map((t) => t.date))
+    for (const w of state.worklogs || []) todoDates.add(w.date)
     for (let i = 0; i < 42; i++) {
       const d = addDays(start, i)
       const ds = ymd(d)
@@ -504,12 +580,13 @@ function initCalendarPage() {
       const ds = ymd(d)
       const list = todosOn(ds)
       const ver = versionOn(ds)
+      const wlist = worklogsOn(ds)
       const cls = ['day-cell']
       if (d.getMonth() !== c.getMonth()) cls.push('other')
       if (ds === state.today) cls.push('today')
       if (ds === state.selected) cls.push('selected')
       if (i % 7 >= 5) cls.push('weekend')
-      const max = ver ? 2 : 3
+      const max = (ver || wlist.length) ? 2 : 3
       const shown = list.slice(0, max)
       html += '<button type="button" class="' + cls.join(' ') + '" data-day="' + ds + '">'
       html += '<div class="day-top"><span class="day-num">' + d.getDate() + '</span>' +
@@ -518,6 +595,9 @@ function initCalendarPage() {
         '</div>'
       if (ver) {
         html += '<div class="ver-chip" data-ver="' + ver.id + '" title="' + escapeHtml(ver.name + ' · ' + ver.requirements.length + ' 个需求 · ' + VER_STATUS[ver.status].label) + '"><span class="vc-dot"></span>' + escapeHtml(ver.name) + ' · ' + ver.requirements.length + ' 个需求</div>'
+      }
+      if (wlist.length) {
+        html += '<div class="work-chip" data-work-day="' + ds + '" title="' + escapeHtml(wlist.length + ' 条工作记录 · ' + hoursText(totalHours(wlist))) + '"><span class="wc-ico">📝</span>' + wlist.length + ' 条 · ' + hoursText(totalHours(wlist)) + '</div>'
       }
       html += '<div class="ev-list">' + shown.map((t) => evChip(t, true)).join('') + '</div>'
       if (list.length > max) html += '<div class="ev-more">还有 ' + (list.length - max) + ' 项 · 点击查看</div>'
@@ -536,11 +616,18 @@ function initCalendarPage() {
       const ds = ymd(d)
       const list = todosOn(ds)
       const ver = versionOn(ds)
+      const wlist = worklogsOn(ds)
       html += '<div class="week-col' + (ds === state.today ? ' today' : '') + '">'
       html += '<div class="week-col-head" data-day="' + ds + '"><span class="wk-wd">' + WD[d.getDay()] + '</span><span class="wk-num">' + d.getDate() + '</span></div>'
       html += '<div class="week-col-body">'
       if (ver) {
         html += '<div class="ver-chip week" data-ver="' + ver.id + '" title="' + escapeHtml(ver.name + ' · ' + ver.requirements.length + ' 个需求') + '">🚀 ' + escapeHtml(ver.name) + ' · ' + ver.requirements.length + ' 需求</div>'
+      }
+      if (wlist.length) {
+        html += wlist.map((w) => {
+          const ri = reqInfo(w.reqId)
+          return '<div class="week-work" data-work-id="' + w.id + '" title="' + escapeHtml(w.content) + '"><div class="ww-top"><span class="ww-hours">📝 ' + hoursText(w.hours) + '</span>' + (ri ? '<span class="ww-req">' + escapeHtml(ri.version) + '</span>' : '') + '</div><div class="ww-content">' + escapeHtml(w.content) + '</div></div>'
+        }).join('')
       }
       html += list.map((t) => {
         const cat = catOf(t.cat)
@@ -576,6 +663,10 @@ function initCalendarPage() {
           (t.note ? '<div class="dp-note">' + escapeHtml(t.note) + '</div>' : '') + '</div></div>'
       }).join('')
     }
+    const wlist = worklogsOn(ds)
+    html += '<div class="dv-sec-head"><span>工作记录 <span class="hint" style="font-weight:400">' + wlist.length + ' 条 · ' + hoursText(totalHours(wlist)) + '</span></span><button type="button" class="btn" data-work-add="' + ds + '">＋ 记录工作</button></div>'
+    if (!wlist.length) html += '<div class="dp-empty" style="padding:14px 10px">这一天还没有工作记录，点击「记录工作」记下做了什么。</div>'
+    else html += wlist.map((w) => workCardHtml(w)).join('')
     html += '</div>'
     body.innerHTML = html
   }
@@ -600,8 +691,26 @@ function initCalendarPage() {
     let sub = WD[d.getDay()]
     if (ds === state.today) sub += ' · 今天'
     const list = todosOn(ds)
+    const wlist = worklogsOn(ds)
     const done = list.filter((t) => t.done).length
-    $('#daySub').textContent = sub + (list.length ? ' · 共 ' + list.length + ' 项' : '')
+    $('#daySub').textContent = sub + (list.length ? ' · 待办 ' + list.length + ' 项' : '') + (wlist.length ? ' · 工作 ' + hoursText(totalHours(wlist)) : '')
+    const seg = $('#dpSeg')
+    if (seg) {
+      seg.innerHTML = '<button type="button" data-dp-tab="todo" class="' + (state.dpTab !== 'work' ? 'on' : '') + '">待办 <span class="dp-seg-n">' + list.length + '</span></button>' +
+        '<button type="button" data-dp-tab="work" class="' + (state.dpTab === 'work' ? 'on' : '') + '">工作记录 <span class="dp-seg-n">' + wlist.length + (wlist.length ? ' · ' + hoursText(totalHours(wlist)) : '') + '</span></button>'
+      seg.querySelectorAll('[data-dp-tab]').forEach((b) => {
+        b.onclick = () => { state.dpTab = b.dataset.dpTab; renderDayPanel() }
+      })
+    }
+    const todoPane = $('#dpTodoPane')
+    const workPane = $('#dpWorkPane')
+    const onWork = state.dpTab === 'work'
+    if (todoPane) todoPane.hidden = onWork
+    if (workPane) workPane.hidden = !onWork
+    if (onWork) {
+      renderWorkPane(ds)
+      return
+    }
     const pct = list.length ? Math.round((done / list.length) * 100) : 0
     $('#dpBar').style.width = pct + '%'
     $('#dpProgressText').textContent = list.length ? (done === list.length ? '全部完成，干得漂亮 🎉' : '未完成 ' + (list.length - done) + ' 项') : '暂无待办'
@@ -1163,8 +1272,96 @@ function initCalendarPage() {
     setTimeout(() => { const i = $('#rTitle'); if (i) i.focus() }, 30)
   }
 
+  function openWorkModal(id, presetDate) {
+    const w = id ? (state.worklogs || []).find((x) => x.id === id) : null
+    const date = w ? w.date : (presetDate || state.selected)
+    const hours = w && w.hours != null ? w.hours : 1
+    const progress = w && w.progress != null ? w.progress : ''
+    $('#modalRoot').innerHTML =
+      '<div class="modal-mask" id="modalMask"><div class="modal">' +
+      '<div class="modal-head"><h3>' + (w ? '编辑工作记录' : '记录工作内容') + '</h3><button id="modalX" style="border:none;background:transparent;font-size:14px;color:var(--text-faint);padding:4px 6px">✕</button></div>' +
+      '<div class="modal-body">' +
+      '<div class="form-row"><label>日期</label>' + dateFieldHtml('wDate', date) + '</div>' +
+      '<div class="form-row"><label>关联需求</label><select id="wReq">' + reqOptionsHtml(w ? w.reqId || '' : '') + '</select></div>' +
+      '<div class="form-row"><label>工作内容</label><textarea id="wContent" style="height:92px" placeholder="今天做了什么，例如：开发日历工作记录功能，完成数据模型、接口与面板，联调了增删改查">' + escapeHtml(w ? w.content || '' : '') + '</textarea></div>' +
+      '<div class="form-row"><label>工时（小时）</label><input type="number" id="wHours" min="0" step="0.5" value="' + escapeHtml(String(hours)) + '" placeholder="如 2.5" /></div>' +
+      '<div class="form-row"><label>完成进度（%）</label><input type="number" id="wProgress" min="0" max="100" step="5" value="' + escapeHtml(String(progress)) + '" placeholder="可选，如 80" /></div>' +
+      '</div><div class="modal-foot">' +
+      (w ? '<button class="btn-danger" id="wDelete">删除</button>' : '') +
+      '<span class="spacer"></span><button class="btn" id="mCancel">取消</button><button class="btn-primary" id="mSave">' + (w ? '保存修改' : '保存记录') + '</button></div></div></div>'
+    const mask = $('#modalMask')
+    mask.addEventListener('click', (e) => { if (e.target === mask) closeModal() })
+    $('#modalX').onclick = closeModal
+    $('#mCancel').onclick = closeModal
+    bindDatePicker('wDate')
+    if ($('#wDelete')) $('#wDelete').onclick = () => deleteWorklog(w.id)
+    $('#mSave').onclick = () => {
+      const content = $('#wContent').value.trim()
+      if (!content) { toast('请填写工作内容'); $('#wContent').focus(); return }
+      const dateVal = $('#wDate').value
+      if (!dateVal) { toast('请选择日期'); return }
+      let hv = Number($('#wHours').value)
+      if (!Number.isFinite(hv) || hv < 0) hv = 0
+      hv = Math.round(hv * 10) / 10
+      const pRaw = String($('#wProgress').value || '').trim()
+      let pv = null
+      if (pRaw !== '') {
+        const pn = Number(pRaw)
+        if (Number.isFinite(pn)) pv = Math.max(0, Math.min(100, Math.round(pn)))
+      }
+      const data = { date: dateVal, reqId: $('#wReq').value || '', content, hours: hv, progress: pv }
+      state.worklogs = state.worklogs || []
+      if (w) {
+        Object.assign(w, data)
+        toast('工作记录已保存')
+      } else {
+        state.worklogs.push({ id: genId('w'), ...data })
+        toast('已记录工作：' + hoursText(hv))
+      }
+      state.selected = dateVal
+      state.dpTab = 'work'
+      closeModal()
+      render()
+    }
+    setTimeout(() => { const i = $('#wContent'); if (i) i.focus() }, 30)
+  }
+  async function deleteWorklog(id) {
+    const w = (state.worklogs || []).find((x) => x.id === id)
+    if (!w) return
+    if (!(await askConfirm('确定删除这条工作记录吗？删除后不可恢复。', '删除工作记录'))) return
+    state.worklogs = (state.worklogs || []).filter((x) => x.id !== id)
+    closeModal()
+    toast('已删除工作记录')
+    render()
+  }
+
   function bindGlobal() {
     onDoc('click', (e) => {
+      const wDel = e.target.closest('[data-work-del]')
+      if (wDel) {
+        e.stopPropagation()
+        deleteWorklog(wDel.dataset.workDel)
+        return
+      }
+      const wAdd = e.target.closest('[data-work-add]')
+      if (wAdd) {
+        e.stopPropagation()
+        openWorkModal(null, wAdd.dataset.workAdd || state.selected)
+        return
+      }
+      const wDay = e.target.closest('[data-work-day]')
+      if (wDay) {
+        e.stopPropagation()
+        state.dpTab = 'work'
+        selectDate(wDay.dataset.workDay)
+        return
+      }
+      const wCard = e.target.closest('[data-work-id]')
+      if (wCard) {
+        e.stopPropagation()
+        openWorkModal(wCard.dataset.workId)
+        return
+      }
       const verEl = e.target.closest('[data-ver]')
       if (verEl) {
         e.stopPropagation()
@@ -1205,7 +1402,7 @@ function initCalendarPage() {
     // 月视图空白格双击新建
     onDoc('dblclick', (e) => {
       const cell = e.target.closest('.day-cell')
-      if (cell && cell.dataset.day && !e.target.closest('.ev')) {
+      if (cell && cell.dataset.day && !e.target.closest('.ev') && !e.target.closest('.work-chip') && !e.target.closest('.ver-chip')) {
         state.selected = cell.dataset.day
         openModal(null, cell.dataset.day)
       }
@@ -1278,6 +1475,7 @@ function initCalendarPage() {
       if (res && Array.isArray(res.todos)) state.todos = res.todos
       if (res && Array.isArray(res.versions)) state.versions = res.versions
       if (res && Array.isArray(res.backlog)) state.backlog = res.backlog
+      if (res && Array.isArray(res.worklogs)) state.worklogs = res.worklogs
       if (state.versionId !== 'all' && state.versionId !== 'backlog' && !state.versions.some((v) => v.id === state.versionId)) {
         state.versionId = state.versions.length ? state.versions[0].id : 'all'
       }
@@ -1390,15 +1588,19 @@ onBeforeUnmount(() => { if (instance) { instance.destroy(); instance = null } })
               <button class="dp-add" id="dayAdd" title="在当天新建待办">＋</button>
             </div>
             <div class="dp-ver" id="dayVersion" hidden></div>
-            <div class="dp-progress">
-              <div class="dp-bar"><i id="dpBar" style="width:0%"></i></div>
-              <div class="dp-progress-text"><span id="dpProgressText">未完成 0 项</span><span id="dpDoneText">0 / 0</span></div>
+            <div class="dp-seg" id="dpSeg"></div>
+            <div id="dpTodoPane">
+              <div class="dp-progress">
+                <div class="dp-bar"><i id="dpBar" style="width:0%"></i></div>
+                <div class="dp-progress-text"><span id="dpProgressText">未完成 0 项</span><span id="dpDoneText">0 / 0</span></div>
+              </div>
+              <div class="dp-list" id="dayList"></div>
+              <div class="dp-quick">
+                <input id="quickInput" placeholder="添加待办，回车保存" />
+                <button id="quickAddBtn">添加</button>
+              </div>
             </div>
-            <div class="dp-list" id="dayList"></div>
-            <div class="dp-quick">
-              <input id="quickInput" placeholder="添加待办，回车保存" />
-              <button id="quickAddBtn">添加</button>
-            </div>
+            <div id="dpWorkPane" hidden></div>
           </aside>
         </div>
         </div><!-- /todoView -->

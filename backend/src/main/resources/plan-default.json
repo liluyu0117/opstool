@@ -61,5 +61,47 @@
     { "id": "r11", "title": "待办到期桌面提醒", "content": "待办设置提醒时间后，到点弹出桌面通知，支持「稍后提醒」与「标记完成」。", "owner": "我", "status": "todo", "prio": "important" },
     { "id": "r12", "title": "版本发布日自动生成上线待办", "content": "新建或修改版本发布日期时，自动在日历对应日期生成「上线 vX.Y.Z」待办事项。", "owner": "我", "status": "todo", "prio": "normal" },
     { "id": "r13", "title": "需求关联外部链接 / 文档", "content": "需求卡片支持附带设计稿、接口文档链接，方便评审与追溯。", "owner": "待分配", "status": "doing", "prio": "normal" }
+  ],
+  "worklogs": [
+      {
+          "id": "w1",
+          "date": "2026-12-28",
+          "reqId": "r2",
+          "content": "开发版本与需求合并页面：完成看板 / 列表切换、需求池筛选与拖拽改状态",
+          "hours": 3.5,
+          "progress": 75
+      },
+      {
+          "id": "w2",
+          "date": "2026-12-28",
+          "reqId": "r3",
+          "content": "上线注意事项接入 Vditor 即时渲染，支持模板插入与自动保存",
+          "hours": 1.5,
+          "progress": 100
+      },
+      {
+          "id": "w3",
+          "date": "2026-12-29",
+          "reqId": "",
+          "content": "整理发布文档：README 功能介绍、截图与 MIT License",
+          "hours": 1,
+          "progress": 80
+      },
+      {
+          "id": "w4",
+          "date": "2026-12-25",
+          "reqId": "r1",
+          "content": "完成日历待办月 / 周 / 日视图与待办增删改查",
+          "hours": 4,
+          "progress": 100
+      },
+      {
+          "id": "w5",
+          "date": "2026-12-22",
+          "reqId": "r4",
+          "content": "SQL 审计导出 CSV / JSON 与敏感字段脱敏",
+          "hours": 2,
+          "progress": 100
+      }
   ]
 }

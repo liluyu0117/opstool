@@ -162,7 +162,7 @@ function exportAll() {
 const sync = ref({ url: 'https://dav.jianguoyun.com/dav/', username: '', password: '', remoteDir: 'OpsTool', hasPassword: false, lastSyncAt: 0, lastRestoreAt: 0 })
 const syncBusy = ref('')
 const syncResult = ref(null)
-const REPORT_LABELS = { notes: '云笔记', sqlLibrary: 'SQL 库', connections: '连接信息', plan: '日历待办 / 版本' }
+const REPORT_LABELS = { notes: '云笔记', sqlLibrary: 'SQL 库', connections: '连接信息', plan: '日历待办 / 版本 / 工作记录' }
 
 async function loadSyncConfig() {
   try {
@@ -394,7 +394,7 @@ function reportRows(report) {
         </div>
         <div class="set-card">
           <h4>云盘同步（坚果云 WebDAV）</h4>
-          <div class="set-desc">通过坚果云 WebDAV 将 <b>云笔记 / SQL 库 / 连接信息 / 日历待办 / 版本记录</b> 备份到云端（坚果云 → 账户信息 → 安全选项 → 第三方应用管理 → 添加应用，获取「应用密码」，不是登录密码）。恢复采用「合并」策略：按记录更新时间取较新的一份，本地独有数据不会删除，冲突保留本地并列出；日历待办 / 版本记录按整份数据更新时间取较新的一份。恢复前自动把当前本地数据备份到数据目录下的 <code>backups</code>。</div>
+          <div class="set-desc">通过坚果云 WebDAV 将 <b>云笔记 / SQL 库 / 连接信息 / 日历待办 / 版本记录 / 工作记录</b> 备份到云端（坚果云 → 账户信息 → 安全选项 → 第三方应用管理 → 添加应用，获取「应用密码」，不是登录密码）。恢复采用「合并」策略：按记录更新时间取较新的一份，本地独有数据不会删除，冲突保留本地并列出；日历待办 / 版本记录 / 工作记录按整份数据更新时间取较新的一份。恢复前自动把当前本地数据备份到数据目录下的 <code>backups</code>。</div>
           <div class="sync-form">
             <div class="sync-row"><label>WebDAV 地址</label><input class="input" v-model.trim="sync.url" placeholder="https://dav.jianguoyun.com/dav/" /></div>
             <div class="sync-row"><label>账号</label><input class="input" v-model.trim="sync.username" placeholder="坚果云登录邮箱" /></div>
@@ -414,7 +414,7 @@ function reportRows(report) {
           <div v-if="syncResult" class="sync-result" :class="{ fail: syncResult.type === 'error' }">
             <template v-if="syncResult.type === 'push'">
               <div class="sync-result-title">✓ 已同步到云盘 <span class="hint">· {{ fmtTime(syncResult.syncedAt) }} · 目录 {{ syncResult.remoteDir }}</span></div>
-              <div class="hint">云笔记 {{ syncResult.notesCount }} 个顶层条目 · SQL 库 {{ syncResult.sqlCount }} 个脚本 · 连接 {{ syncResult.connCount }} 个 · 待办 {{ syncResult.todoCount || 0 }} 条 · 版本 {{ syncResult.versionCount || 0 }} 个 · 文件：{{ (syncResult.files || []).join('、') }}</div>
+              <div class="hint">云笔记 {{ syncResult.notesCount }} 个顶层条目 · SQL 库 {{ syncResult.sqlCount }} 个脚本 · 连接 {{ syncResult.connCount }} 个 · 待办 {{ syncResult.todoCount || 0 }} 条 · 版本 {{ syncResult.versionCount || 0 }} 个 · 工作记录 {{ syncResult.worklogCount || 0 }} 条 · 文件：{{ (syncResult.files || []).join('、') }}</div>
             </template>
             <template v-else-if="syncResult.type === 'preview'">
               <div class="sync-result-title">云盘差异预览 <span class="hint">· 云盘备份时间 {{ syncResult.remoteSyncedAt ? fmtTime(syncResult.remoteSyncedAt) : '未知' }} · 目录 {{ syncResult.remoteDir }}</span></div>

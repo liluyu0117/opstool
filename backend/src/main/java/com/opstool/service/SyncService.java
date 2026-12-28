@@ -422,6 +422,7 @@ public class SyncService {
         int todoCount = planData.get("todos") instanceof List<?> tl ? tl.size() : 0;
         int versionCount = planData.get("versions") instanceof List<?> vl ? vl.size() : 0;
         int backlogCount = planData.get("backlog") instanceof List<?> bl ? bl.size() : 0;
+        int worklogCount = planData.get("worklogs") instanceof List<?> wl ? wl.size() : 0;
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("ok", true);
         out.put("syncedAt", now);
@@ -433,7 +434,8 @@ public class SyncService {
         out.put("todoCount", todoCount);
         out.put("versionCount", versionCount);
         out.put("backlogCount", backlogCount);
-        out.put("planCount", todoCount + versionCount + backlogCount);
+        out.put("worklogCount", worklogCount);
+        out.put("planCount", todoCount + versionCount + backlogCount + worklogCount);
         return out;
     }
 
@@ -585,6 +587,17 @@ public class SyncService {
             for (Object o : list) {
                 if (o instanceof Map<?, ?> m) {
                     names.add("需求池 · " + (m.get("title") == null ? "未命名" : String.valueOf(m.get("title"))));
+                }
+            }
+        }
+        if (plan.get("worklogs") instanceof List<?> list) {
+            for (Object o : list) {
+                if (o instanceof Map<?, ?> m) {
+                    String content = m.get("content") == null ? "未命名" : String.valueOf(m.get("content"));
+                    if (content.length() > 30) {
+                        content = content.substring(0, 30) + "…";
+                    }
+                    names.add("工作记录 · " + content);
                 }
             }
         }
