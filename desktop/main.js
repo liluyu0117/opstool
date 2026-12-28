@@ -277,11 +277,39 @@ if (!gotLock) {
       mainWindow.focus()
     }
   })
-  app.on('window-all-closed', () => {
-    stopBackend()
-    app.quit()
+  let quitting = false
+  // 退出前先请求后端停止抓包（还原系统代理），再结束后端进程
+  const gracefulQuit = () => {
+    if (quitting) return
+    quitting = true
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      stopBackend()
+      app.exit(0)
+    }
+    try {
+      if (backendUrl) {
+        const req = http.request(backendUrl + 'api/capture/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, timeout: 800 }, () => finish())
+        req.on('error', finish)
+        req.on('timeout', () => { try { req.destroy() } catch (e) { /* ignore */ } ; finish() })
+        req.end('{}')
+        setTimeout(finish, 1500)
+        return
+      }
+    } catch (e) {
+      /* ignore */
+    }
+    finish()
+  }
+  app.on('window-all-closed', () => gracefulQuit())
+  app.on('before-quit', (e) => {
+    if (!quitting) {
+      e.preventDefault()
+      gracefulQuit()
+    }
   })
-  app.on('before-quit', () => stopBackend())
   process.on('exit', () => stopBackend())
   app.whenReady().then(() => {
     if (process.platform === 'win32') app.setAppUserModelId('com.opstool.desktop')
