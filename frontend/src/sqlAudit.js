@@ -1,5 +1,6 @@
 import { reactive } from 'vue'
 import { api } from './api.js'
+import { downloadText, fileStamp } from './exporters.js'
 
 // SQL audit trail: every SQL executed by the backend (query page, SQL library, table data browsing /
 // edits, DDL, scripts, table designer) is recorded server-side and listed in the 开发 page sidebar.
@@ -12,6 +13,7 @@ export const sqlAudit = reactive({
   q: '',
   source: 'all',
   status: 'all',
+  mask: false, // 脱敏显示敏感字段值
   selected: null, // record currently shown in the right-side detail view
   error: ''
 })
@@ -65,4 +67,51 @@ export function filterAuditItems(items, q, source, status) {
     const hay = [r.sql, r.connName, r.database, r.source, r.error, r.host].join(' ').toLowerCase()
     return hay.includes(kw)
   })
+}
+
+/** 敏感字段脱敏：对 password / token / secret / phone 等键后面的值替换为 ***。 */
+export function maskSensitiveSql(sql) {
+  let s = String(sql || '')
+  if (!s) return s
+  return s.replace(/((?:password|passwd|pwd|token|secret|access[_-]?key|private[_-]?key|phone|mobile|idcard|id_card|identity[_-]?no)\s*[=:]\s*)('[^']*'|"[^"]*"|[^\s,;)]+)/gi, "$1'***'")
+}
+
+export function auditSqlText(rec, mask) {
+  const s = String((rec && rec.sql) || '（无 SQL）')
+  return mask ? maskSensitiveSql(s) : s
+}
+
+function csvCell(v) {
+  const s = v == null ? '' : String(v)
+  return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s
+}
+
+export function exportAuditJson(items, mask = false) {
+  const rows = (items || []).map((r) => ({ ...r, sql: mask ? maskSensitiveSql(r.sql) : r.sql }))
+  const name = `sql-audit-${fileStamp()}.json`
+  downloadText(name, JSON.stringify(rows, null, 2), 'application/json;charset=utf-8')
+  return { count: rows.length, filename: name }
+}
+
+export function exportAuditCsv(items, mask = false) {
+  const rows = items || []
+  const head = ['时间', '来源', '连接', '地址', '数据库', '状态', '耗时(ms)', '返回/影响行', 'SQL', '错误']
+  const lines = [head.map(csvCell).join(',')]
+  for (const r of rows) {
+    lines.push([
+      r.at ? new Date(Number(r.at)).toLocaleString() : '',
+      r.source || '查询',
+      r.connName || '',
+      r.host || '',
+      r.database || '',
+      r.success ? '成功' : '失败',
+      r.elapsedMs == null ? '' : r.elapsedMs,
+      r.success ? `${r.rows || 0}/${r.affected || 0}` : '',
+      mask ? maskSensitiveSql(r.sql) : (r.sql || ''),
+      r.error || ''
+    ].map(csvCell).join(','))
+  }
+  const name = `sql-audit-${fileStamp()}.csv`
+  downloadText(name, '\ufeff' + lines.join('\r\n'), 'text/csv;charset=utf-8')
+  return { count: rows.length, filename: name }
 }

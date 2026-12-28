@@ -10,7 +10,7 @@ import PanelResizer from '../components/PanelResizer.vue'
 import DropSelect from '../components/DropSelect.vue'
 import { usePanelWidth } from '../resize.js'
 import { sqlLib, loadSqlLib, newSqlScript } from '../sqlLib.js'
-import { sqlAudit, loadSqlAudit, clearSqlAudit, auditSourceOptions, filterAuditItems, AUDIT_STATUS_OPTIONS } from '../sqlAudit.js'
+import { sqlAudit, loadSqlAudit, clearSqlAudit, auditSourceOptions, filterAuditItems, AUDIT_STATUS_OPTIONS, auditSqlText, exportAuditCsv, exportAuditJson } from '../sqlAudit.js'
 
 const listW = usePanelWidth('dev-list', 300, 220, 600)
 const auditW = usePanelWidth('sql-audit-side', 340, 180, 640)
@@ -331,6 +331,30 @@ function openAuditInQuery(rec) {
   }
 }
 
+function exportAuditCsvFile() {
+  if (!auditFiltered.value.length) {
+    toast('当前没有可导出的审计记录', 'info')
+    return
+  }
+  const r = exportAuditCsv(auditFiltered.value, sqlAudit.mask)
+  toast(`已导出 ${r.count} 条审计记录：${r.filename}`, 'success', 3500)
+}
+function exportAuditJsonFile() {
+  if (!auditFiltered.value.length) {
+    toast('当前没有可导出的审计记录', 'info')
+    return
+  }
+  const r = exportAuditJson(auditFiltered.value, sqlAudit.mask)
+  toast(`已导出 ${r.count} 条审计记录：${r.filename}`, 'success', 3500)
+}
+function auditCtx(ev, rec) {
+  openCtx(ev, [
+    { label: '查看详情', icon: '▤', action: () => selectAuditItem(rec) },
+    { label: '复制 SQL', icon: '⧉', action: () => copyText(auditSqlText(rec, sqlAudit.mask), 'SQL') },
+    { label: '导出筛选结果为 CSV', icon: '⇩', action: () => exportAuditCsvFile() },
+    { label: '导出筛选结果为 JSON', icon: '⇩', action: () => exportAuditJsonFile() }
+  ])
+}
 async function confirmClearAudit() {
   if (!sqlAudit.items.length) return
   if (!(await askConfirm('确定清空所有 SQL 审计记录吗？此操作不可恢复。', '清空 SQL 审计'))) return
@@ -534,6 +558,8 @@ onMounted(async () => {
             <div class="lp-title">SQL 审计 <span class="count">{{ auditFiltered.length }}</span></div>
             <div class="lp-head-actions">
               <button class="btn btn-ghost btn-sm icon-only" title="收起审计侧边栏（折叠为图标栏，给工作台腾出空间）" @click="setAuditCollapsed(true)">«</button>
+              <button class="btn btn-sm" :disabled="!auditFiltered.length" title="导出当前筛选结果为 CSV" @click="exportAuditCsvFile">导出 CSV</button>
+              <button class="btn btn-sm" :disabled="!auditFiltered.length" title="导出当前筛选结果为 JSON" @click="exportAuditJsonFile">JSON</button>
               <button class="btn btn-sm" :disabled="sqlAudit.loading" title="刷新审计记录" @click="loadSqlAudit()">{{ sqlAudit.loading ? '刷新中…' : '刷新' }}</button>
             </div>
           </div>
@@ -543,6 +569,7 @@ onMounted(async () => {
           <div class="audit-filters">
             <DropSelect size="sm" :model-value="sqlAudit.source" :options="auditSourceOpts" placeholder="来源" @update:model-value="(v) => (sqlAudit.source = v)" />
             <DropSelect size="sm" :model-value="sqlAudit.status" :options="AUDIT_STATUS_OPTIONS" placeholder="状态" @update:model-value="(v) => (sqlAudit.status = v)" />
+            <label class="set-check audit-mask" title="隐藏 SQL 中 password / token / phone 等敏感值"><input type="checkbox" v-model="sqlAudit.mask" /> 脱敏</label>
           </div>
           <div class="lp-scroll audit-scroll">
             <div v-if="sqlAudit.error" class="err-banner" style="margin: 4px 2px 8px">{{ sqlAudit.error }}</div>
@@ -555,6 +582,7 @@ onMounted(async () => {
                 class="audit-item"
                 :class="{ active: sqlAudit.selected && sqlAudit.selected.id === rec.id, fail: !rec.success }"
                 @click="selectAuditItem(rec)"
+                @contextmenu.prevent.stop="auditCtx($event, rec)"
               >
                 <div class="audit-top">
                   <span class="audit-src">{{ rec.source || '查询' }}</span>
@@ -566,7 +594,7 @@ onMounted(async () => {
                   <span v-if="rec.database" class="audit-db">{{ rec.database }}</span>
                   <span class="audit-stat">{{ rec.elapsedMs }} ms<template v-if="rec.success && rec.rows"> · {{ rec.rows }} 行</template><template v-if="rec.success && rec.affected"> · 影响 {{ rec.affected }} 行</template></span>
                 </div>
-                <div class="audit-sql">{{ rec.sql || '（无 SQL）' }}</div>
+                <div class="audit-sql">{{ auditSqlText(rec, sqlAudit.mask) }}</div>
                 <div v-if="rec.error" class="audit-err">{{ rec.error }}</div>
               </div>
             </template>
@@ -589,7 +617,7 @@ onMounted(async () => {
               <span class="av-sub">{{ auditTimeFull(selectedAudit.at) }}</span>
             </div>
             <div class="av-actions">
-              <button class="btn btn-sm" @click="copyText(selectedAudit.sql || '', 'SQL')">复制 SQL</button>
+              <button class="btn btn-sm" @click="copyText(auditSqlText(selectedAudit, sqlAudit.mask), 'SQL')">复制 SQL</button>
               <button v-if="canOpenAuditInQuery(selectedAudit)" class="btn btn-sm" @click="openAuditInQuery(selectedAudit)">在查询中打开</button>
               <button class="btn btn-sm" title="关闭详情" @click="sqlAudit.selected = null">关闭</button>
             </div>
@@ -608,7 +636,7 @@ onMounted(async () => {
             <span>SQL 语句</span>
             <span class="hint">{{ (selectedAudit.sql || '').length }} 字符</span>
           </div>
-          <pre class="av-sql">{{ selectedAudit.sql || '（无 SQL）' }}</pre>
+          <pre class="av-sql">{{ auditSqlText(selectedAudit, sqlAudit.mask) }}</pre>
         </div>
         <div v-show="store.devLeftTab !== 'sql' && !showAuditDetail" class="dev-conn-wrap">
         <template v-if="(store.devTabs || []).length">

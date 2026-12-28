@@ -1982,3 +1982,6 @@ kbd{font-family:var(--mono);font-size:11px;padding:1px 5px;border-radius:4px;bor
 .api-cookie-host{min-width:120px;font-weight:600}
 .api-cookie-val{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-dim)}
 .api-hist-filters{display:flex;gap:6px;flex-shrink:0}
+
+.audit-mask{font-size:11.5px;white-space:nowrap}
+.audit-filters .set-check{flex-shrink:0}
