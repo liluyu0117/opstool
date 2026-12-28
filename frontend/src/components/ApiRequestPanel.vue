@@ -136,6 +136,20 @@ const saveBusy = ref(false)
 const fileInput = ref(null)
 const importing = ref(false)
 const importTargetGroup = ref('')
+const importPreview = reactive({ open: false, label: '', filename: '', target: '', mode: 'skip', groups: [], items: [], busy: false })
+function importKeyOf(group, name, req) {
+  const r = req || {}
+  return (group || '默认') + '|' + (name || '') + '|' + String(r.method || '').toUpperCase() + '|' + String(r.url || '').trim()
+}
+const importConflictCount = computed(() => {
+  if (!importPreview.items.length) return 0
+  const existing = new Set((saved.items || []).map((it) => importKeyOf(it.group || '默认', it.name, it.request)))
+  let n = 0
+  for (const it of importPreview.items) {
+    if (existing.has(importKeyOf(it.group || '默认', it.name, it.request))) n++
+  }
+  return n
+})
 
 function loadVars() {
   try {
@@ -200,7 +214,8 @@ function onApiKeydown(e) {
     }
   }
   if (e.key === 'Escape') {
-    if (saveModal.open) saveModal.open = false
+    if (importPreview.open) importPreview.open = false
+    else if (saveModal.open) saveModal.open = false
     else if (curlModal.open) curlModal.open = false
     else if (varModal.value) closeVarModal()
     else if (optModal.value) optModal.value = false
@@ -981,28 +996,37 @@ async function handleImportText(text, filename, targetGroup) {
     reqItems = res.items.map((it) => ({ ...it, group: target }))
     reqGroups = target === '默认' ? ['默认'] : ['默认', target]
   }
-  let summary
-  if (target) {
-    summary = `识别到 ${res.label}：共 ${res.items.length} 个接口。是否全部导入到目录「${target}」？（同名同请求的接口会自动跳过）`
-  } else {
-    const customGroups = res.groups.filter((g) => g !== '默认').length
-    summary = `识别到 ${res.label}：共 ${res.items.length} 个接口${customGroups ? '、' + customGroups + ' 个目录' : ''}。是否导入到「已保存接口」？（同名同目录同请求的接口会自动跳过）`
-  }
-  if (!(await askConfirm(summary, target ? '导入到目录「' + target + '」' : '导入接口'))) return
+  importPreview.open = true
+  importPreview.label = res.label
+  importPreview.filename = filename || ''
+  importPreview.target = target
+  importPreview.mode = 'skip'
+  importPreview.groups = reqGroups
+  importPreview.items = reqItems
+  importPreview.busy = false
+}
+async function confirmImport() {
+  if (importPreview.busy || importing.value) return
   importing.value = true
+  importPreview.busy = true
+  const target = importPreview.target
   try {
-    const out = await api.post('/api/api-request/import', { groups: reqGroups, items: reqItems })
+    const out = await api.post('/api/api-request/import', { groups: importPreview.groups, items: importPreview.items, mode: importPreview.mode })
     saved.groups = out.groups && out.groups.length ? out.groups : saved.groups
     saved.items = out.items || saved.items
     sideTab.value = 'saved'
     sideQ.value = ''
     if (target) expandFolder(target)
-    const msg = (target ? `已将 ${out.imported} 个接口导入到目录「${target}」` : `已导入 ${out.imported} 个接口`) + (out.skipped ? `（跳过 ${out.skipped} 个重复接口）` : '')
-    toast(msg, 'success', 4000)
+    const parts = [`已导入 ${out.imported} 个接口`]
+    if (out.updated) parts.push(`更新 ${out.updated} 个`)
+    if (out.skipped) parts.push(`跳过 ${out.skipped} 个重复`)
+    toast(parts.join('，') + (target ? `（目录：${target}）` : ''), 'success', 4500)
+    importPreview.open = false
   } catch (e) {
     toast(e.message || '导入失败', 'error', 5000)
   } finally {
     importing.value = false
+    importPreview.busy = false
   }
 }
 async function importFromUrl(group) {
@@ -1326,6 +1350,53 @@ function doExport(kind) {
     </section>
 
     <!-- 保存接口 -->
+    <!-- 导入预览 -->
+    <div v-if="importPreview.open" class="modal-mask" @click.self="importPreview.open = false">
+      <div class="modal" style="width: 620px">
+        <div class="modal-head">
+          <h3>{{ importPreview.target ? '导入到目录「' + importPreview.target + '」' : '导入接口' }}</h3>
+          <button class="btn btn-ghost btn-sm" @click="importPreview.open = false">✕</button>
+        </div>
+        <div class="modal-body" style="gap: 10px">
+          <div class="imp-summary">
+            <span>识别到 <b>{{ importPreview.label }}</b>{{ importPreview.filename ? '（' + importPreview.filename + '）' : '' }}：共 <b>{{ importPreview.items.length }}</b> 个接口</span>
+            <span v-if="importPreview.target" class="badge badge-emerald">目标目录：{{ importPreview.target }}</span>
+            <span v-else-if="importPreview.groups.filter(g => g !== '默认').length" class="hint">目录：{{ importPreview.groups.join('、') }}</span>
+          </div>
+          <div v-if="importConflictCount" class="imp-conflict-tip">
+            检测到 <b>{{ importConflictCount }}</b> 个接口与现有接口重复（同目录 + 同名 + 同方法 + 同 URL），请选择处理方式：
+          </div>
+          <div class="imp-modes">
+            <label class="imp-mode" :class="{ on: importPreview.mode === 'skip' }">
+              <input type="radio" value="skip" v-model="importPreview.mode" />
+              <div><b>跳过重复</b><span>保留现有接口，不导入重复项</span></div>
+            </label>
+            <label class="imp-mode" :class="{ on: importPreview.mode === 'overwrite' }">
+              <input type="radio" value="overwrite" v-model="importPreview.mode" />
+              <div><b>覆盖已有</b><span>用导入文件中的定义更新现有接口</span></div>
+            </label>
+            <label class="imp-mode" :class="{ on: importPreview.mode === 'duplicate' }">
+              <input type="radio" value="duplicate" v-model="importPreview.mode" />
+              <div><b>另存副本</b><span>全部作为新接口导入（可能出现同名重复）</span></div>
+            </label>
+          </div>
+          <div class="imp-list">
+            <div v-for="(it, i) in importPreview.items.slice(0, 200)" :key="i" class="imp-row">
+              <span class="cap-method" :class="'m-' + String(it.request.method || 'get').toLowerCase()">{{ it.request.method }}</span>
+              <span class="imp-name">{{ it.name }}</span>
+              <span class="imp-url mono" :title="it.request.url">{{ it.request.url || '（无 URL）' }}</span>
+              <span class="badge badge-gray">{{ it.group }}</span>
+            </div>
+            <div v-if="importPreview.items.length > 200" class="hint">仅预览前 200 条，共 {{ importPreview.items.length }} 条</div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn" @click="importPreview.open = false">取消</button>
+          <button class="btn btn-primary" :disabled="importPreview.busy" @click="confirmImport">{{ importPreview.busy ? '导入中…' : '确认导入（' + importPreview.items.length + '）' }}</button>
+        </div>
+      </div>
+    </div>
+
     <div v-if="saveModal.open" class="modal-mask" @click.self="saveModal.open = false">
       <div class="modal" style="width: 480px">
         <div class="modal-head">

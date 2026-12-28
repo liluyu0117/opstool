@@ -204,14 +204,19 @@ public class ApiRequestStore {
         if (inItems.size() > 2000) {
             inItems = inItems.subList(0, 2000);
         }
-        java.util.Set<String> existing = new java.util.HashSet<>();
+        String mode = str(body.get("mode")).trim().toLowerCase();
+        if (!mode.equals("overwrite") && !mode.equals("duplicate")) {
+            mode = "skip";
+        }
+        Map<String, Map<String, Object>> existing = new LinkedHashMap<>();
         for (Map<String, Object> it : savedItems()) {
-            existing.add(importKey(str(it.get("group")), str(it.get("name")), it.get("request")));
+            existing.putIfAbsent(importKey(str(it.get("group")), str(it.get("name")), it.get("request")), it);
         }
         List<String> groups = savedGroups();
         long now = System.currentTimeMillis();
         List<Map<String, Object>> newItems = new ArrayList<>();
         int skipped = 0;
+        int updated = 0;
         for (Map<String, Object> src : inItems) {
             String name = str(src.get("name")).trim();
             if (name.isEmpty()) {
@@ -225,12 +230,25 @@ public class ApiRequestStore {
                 group = group.substring(0, 40);
             }
             Map<String, Object> req = src.get("request") instanceof Map<?, ?> rm ? stringKeyMap(rm) : new LinkedHashMap<>();
+            List<Object> tags = src.get("tags") instanceof List<?> tl ? new ArrayList<>(tl) : new ArrayList<>();
             String key = importKey(group, name, req);
-            if (!existing.add(key)) {
-                skipped++;
+            Map<String, Object> hit = existing.get(key);
+            if (hit != null && !"duplicate".equals(mode)) {
+                if ("overwrite".equals(mode)) {
+                    hit.put("name", name);
+                    hit.put("group", group);
+                    hit.put("tags", tags);
+                    hit.put("request", req);
+                    hit.put("updatedAt", now);
+                    if (!groups.contains(group)) {
+                        groups.add(group);
+                    }
+                    updated++;
+                } else {
+                    skipped++;
+                }
                 continue;
             }
-            List<Object> tags = src.get("tags") instanceof List<?> tl ? new ArrayList<>(tl) : new ArrayList<>();
             if (!groups.contains(group)) {
                 groups.add(group);
             }
@@ -243,20 +261,27 @@ public class ApiRequestStore {
             item.put("createdAt", now);
             item.put("updatedAt", now);
             newItems.add(item);
+            if (!"duplicate".equals(mode)) {
+                existing.put(key, item);
+            }
         }
         for (String g : inGroups) {
             if (!groups.contains(g)) {
                 groups.add(g);
             }
         }
-        if (!newItems.isEmpty()) {
-            savedItems().addAll(0, newItems);
+        if (!newItems.isEmpty() || updated > 0) {
+            if (!newItems.isEmpty()) {
+                savedItems().addAll(0, newItems);
+            }
             persist(savedFile, saved);
         }
         Map<String, Object> out = listSaved();
         out.put("imported", newItems.size());
+        out.put("updated", updated);
         out.put("skipped", skipped);
         out.put("total", inItems.size());
+        out.put("mode", mode);
         return out;
     }
 
