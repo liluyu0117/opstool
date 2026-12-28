@@ -14,3 +14,6 @@ logging:
   level:
     root: INFO
     com.opstool: INFO
+
+opstool:
+  version: 0.3.0

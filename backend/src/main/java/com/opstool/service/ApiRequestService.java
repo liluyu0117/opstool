@@ -192,6 +192,10 @@ public class ApiRequestService {
                     .version(HttpClient.Version.HTTP_1_1)
                     .connectTimeout(Duration.ofSeconds(Math.min(timeoutSec, 30)))
                     .followRedirects(follow ? HttpClient.Redirect.NORMAL : HttpClient.Redirect.NEVER);
+            String proxy = str(options.get("proxy")).trim();
+            if (!proxy.isEmpty()) {
+                cb.proxy(proxySelector(proxy));
+            }
             if (ignoreSsl) {
                 SSLContext sc = trustAllContext();
                 SSLParameters sp = new SSLParameters();
@@ -391,6 +395,31 @@ public class ApiRequestService {
         } catch (Exception e) {
             throw new ApiException("下载文档失败：" + friendlyError(e));
         }
+    }
+
+    private static java.net.ProxySelector proxySelector(String proxy) {
+        String p = proxy == null ? "" : proxy.trim();
+        if (p.isEmpty()) {
+            return null;
+        }
+        if (!p.contains("://")) {
+            p = "http://" + p;
+        }
+        URI u;
+        try {
+            u = URI.create(p);
+        } catch (Exception e) {
+            throw new ApiException("代理地址格式不正确：" + proxy + "（示例：http://127.0.0.1:7890）");
+        }
+        String host = u.getHost();
+        int port = u.getPort();
+        if (host == null || host.isEmpty()) {
+            throw new ApiException("代理地址格式不正确：" + proxy + "（示例：http://127.0.0.1:7890）");
+        }
+        if (port <= 0) {
+            port = 80;
+        }
+        return java.net.ProxySelector.of(new java.net.InetSocketAddress(host, port));
     }
 
     private static String friendlyError(Throwable e) {
