@@ -3,6 +3,7 @@ import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { api } from '../api.js'
 import { toast, askConfirm } from '../ui.js'
 import DropSelect from './DropSelect.vue'
+import { apiEnvState, envNames, envVarMap, setActiveEnv } from '../apiEnv.js'
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 const methodOptions = METHODS.map((m) => ({ label: m, value: m }))
@@ -47,21 +48,13 @@ const batchResult = ref(null)
 const editorTab = ref('assertions')
 const statusByKey = reactive({})
 
-function loadEnvVars() {
-  const map = {}
-  try {
-    const arr = JSON.parse(localStorage.getItem('ops_api_vars') || '[]')
-    if (Array.isArray(arr)) {
-      for (const v of arr) {
-        const k = String((v && v.key) || '').trim()
-        if (k) map[k] = String(v && v.value != null ? v.value : '')
-      }
-    }
-  } catch (e) { /* ignore */ }
-  return map
-}
-const envVars = computed(() => loadEnvVars())
+const envVars = computed(() => envVarMap())
 const envCount = computed(() => Object.keys(envVars.value).length)
+const envOptions = computed(() => envNames.value.map((n) => ({ label: n, value: n })))
+function changeEnv(n) {
+  setActiveEnv(n)
+  toast('当前测试环境：' + n, 'success')
+}
 
 function normalizeCase(data) {
   const d = data && typeof data === 'object' ? data : {}
@@ -318,7 +311,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           </div>
         </div>
       </div>
-      <div class="tr-side-foot">环境变量：{{ envCount }} 个（来自「API 请求」的变量，支持 <code v-pre>{{var}}</code> 引用）</div>
+      <div class="tr-side-foot">
+        <div class="tr-side-env">
+          <span class="hint">环境</span>
+          <div style="width: 118px"><DropSelect size="sm" :model-value="apiEnvState.active" :options="envOptions" @update:model-value="changeEnv" /></div>
+          <span class="hint">{{ envCount }} 个变量</span>
+        </div>
+        <div class="hint">与「API 请求」共用环境变量，支持 <code v-pre>{{var}}</code> 引用</div>
+      </div>
     </aside>
 
     <section class="tr-main">

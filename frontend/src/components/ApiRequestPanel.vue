@@ -9,6 +9,8 @@ import PanelResizer from './PanelResizer.vue'
 import { usePanelWidth } from '../resize.js'
 import { parseImportText, exportApiData } from '../apiFormats.js'
 import { settings } from '../settings.js'
+import { apiEnvState, activeVars, envNames, persistEnvs, envVarMap, setActiveEnv, addEnv, renameEnv, deleteEnv, setEnvVars, mergeEnvs, envsForBackup } from '../apiEnv.js'
+import { downloadBlob, downloadText, fileStamp } from '../exporters.js'
 
 const props = defineProps({ replay: { type: Object, default: null } })
 const emit = defineEmits(['replayed'])
@@ -73,7 +75,7 @@ function normalizeRequest(data) {
   out.bodyType = ['none', 'json', 'form-urlencoded', 'form-data', 'raw'].includes(d.bodyType) ? d.bodyType : 'none'
   out.body = String(d.body != null ? d.body : '')
   out.rawContentType = String(d.rawContentType || 'text/plain')
-  out.formFields = Array.isArray(d.formFields) ? d.formFields.map((f) => ({ key: String(f && f.key != null ? f.key : ''), value: String(f && f.value != null ? f.value : ''), enabled: !f || f.enabled !== false })) : []
+  out.formFields = Array.isArray(d.formFields) ? d.formFields.map((f) => ({ key: String(f && f.key != null ? f.key : ''), value: String(f && f.value != null ? f.value : ''), enabled: !f || f.enabled !== false, fileName: String((f && f.fileName) || ''), fileBase64: String((f && f.fileBase64) || '') })) : []
   const a = d.auth && typeof d.auth === 'object' ? d.auth : {}
   out.auth = {
     type: ['none', 'bearer', 'basic', 'apikey'].includes(a.type) ? a.type : 'none',
@@ -126,9 +128,138 @@ const reqTab = ref('params')
 const respTab = ref('body')
 const respView = ref('tree')
 const respTreeSignal = ref({ v: 0, open: true })
+const respSearch = ref('')
+
+/* ---------- 多标签请求页签 ---------- */
+const reqTabs = ref([])
+const activeTabKey = ref('')
+let tabSeq = 1
+function tabTitleOf(r) {
+  return String((r && (r.name || r.url)) || '新请求').replace(/^https?:\/\//, '').slice(0, 26)
+}
+function snapshotTab() {
+  const t = reqTabs.value.find((x) => x.key === activeTabKey.value)
+  if (!t) return
+  t.req = normalizeRequest(JSON.parse(JSON.stringify(req)))
+  t.title = tabTitleOf(t.req)
+  t.response = response.value
+  t.sendError = sendError.value
+}
+function initTabs() {
+  if (reqTabs.value.length) return
+  const key = 't' + tabSeq++
+  const n = normalizeRequest(JSON.parse(JSON.stringify(req)))
+  reqTabs.value.push({ key, title: tabTitleOf(n), req: n, response: null, sendError: '' })
+  activeTabKey.value = key
+}
+function newTab(data, opts = {}) {
+  snapshotTab()
+  const key = 't' + tabSeq++
+  const n = normalizeRequest(data || blankRequest())
+  reqTabs.value.push({ key, title: tabTitleOf(n), req: n, response: null, sendError: '' })
+  activeTabKey.value = key
+  Object.assign(req, n)
+  response.value = null
+  sendError.value = ''
+  reqTab.value = 'params'
+  if (!opts.silent) toast('已新建请求页签', 'success')
+}
+function switchTab(key) {
+  if (key === activeTabKey.value) return
+  snapshotTab()
+  const t = reqTabs.value.find((x) => x.key === key)
+  if (!t) return
+  activeTabKey.value = key
+  Object.assign(req, normalizeRequest(t.req))
+  response.value = t.response || null
+  sendError.value = t.sendError || ''
+  respTab.value = 'body'
+}
+function closeTab(key) {
+  const idx = reqTabs.value.findIndex((x) => x.key === key)
+  if (idx < 0) return
+  const wasActive = key === activeTabKey.value
+  reqTabs.value.splice(idx, 1)
+  if (!reqTabs.value.length) {
+    const k = 't' + tabSeq++
+    const n = normalizeRequest(blankRequest())
+    reqTabs.value.push({ key: k, title: '新请求', req: n, response: null, sendError: '' })
+    activeTabKey.value = k
+    Object.assign(req, n)
+    response.value = null
+    sendError.value = ''
+    return
+  }
+  if (wasActive) {
+    const next = reqTabs.value[Math.min(idx, reqTabs.value.length - 1)]
+    activeTabKey.value = next.key
+    Object.assign(req, normalizeRequest(next.req))
+    response.value = next.response || null
+    sendError.value = next.sendError || ''
+  }
+}
+
+/* ---------- Cookie 管理（按 host 保存，来自响应 Set-Cookie，可手动编辑） ---------- */
+const cookies = reactive({})
+try { Object.assign(cookies, JSON.parse(localStorage.getItem('ops_api_cookies') || '{}')) } catch (e) { /* ignore */ }
+const cookieModal = reactive({ open: false, host: '', text: '' })
+function persistCookies() {
+  try { localStorage.setItem('ops_api_cookies', JSON.stringify(cookies)) } catch (e) { /* ignore */ }
+}
+function hostOfUrl(u) {
+  const m = /^https?:\/\/([^/?#]+)/i.exec(String(u || '').trim())
+  return m ? m[1].toLowerCase() : ''
+}
+function cookieHeaderFor(url) {
+  const h = hostOfUrl(url)
+  return h && cookies[h] ? cookies[h] : ''
+}
+function collectResponseCookies(resp, url) {
+  if (!resp || !resp.ok) return
+  const host = hostOfUrl(url)
+  if (!host) return
+  const list = (resp.headers || []).filter((h) => h && String(h.name || '').toLowerCase() === 'set-cookie')
+  if (!list.length) return
+  const jar = {}
+  for (const part of String(cookies[host] || '').split(';')) {
+    const i = part.indexOf('=')
+    if (i > 0) jar[part.slice(0, i).trim()] = part.slice(i + 1).trim()
+  }
+  for (const h of list) {
+    const pair = String(h.value || '').split(';')[0]
+    const i = pair.indexOf('=')
+    if (i > 0) jar[pair.slice(0, i).trim()] = pair.slice(i + 1).trim()
+  }
+  cookies[host] = Object.entries(jar).map(([k, v]) => k + '=' + v).join('; ')
+  persistCookies()
+}
+function openCookieModal() {
+  const host = hostOfUrl(req.url)
+  cookieModal.host = host
+  cookieModal.text = host ? (cookies[host] || '') : ''
+  cookieModal.open = true
+}
+function saveCookieModal() {
+  const host = cookieModal.host || hostOfUrl(req.url)
+  if (!host) {
+    toast('当前 URL 没有有效的主机名（请填写 http(s)://host/...）', 'info')
+    return
+  }
+  const text = String(cookieModal.text || '').trim()
+  if (text) cookies[host] = text
+  else delete cookies[host]
+  persistCookies()
+  cookieModal.open = false
+  toast('Cookie 已保存', 'success')
+}
+function deleteCookieHost(host) {
+  delete cookies[host]
+  persistCookies()
+  if (cookieModal.host === host) cookieModal.text = ''
+}
 
 const varModal = ref(false)
-const vars = ref(loadVars())
+const vars = activeVars
 const saveModal = reactive({ open: false, isNew: true, name: '', group: '默认', tagsText: '' })
 const curlModal = reactive({ open: false, text: '' })
 const optModal = ref(false)
@@ -151,24 +282,12 @@ const importConflictCount = computed(() => {
   return n
 })
 
-function loadVars() {
-  try {
-    const arr = JSON.parse(localStorage.getItem('ops_api_vars') || '[]')
-    if (Array.isArray(arr)) {
-      return arr.map((v) => ({ key: String(v && v.key != null ? v.key : ''), value: String(v && v.value != null ? v.value : '') }))
-    }
-  } catch (e) { /* ignore */ }
-  return []
-}
 function persistVars() {
-  try { localStorage.setItem('ops_api_vars', JSON.stringify(vars.value)) } catch (e) { /* ignore */ }
+  persistEnvs()
 }
 const varsMap = computed(() => {
   const m = new Map()
-  for (const v of vars.value) {
-    const k = String(v.key || '').trim()
-    if (k) m.set(k, String(v.value != null ? v.value : ''))
-  }
+  for (const [k, v] of Object.entries(envVarMap())) m.set(k, v)
   return m
 })
 
@@ -179,10 +298,9 @@ function loadRequest(data) {
   sendError.value = ''
 }
 function newRequest() {
-  loadRequest(blankRequest())
-  reqTab.value = 'params'
+  newTab(blankRequest(), { silent: true })
   sideTab.value = 'saved'
-  toast('已新建请求', 'success')
+  toast('已新建请求页签', 'success')
 }
 
 async function loadSaved() {
@@ -214,7 +332,8 @@ function onApiKeydown(e) {
     }
   }
   if (e.key === 'Escape') {
-    if (importPreview.open) importPreview.open = false
+    if (cookieModal.open) cookieModal.open = false
+    else if (importPreview.open) importPreview.open = false
     else if (saveModal.open) saveModal.open = false
     else if (curlModal.open) curlModal.open = false
     else if (varModal.value) closeVarModal()
@@ -223,6 +342,7 @@ function onApiKeydown(e) {
 }
 
 onMounted(async () => {
+  initTabs()
   window.addEventListener('keydown', onApiKeydown)
   await Promise.all([loadSaved(), loadHistory()])
 })
@@ -235,6 +355,7 @@ onBeforeUnmount(() => {
 watch(() => props.replay, (v) => {
   if (!v) return
   loadRequest({ ...blankRequest(), ...v })
+  snapshotTab()
   reqTab.value = 'params'
   sideTab.value = 'saved'
   toast('已回填请求，可修改后发送', 'success')
@@ -259,10 +380,33 @@ const savedTree = computed(() => {
   if (q) return tree.filter((g) => g.items.length)
   return tree
 })
+const historyStatus = ref('全部')
+const historyTime = ref('全部')
+const historyStatusOpts = ['全部', '2xx', '3xx', '4xx', '5xx', 'ERR'].map((v) => ({ label: v === '全部' ? '全部状态' : v, value: v }))
+const historyTimeOpts = [
+  { label: '全部时间', value: '全部' },
+  { label: '近 1 小时', value: '1h' },
+  { label: '近 24 小时', value: '24h' },
+  { label: '近 7 天', value: '7d' }
+]
 const historyFiltered = computed(() => {
   const q = sideQ.value.trim().toLowerCase()
-  if (!q) return history.value
-  return history.value.filter((h) => [h.method, h.url, String(h.status || '')].join(' ').toLowerCase().includes(q))
+  const now = Date.now()
+  const span = historyTime.value === '1h' ? 3600 * 1000 : historyTime.value === '24h' ? 24 * 3600 * 1000 : historyTime.value === '7d' ? 7 * 24 * 3600 * 1000 : 0
+  return history.value.filter((h) => {
+    if (historyStatus.value !== '全部') {
+      const code = Number(h.status || 0)
+      if (historyStatus.value === 'ERR') {
+        if (h.ok !== false && code !== 0) return false
+      } else {
+        const want = Number(historyStatus.value.charAt(0))
+        if (!code || Math.floor(code / 100) !== want) return false
+      }
+    }
+    if (span && h.at && now - Number(h.at) > span) return false
+    if (!q) return true
+    return [h.method, h.url, String(h.status || '')].join(' ').toLowerCase().includes(q)
+  })
 })
 const saveGroupOptions = computed(() => [...saved.groups.map((g) => ({ label: g, value: g })), { label: '＋ 新建目录…', value: '__new__' }])
 
@@ -338,6 +482,31 @@ function addFormField() {
 function removeFormField(i) {
   req.formFields.splice(i, 1)
 }
+function onPickFormFile(f, ev) {
+  const file = ev.target && ev.target.files && ev.target.files[0]
+  if (!file) return
+  if (file.size > 20 * 1024 * 1024) {
+    toast('文件过大（超过 20MB）', 'error', 4000)
+    ev.target.value = ''
+    return
+  }
+  const reader = new FileReader()
+  reader.onload = () => {
+    const s = String(reader.result || '')
+    const idx = s.indexOf(',')
+    f.fileBase64 = idx >= 0 ? s.slice(idx + 1) : ''
+    f.fileName = file.name
+    if (!String(f.key || '').trim()) f.key = file.name.replace(/\.[^.]+$/, '')
+    if (!String(f.value || '').trim()) f.value = file.name
+    toast('已选择文件：' + file.name, 'success')
+  }
+  reader.readAsDataURL(file)
+  ev.target.value = ''
+}
+function clearFormFile(f) {
+  f.fileName = ''
+  f.fileBase64 = ''
+}
 function setBodyType(t) {
   req.bodyType = t
   if (t === 'json' && !String(req.body || '').trim()) {
@@ -367,34 +536,68 @@ function resolveString(str, missing) {
   })
 }
 function addVar() {
-  vars.value.push({ key: '', value: '' })
+  const env = apiEnvState.environments.find((e) => e.name === apiEnvState.active) || apiEnvState.environments[0]
+  env.vars.push({ key: '', value: '' })
 }
 function removeVar(i) {
-  vars.value.splice(i, 1)
-  persistVars()
+  const env = apiEnvState.environments.find((e) => e.name === apiEnvState.active) || apiEnvState.environments[0]
+  env.vars.splice(i, 1)
+  persistEnvs()
 }
 function closeVarModal() {
-  vars.value = vars.value.filter((v) => String(v.key || '').trim() !== '')
-  persistVars()
+  const env = apiEnvState.environments.find((e) => e.name === apiEnvState.active) || apiEnvState.environments[0]
+  env.vars = env.vars.filter((v) => String(v.key || '').trim() !== '')
+  persistEnvs()
   varModal.value = false
+}
+async function newEnvPrompt() {
+  const name = await askText('新建环境', '', '环境名称，如 dev / test / prod')
+  const n = String(name || '').trim()
+  if (!n) return
+  const r = addEnv(n)
+  if (!r.ok) { toast(r.error, 'error', 3000); return }
+  toast('已新建并切换到环境：' + n, 'success')
+}
+async function renameEnvPrompt() {
+  const cur = apiEnvState.active
+  const name = await askText('重命名环境', cur, '环境名称')
+  const n = String(name || '').trim()
+  if (!n || n === cur) return
+  const r = renameEnv(cur, n)
+  if (!r.ok) { toast(r.error, 'error', 3000); return }
+  toast('环境已重命名', 'success')
+}
+async function removeEnvPrompt() {
+  const cur = apiEnvState.active
+  if (!(await askConfirm(`确定删除环境「${cur}」吗？环境内的变量会一起删除。`, '删除环境'))) return
+  const r = deleteEnv(cur)
+  if (!r.ok) { toast(r.error, 'error', 3000); return }
+  toast('环境已删除', 'success')
 }
 
 /* ---------- Send ---------- */
 function buildPayload() {
   const missing = new Set()
   const r = (s) => resolveString(s, missing)
+  const resolvedUrl = r(req.url).trim()
+  const headers = req.headers
+    .filter((h) => h.enabled && String(h.key || '').trim() !== '')
+    .map((h) => ({ key: String(h.key).trim(), value: r(h.value), enabled: true }))
+  // 自动附带当前 host 已保存的 Cookie（用户手动填了 Cookie 请求头时不再追加）
+  const jarCookie = cookieHeaderFor(resolvedUrl)
+  if (jarCookie && !headers.some((h) => h.key.toLowerCase() === 'cookie')) {
+    headers.push({ key: 'Cookie', value: jarCookie, enabled: true })
+  }
   const payload = {
     method: req.method,
-    url: r(req.url).trim(),
-    headers: req.headers
-      .filter((h) => h.enabled && String(h.key || '').trim() !== '')
-      .map((h) => ({ key: String(h.key).trim(), value: r(h.value), enabled: true })),
+    url: resolvedUrl,
+    headers,
     bodyType: req.bodyType,
     body: r(req.body),
     rawContentType: req.rawContentType,
     formFields: req.formFields
       .filter((f) => f.enabled && String(f.key || '').trim() !== '')
-      .map((f) => ({ key: String(f.key).trim(), value: r(f.value), enabled: true })),
+      .map((f) => ({ key: String(f.key).trim(), value: r(f.value), enabled: true, fileName: f.fileName || '', fileBase64: f.fileBase64 || '' })),
     auth: {
       ...req.auth,
       token: r(req.auth.token),
@@ -423,11 +626,13 @@ async function sendRequest() {
   sendError.value = ''
   respTab.value = 'body'
   respView.value = 'tree'
+  respSearch.value = ''
   controller = new AbortController()
   try {
     const res = await api.post('/api/api-request/send', payload, { signal: controller.signal })
     response.value = res
     if (res && res.ok) {
+      collectResponseCookies(res, payload.url)
       toast('请求完成 · ' + res.status + ' ' + res.statusText + ' · ' + res.durationMs + ' ms', 'success')
     } else {
       sendError.value = (res && res.error) || '请求失败'
@@ -446,8 +651,65 @@ async function sendRequest() {
   } finally {
     sending.value = false
     controller = null
+    snapshotTab()
   }
 }
+function downloadResponse() {
+  const r = response.value
+  if (!r || !r.ok) return
+  const ct = String(r.contentType || '').split(';')[0].trim().toLowerCase()
+  let ext = 'txt'
+  if (ct.includes('json')) ext = 'json'
+  else if (ct.includes('html')) ext = 'html'
+  else if (ct.includes('xml')) ext = 'xml'
+  else if (ct.includes('javascript')) ext = 'js'
+  else if (ct.includes('csv')) ext = 'csv'
+  else if (ct.includes('png')) ext = 'png'
+  else if (ct.includes('jpeg') || ct.includes('jpg')) ext = 'jpg'
+  else if (ct.includes('pdf')) ext = 'pdf'
+  const name = `response-${fileStamp()}.${ext}`
+  try {
+    if (r.bodyEncoding === 'base64') {
+      const bin = atob(r.body || '')
+      const arr = new Uint8Array(bin.length)
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i)
+      downloadBlob(name, new Blob([arr], { type: ct || 'application/octet-stream' }))
+    } else {
+      downloadText(name, r.body || '', (ct || 'text/plain') + ';charset=utf-8')
+    }
+    toast('已下载响应：' + name, 'success', 3000)
+  } catch (e) {
+    toast(e.message || '下载失败', 'error', 4000)
+  }
+}
+function escHtml(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+function escReg(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+const respMatchCount = computed(() => {
+  const kw = respSearch.value.trim()
+  const r = response.value
+  if (!kw || !r || !r.body || r.bodyEncoding === 'base64') return 0
+  try {
+    const m = String(r.body).match(new RegExp(escReg(kw), 'gi'))
+    return m ? m.length : 0
+  } catch (e) {
+    return 0
+  }
+})
+const respHighlighted = computed(() => {
+  const kw = respSearch.value.trim()
+  const r = response.value
+  if (!kw || !r || !r.body || r.bodyEncoding === 'base64') return ''
+  const safeKw = escHtml(kw)
+  try {
+    return escHtml(r.body).replace(new RegExp(escReg(safeKw), 'gi'), (m) => '<mark class="cap-hl">' + m + '</mark>')
+  } catch (e) {
+    return escHtml(r.body)
+  }
+})
 function cancelSend() {
   if (controller) controller.abort()
 }
@@ -476,6 +738,7 @@ function requestSnapshot() {
 }
 function openSavedItem(it) {
   loadRequest({ ...(it.request || {}), id: it.id, name: it.name, group: it.group, tags: it.tags || [] })
+  snapshotTab()
   reqTab.value = 'params'
   toast('已载入接口：' + it.name, 'success')
 }
@@ -518,6 +781,7 @@ async function submitSave() {
     req.name = savedItem.name
     req.group = savedItem.group
     req.tags = savedItem.tags || []
+    snapshotTab()
     saveModal.open = false
     await loadSaved()
     toast((wasNew ? '已保存接口：' : '已更新接口：') + savedItem.name, 'success')
@@ -528,9 +792,9 @@ async function submitSave() {
   }
 }
 function newRequestInGroup(g) {
-  loadRequest(blankRequest())
-  if (g) req.group = g
-  reqTab.value = 'params'
+  const b = blankRequest()
+  if (g) b.group = g
+  newTab(b, { silent: true })
   sideTab.value = 'saved'
   toast(g && g !== '默认' ? '已在目录「' + g + '」新建请求' : '已新建请求', 'success')
 }
@@ -714,8 +978,22 @@ async function deleteSaved(it) {
 /* ---------- History ---------- */
 function openHistoryItem(h) {
   loadRequest(h.request || {})
+  snapshotTab()
   reqTab.value = 'params'
   toast('已回填历史请求', 'success')
+}
+function openHistoryInNewTab(h) {
+  newTab({ ...blankRequest(), ...(h.request || {}) }, { silent: true })
+  sideTab.value = 'history'
+  toast('已在新页签打开历史请求', 'success')
+}
+function historyCtx(ev, h) {
+  openCtx(ev, [
+    { label: '在当前页签打开', icon: '▶', action: () => openHistoryItem(h) },
+    { label: '在新页签中重放', icon: '↻', action: () => openHistoryInNewTab(h) },
+    { sep: true },
+    { label: '删除这条历史', icon: '✕', cls: 'danger', action: () => removeHistory(h.id) }
+  ])
 }
 async function removeHistory(id) {
   try {
@@ -924,7 +1202,7 @@ function doExportItems(kind, items, nameHint) {
     if (!groups.includes(g)) groups.push(g)
   }
   try {
-    const r = exportApiData(kind, groups, list, nameHint || '')
+    const r = exportApiData(kind, groups, list, nameHint || '', { envs: envsForBackup() })
     toast(`已导出 ${r.count} 个接口：${r.filename}`, 'success', 3500)
   } catch (e) {
     toast(e.message || '导出失败', 'error', 4000)
@@ -989,6 +1267,26 @@ async function handleImportText(text, filename, targetGroup) {
     toast(e.message || '解析失败', 'error', 6000)
     return
   }
+  // Postman 环境文件：导入为环境变量
+  if (res.format === 'postman-env' || (res.variables && res.variables.length && !res.items.length)) {
+    const suggested = String(res.suggestedName || filename || '导入环境').replace(/\.(json|txt)$/i, '')
+    const name = await askText('导入环境变量', suggested, '保存为哪个环境（如 dev / test / prod）')
+    const n = String(name || '').trim()
+    if (!n) return
+    let r = addEnv(n)
+    if (!r.ok && /已存在/.test(r.error || '')) {
+      if (!(await askConfirm(`环境「${n}」已存在，是否把 ${res.variables.length} 个变量合并进去？`, '导入环境变量'))) return
+    } else if (!r.ok) {
+      toast(r.error, 'error', 4000)
+      return
+    }
+    setEnvVars(res.variables, n)
+    setActiveEnv(n)
+    varModal.value = true
+    toast(`已导入 ${res.variables.length} 个变量到环境「${n}」`, 'success', 4000)
+    return
+  }
+  if (res.environments && res.environments.length) mergeEnvs(res.environments)
   const target = String(targetGroup || '').trim()
   let reqGroups = res.groups
   let reqItems = res.items
@@ -1106,13 +1404,18 @@ function doExport(kind) {
         </div>
       </template>
       <template v-else>
+        <div class="api-side-filter api-hist-filters">
+          <div style="width: 104px"><DropSelect size="sm" :model-value="historyStatus" :options="historyStatusOpts" @update:model-value="(v) => (historyStatus = v)" /></div>
+          <div style="width: 108px"><DropSelect size="sm" :model-value="historyTime" :options="historyTimeOpts" @update:model-value="(v) => (historyTime = v)" /></div>
+        </div>
         <div class="api-side-list">
-          <div v-if="!historyFiltered.length" class="lp-empty">暂无请求历史</div>
-          <div v-for="h in historyFiltered" :key="h.id" class="api-hist-item" @click="openHistoryItem(h)">
+          <div v-if="!historyFiltered.length" class="lp-empty">{{ history.length ? '没有匹配的历史记录' : '暂无请求历史' }}</div>
+          <div v-for="h in historyFiltered" :key="h.id" class="api-hist-item" @click="openHistoryItem(h)" @contextmenu.prevent.stop="historyCtx($event, h)">
             <div class="api-hist-top">
               <span class="cap-method" :class="'m-' + String(h.method || 'get').toLowerCase()">{{ h.method }}</span>
               <span class="cap-status" :class="respStatusClass(h.status)">{{ h.status || 'ERR' }}</span>
               <span class="api-hist-time">{{ timeOnly(h.at) }}</span>
+              <button class="btn btn-ghost btn-sm icon-only api-hist-del" title="在新页签中重放" @click.stop="openHistoryInNewTab(h)">↻</button>
               <button class="btn btn-ghost btn-sm icon-only api-hist-del" title="删除这条历史" @click.stop="removeHistory(h.id)">✕</button>
             </div>
             <div class="api-saved-url mono">{{ h.url }}</div>
@@ -1125,6 +1428,21 @@ function doExport(kind) {
 
     <!-- right: request + response -->
     <section class="api-main">
+      <div class="api-tabs-bar">
+        <div
+          v-for="t in reqTabs"
+          :key="t.key"
+          class="api-reqtab"
+          :class="{ active: t.key === activeTabKey }"
+          :title="t.title"
+          @click="switchTab(t.key)"
+        >
+          <span class="api-reqtab-title">{{ t.title || '新请求' }}</span>
+          <span v-if="t.response && t.response.ok" class="api-reqtab-ok">●</span>
+          <button class="api-reqtab-close" title="关闭页签" @click.stop="closeTab(t.key)">✕</button>
+        </div>
+        <button class="api-reqtab-add" title="新建请求页签" @click="newTab()">＋</button>
+      </div>
       <div class="api-req-bar">
         <div class="api-method-box">
           <DropSelect size="sm" mono :model-value="req.method" :options="methodOptions" @update:model-value="(v) => (req.method = v)" />
@@ -1139,7 +1457,8 @@ function doExport(kind) {
         <button class="btn btn-sm" title="粘贴 cURL 命令并解析成请求" @click="openCurlImport">导入 cURL</button>
         <button class="btn btn-sm" title="复制当前请求为 cURL 命令" @click="copyCurl">复制 cURL</button>
         <span class="api-tool-sep"></span>
-        <button class="btn btn-sm" title="环境变量（在 URL / 参数 / 请求头 / Body 中用双花括号引用）" @click="varModal = true">变量{{ vars.length ? ' (' + vars.length + ')' : '' }}</button>
+        <button class="btn btn-sm" title="环境变量（在 URL / 参数 / 请求头 / Body 中用双花括号引用）" @click="varModal = true">变量·{{ apiEnvState.active }}{{ vars.length ? ' (' + vars.length + ')' : '' }}</button>
+        <button class="btn btn-sm" title="Cookie 管理（自动收集响应 Set-Cookie，按主机保存）" @click="openCookieModal">Cookie{{ Object.keys(cookies).length ? ' (' + Object.keys(cookies).length + ')' : '' }}</button>
         <button class="btn btn-sm" title="超时、重定向、证书选项" @click="optModal = true">选项</button>
         <span class="flex1"></span>
         <span v-if="req.id" class="hint" style="font-size: 11px">已保存：{{ req.name }} · {{ req.group }}</span>
@@ -1214,12 +1533,19 @@ function doExport(kind) {
             </template>
             <template v-else>
               <div class="api-kv-head"><span></span><span>Key</span><span>Value</span><span></span></div>
-              <div v-for="(f, i) in req.formFields" :key="'f' + i" class="api-kv-row">
-                <input type="checkbox" v-model="f.enabled" title="启用 / 禁用该字段" />
-                <input class="input mono" v-model="f.key" placeholder="字段名" />
-                <input class="input mono" v-model="f.value" placeholder="字段值" />
-                <button class="btn btn-ghost btn-sm icon-only" title="删除字段" @click="removeFormField(i)">✕</button>
-              </div>
+              <template v-for="(f, i) in req.formFields" :key="'f' + i">
+                <div class="api-kv-row">
+                  <input type="checkbox" v-model="f.enabled" title="启用 / 禁用该字段" />
+                  <input class="input mono" v-model="f.key" placeholder="字段名" />
+                  <input class="input mono" v-model="f.value" placeholder="字段值" :disabled="!!f.fileName" />
+                  <button class="btn btn-ghost btn-sm icon-only" title="删除字段" @click="removeFormField(i)">✕</button>
+                </div>
+                <div v-if="req.bodyType === 'form-data'" class="api-file-row">
+                  <input type="file" class="ff-file-input" @change="(e) => onPickFormFile(f, e)" />
+                  <span v-if="f.fileName" class="hint">已选择文件：{{ f.fileName }}</span>
+                  <button v-if="f.fileName" class="btn btn-ghost btn-sm" @click="clearFormFile(f)">清除文件</button>
+                </div>
+              </template>
               <div class="api-kv-actions">
                 <button class="btn btn-ghost btn-sm" @click="addFormField">＋ 添加字段</button>
                 <span class="hint">{{ req.bodyType === 'form-data' ? 'Content-Type: multipart/form-data' : 'Content-Type: application/x-www-form-urlencoded' }}</span>
@@ -1274,6 +1600,7 @@ function doExport(kind) {
             <span class="api-resp-meta">{{ response.durationMs }} ms · {{ fmtSize(response.bodySize || 0) }}</span>
             <span v-if="response.contentType" class="api-resp-ct mono" :title="response.contentType">{{ response.contentType }}</span>
             <span class="flex1"></span>
+            <button class="btn btn-ghost btn-sm" title="把响应体保存为文件" @click="downloadResponse">下载响应</button>
             <button class="btn btn-ghost btn-sm" @click="copyVal(response.body || '', '响应内容')">复制响应</button>
           </template>
           <template v-else>
@@ -1305,6 +1632,13 @@ function doExport(kind) {
             <button class="sub-tab" :class="{ active: respTab === 'body' }" @click="respTab = 'body'">响应体</button>
             <button class="sub-tab" :class="{ active: respTab === 'headers' }" @click="respTab = 'headers'">响应头 ({{ (response.headers || []).length }})</button>
             <span class="flex1"></span>
+            <input
+              v-if="respTab === 'body' && response.body && response.bodyEncoding !== 'base64'"
+              v-model="respSearch"
+              class="input api-resp-search"
+              placeholder="搜索响应内容"
+            />
+            <span v-if="respSearch.trim()" class="hint" style="font-size: 11px">{{ respMatchCount }} 处匹配</span>
             <template v-if="respTab === 'body' && respJson !== null">
               <button class="btn btn-ghost btn-sm" :class="{ 'btn-active': respView === 'tree' }" @click="respView = 'tree'">树形</button>
               <button class="btn btn-ghost btn-sm" :class="{ 'btn-active': respView === 'raw' }" @click="respView = 'raw'">原始文本</button>
@@ -1332,8 +1666,11 @@ function doExport(kind) {
                 <pre class="api-resp-pre mono">{{ response.body.slice(0, 4000) }}{{ response.body.length > 4000 ? '\n…' : '' }}</pre>
               </div>
               <template v-else-if="response.body">
-                <div v-if="respJson !== null && respView === 'tree'" class="tool-pre json-tree-wrap api-resp-tree"><JsonTree :value="respJson" :signal="respTreeSignal" /></div>
-                <pre v-else class="api-resp-pre mono">{{ response.body }}</pre>
+                <pre v-if="respSearch.trim()" class="api-resp-pre mono" v-html="respHighlighted"></pre>
+                <template v-else>
+                  <div v-if="respJson !== null && respView === 'tree'" class="tool-pre json-tree-wrap api-resp-tree"><JsonTree :value="respJson" :signal="respTreeSignal" /></div>
+                  <pre v-else class="api-resp-pre mono">{{ response.body }}</pre>
+                </template>
               </template>
               <div v-else class="api-resp-empty api-resp-nobody">响应体为空（{{ response.status }} {{ response.statusText }}）</div>
             </template>
@@ -1350,6 +1687,38 @@ function doExport(kind) {
     </section>
 
     <!-- 保存接口 -->
+    <!-- Cookie 管理 -->
+    <div v-if="cookieModal.open" class="modal-mask" @click.self="cookieModal.open = false">
+      <div class="modal" style="width: 560px">
+        <div class="modal-head">
+          <h3>Cookie 管理</h3>
+          <button class="btn btn-ghost btn-sm" @click="cookieModal.open = false">✕</button>
+        </div>
+        <div class="modal-body" style="gap: 10px">
+          <div class="hint">收到响应的 <code class="mono">Set-Cookie</code> 会自动按主机保存；发送同一主机的请求时会自动带上 <code class="mono">Cookie</code> 请求头（手动填写了 Cookie 头时以手动为准）。</div>
+          <div class="api-kv-head" style="grid-template-columns: 170px 1fr"><span>主机</span><span>Cookie 值（k=v; k2=v2）</span></div>
+          <div class="api-kv-row" style="grid-template-columns: 170px 1fr 28px">
+            <input class="input mono" v-model.trim="cookieModal.host" placeholder="如 api.example.com" />
+            <input class="input mono" v-model="cookieModal.text" placeholder="sessionid=abc; theme=dark" />
+            <button class="btn btn-ghost btn-sm icon-only" title="清空当前主机 Cookie" @click="cookieModal.text = ''">✕</button>
+          </div>
+          <div class="api-kv-actions"><button class="btn btn-sm" @click="saveCookieModal">保存当前主机 Cookie</button></div>
+          <div v-if="Object.keys(cookies).length" class="api-cookie-list">
+            <div v-for="(val, host) in cookies" :key="host" class="api-cookie-row">
+              <span class="mono api-cookie-host">{{ host }}</span>
+              <span class="mono api-cookie-val" :title="val">{{ val }}</span>
+              <button class="btn btn-ghost btn-sm" @click="cookieModal.host = host; cookieModal.text = val">编辑</button>
+              <button class="btn btn-ghost btn-sm" @click="deleteCookieHost(host)">删除</button>
+            </div>
+          </div>
+          <div v-else class="hint">暂无已保存的 Cookie</div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-primary" @click="cookieModal.open = false">关闭</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 导入预览 -->
     <div v-if="importPreview.open" class="modal-mask" @click.self="importPreview.open = false">
       <div class="modal" style="width: 620px">
@@ -1429,7 +1798,14 @@ function doExport(kind) {
           <button class="btn btn-ghost btn-sm" @click="closeVarModal">✕</button>
         </div>
         <div class="modal-body" style="gap: 10px">
-          <div class="hint">变量保存在本机浏览器存储中；发送前会自动替换成对应的值，未定义的变量会提示。例如：<code class="mono">baseUrl</code> → <code class="mono">https://api.example.com</code>，URL 中写 <code class="mono" v-pre>{{baseUrl}}/users</code>。</div>
+          <div class="api-env-bar">
+            <span class="hint">当前环境</span>
+            <div style="width: 150px"><DropSelect size="sm" :model-value="apiEnvState.active" :options="envNames.map((n) => ({ label: n, value: n }))" @update:model-value="setActiveEnv" /></div>
+            <button class="btn btn-sm" @click="newEnvPrompt">＋ 新建环境</button>
+            <button class="btn btn-sm" @click="renameEnvPrompt">重命名</button>
+            <button class="btn btn-sm" :disabled="apiEnvState.environments.length <= 1" @click="removeEnvPrompt">删除</button>
+          </div>
+          <div class="hint">每个环境维护一套独立变量（如 dev / test / prod），保存在本机；发送前会自动替换成当前环境的值，未定义的变量会提示。例如：<code class="mono">baseUrl</code> → <code class="mono">https://api.example.com</code>，URL 中写 <code class="mono" v-pre>{{baseUrl}}/users</code>。</div>
           <div class="api-kv-head" style="grid-template-columns: 1fr 1.4fr 28px"><span>变量名</span><span>值</span><span></span></div>
           <div v-for="(v, i) in vars" :key="'v' + i" class="api-kv-row" style="grid-template-columns: 1fr 1.4fr 28px">
             <input class="input mono" v-model="v.key" placeholder="变量名，如 baseUrl" @input="persistVars" />
