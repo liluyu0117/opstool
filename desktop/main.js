@@ -163,6 +163,12 @@ async function boot() {
     if (await probe(backendUrl + 'api/connections')) break
     await sleep(200)
   }
+  // 清除历史版本的 HTTP 缓存，避免升级后仍显示旧版前端页面
+  try {
+    await session.defaultSession.clearCache()
+  } catch (e) {
+    /* ignore */
+  }
   createWindow()
 }
 
@@ -187,7 +193,8 @@ function createWindow() {
   mainWindow.once('ready-to-show', () => {
     if (mainWindow) mainWindow.show()
   })
-  mainWindow.loadURL(backendUrl)
+  // 带上版本号查询参数，确保每次升级后一定重新加载最新的前端入口页
+  mainWindow.loadURL(backendUrl + '?v=' + encodeURIComponent(app.getVersion()))
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url) && !url.startsWith(backendUrl)) shell.openExternal(url)
     return { action: 'deny' }

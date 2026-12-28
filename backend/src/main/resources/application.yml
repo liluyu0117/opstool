@@ -5,6 +5,14 @@ server:
 spring:
   application:
     name: ops-tool
+  # 静态资源不缓存：避免升级后 Electron/浏览器继续加载旧版本的前端缓存
+  web:
+    resources:
+      cache:
+        cachecontrol:
+          no-cache: true
+          no-store: true
+          must-revalidate: true
   servlet:
     multipart:
       max-file-size: 1024MB
@@ -16,4 +24,4 @@ logging:
     com.opstool: INFO
 
 opstool:
-  version: 0.4.0
+  version: 0.4.1
