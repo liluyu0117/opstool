@@ -10,6 +10,7 @@ const DevView = defineAsyncComponent(() => import('./views/DevView.vue'))
 const OpsView = defineAsyncComponent(() => import('./views/OpsView.vue'))
 const TestView = defineAsyncComponent(() => import('./views/TestView.vue'))
 const ToolsView = defineAsyncComponent(() => import('./views/ToolsView.vue'))
+const CalendarView = defineAsyncComponent(() => import('./views/CalendarView.vue'))
 const SettingsView = defineAsyncComponent(() => import('./views/SettingsView.vue'))
 import NewConnWizard from './components/NewConnWizard.vue'
 import ConnEditModal from './components/ConnEditModal.vue'
@@ -18,7 +19,7 @@ import ShareCenterModal from './components/ShareCenterModal.vue'
 import DockerModal from './components/DockerModal.vue'
 import NoteModal from './components/NoteModal.vue'
 
-const views = { home: HomeView, dev: DevView, ops: OpsView, test: TestView, tools: ToolsView, settings: SettingsView }
+const views = { home: HomeView, dev: DevView, ops: OpsView, test: TestView, tools: ToolsView, calendar: CalendarView, settings: SettingsView }
 const currentView = computed(() => views[store.page] || HomeView)
 const navs = [
   { key: 'home', label: '首页' },
@@ -26,6 +27,7 @@ const navs = [
   { key: 'ops', label: '运维' },
   { key: 'test', label: '测试' },
   { key: 'tools', label: '工具箱' },
+  { key: 'calendar', label: '日历' },
   { key: 'settings', label: '设置' }
 ]
 

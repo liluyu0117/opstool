@@ -1,0 +1,65 @@
+{
+  "todos": [
+    { "id": "t1", "title": "检查 MySQL 慢查询与连接数", "date": "2026-12-28", "time": "09:30", "cat": "ops", "prio": "important", "note": "重点看 t_sdsj_approval_business 相关查询", "done": false },
+    { "id": "t2", "title": "发布 OpsTool 0.4.0 测试包并通知同事", "date": "2026-12-28", "time": "11:00", "cat": "work", "prio": "urgent", "note": "", "done": false },
+    { "id": "t3", "title": "整理 SQL 审计需求与导出格式", "date": "2026-12-28", "time": "15:00", "cat": "work", "prio": "normal", "note": "CSV / JSON 两种格式", "done": false },
+    { "id": "t4", "title": "健身 40 分钟", "date": "2026-12-28", "time": "20:00", "cat": "personal", "prio": "normal", "note": "", "done": true },
+    { "id": "t5", "title": "评审接口测试用例", "date": "2026-12-29", "time": "10:00", "cat": "work", "prio": "normal", "note": "", "done": false },
+    { "id": "t6", "title": "备份生产 Redis 数据", "date": "2026-12-29", "time": "14:00", "cat": "ops", "prio": "important", "note": "确认 RDB 已同步到备份盘", "done": false },
+    { "id": "t7", "title": "英语阅读 30 分钟", "date": "2026-12-29", "time": "18:00", "cat": "study", "prio": "normal", "note": "", "done": false },
+    { "id": "t8", "title": "月度运维报告", "date": "2026-12-30", "time": "09:00", "cat": "work", "prio": "important", "note": "汇总本月故障与巡检记录", "done": false },
+    { "id": "t9", "title": "联系运营商确认带宽扩容", "date": "2026-12-30", "time": "16:00", "cat": "ops", "prio": "normal", "note": "", "done": false },
+    { "id": "t10", "title": "跨年聚餐", "date": "2026-12-31", "time": "20:00", "cat": "personal", "prio": "normal", "note": "", "done": false },
+    { "id": "t11", "title": "上线 OpsTool 0.3.0", "date": "2026-12-18", "time": "10:00", "cat": "work", "prio": "urgent", "note": "", "done": true },
+    { "id": "t12", "title": "清理服务器磁盘空间", "date": "2026-12-22", "time": "14:30", "cat": "ops", "prio": "normal", "note": "", "done": true },
+    { "id": "t13", "title": "学习 Vue3 组合式 API", "date": "2026-12-15", "time": "17:00", "cat": "study", "prio": "normal", "note": "", "done": true },
+    { "id": "t14", "title": "巡检机房与交换机", "date": "2026-12-26", "time": "09:00", "cat": "ops", "prio": "normal", "note": "", "done": true },
+    { "id": "t15", "title": "整理云笔记与知识库", "date": "2026-12-27", "time": "16:00", "cat": "personal", "prio": "normal", "note": "", "done": true },
+    { "id": "t16", "title": "圣诞休息", "date": "2026-12-25", "time": "", "cat": "personal", "prio": "normal", "note": "", "done": true },
+    { "id": "t17", "title": "季度规划与 OKR 对齐", "date": "2027-01-05", "time": "10:00", "cat": "work", "prio": "important", "note": "", "done": false },
+    { "id": "t18", "title": "升级 Redis 集群节点", "date": "2027-01-08", "time": "22:00", "cat": "ops", "prio": "important", "note": "灰度先升从节点", "done": false },
+    { "id": "t19", "title": "年度总结初稿", "date": "2026-12-08", "time": "15:00", "cat": "work", "prio": "normal", "note": "", "done": true },
+    { "id": "t20", "title": "续费云服务器", "date": "2026-12-12", "time": "10:00", "cat": "ops", "prio": "urgent", "note": "", "done": false }
+  ],
+  "versions": [
+    {
+      "id": "v040", "name": "v0.4.0", "date": "2026-12-30", "status": "pending", "owner": "我", "desc": "日历待办 + 版本记录（本期上线内容）",
+      "requirements": [
+        { "id": "r1", "title": "日历待办视图", "content": "支持月 / 周 / 日三种视图；按日期记录待办，支持增删改查、完成勾选、分类与优先级、搜索与筛选、快捷添加。\n数据保存在本机 data 目录，并纳入自动备份与坚果云同步。", "owner": "我", "status": "done", "prio": "important" },
+        { "id": "r2", "title": "版本记录与需求管理", "content": "以版本为单位归档每次上线内容：版本包含版本号、发布日期、状态、负责人、版本说明；\n版本下可挂多个需求，每个需求记录标题、内容说明、负责人、状态、优先级。\n日历在版本发布日显示版本标记，可点击跳转到版本详情。", "owner": "我", "status": "doing", "prio": "important" },
+        { "id": "r3", "title": "上线注意事项（Markdown）", "content": "每个版本维护一份 Markdown 格式的上线注意事项，左侧编辑、右侧实时预览；\n记录发布前检查、发布步骤、回滚方案等，提供标准模板一键插入。", "owner": "我", "status": "doing", "prio": "normal" }
+      ],
+      "notes": "# v0.4.0 上线注意事项\n\n## 发布前\n- [x] 备份 data/ 目录（连接、SQL 库、云笔记、待办）\n- [x] 确认后端仅监听 127.0.0.1，无抓包代理残留\n- [ ] 合并 release_0.4.0 到 master 并打 tag\n\n## 发布步骤\n1. 上传安装包并通知测试同事\n2. 升级后首次启动会自动备份到 data/backups/\n3. 检查日历待办与版本记录数据加载是否正常\n\n## 回滚方案\n- 关闭应用，将 data/backups/ 最新备份覆盖回 data/ 后重装上一版本\n\n> 注意：本版本未签名，Windows 首次运行需选择「更多信息 → 仍要运行」；macOS 需右键打开。\n\n## 验证清单\n| 模块 | 验证点 | 负责人 |\n| --- | --- | --- |\n| 日历 | 月/周/日切换、增删改待办、自动保存 | 我 |\n| 版本 | 新建版本、挂需求、编辑上线注意事项 | 我 |\n| 同步 | 待办与版本记录随备份恢复 | 我 |"
+    },
+    {
+      "id": "v031", "name": "v0.3.1", "date": "2026-12-22", "status": "online", "owner": "我", "desc": "SQL 审计导出与脱敏修复",
+      "requirements": [
+        { "id": "r4", "title": "SQL 审计导出 CSV / JSON", "content": "在 SQL 审计侧边栏支持按当前筛选结果导出 CSV / JSON，并支持敏感字段脱敏。", "owner": "我", "status": "done", "prio": "normal" },
+        { "id": "r5", "title": "审计列表右键菜单", "content": "审计记录右键支持查看详情、复制 SQL、导出筛选结果。", "owner": "我", "status": "done", "prio": "normal" }
+      ],
+      "notes": "# v0.3.1 上线注意事项\n\n- 仅前端 + 审计导出接口改动，无数据结构变更\n- 发布后检查 SQL 审计侧边栏「导出 CSV / JSON」按钮与脱敏开关\n- 回滚：重新安装 v0.3.0 安装包即可"
+    },
+    {
+      "id": "v030", "name": "v0.3.0", "date": "2026-12-18", "status": "online", "owner": "我", "desc": "测试页抓包调试、API 请求、接口导入导出",
+      "requirements": [
+        { "id": "r6", "title": "HTTP/HTTPS 抓包调试", "content": "本机代理抓包、HTTPS 证书生成与一键信任、请求列表筛选、详情查看、复制 cURL、导出 HAR、重放到 API 请求。", "owner": "我", "status": "done", "prio": "important" },
+        { "id": "r7", "title": "API 请求与接口导入导出", "content": "支持 Postman / OpenAPI / Swagger / YApi / HAR / Insomnia / OpsTool 备份导入与导出；目录 / 接口级导入导出。", "owner": "我", "status": "done", "prio": "important" },
+        { "id": "r8", "title": "接口测试 MVP", "content": "用例集、断言（状态码 / JSONPath / 包含 / 时间 / 响应头）、变量提取与批量运行。", "owner": "我", "status": "done", "prio": "normal" }
+      ],
+      "notes": "# v0.3.0 上线注意事项\n\n- 首次使用抓包需在「SSL 证书」中信任根证书；测试完成后请关闭系统代理\n- 升级前保留安装目录下 data/ 目录\n- 出现 TLS 报错时检查系统代理与根证书是否已还原"
+    },
+    {
+      "id": "v050", "name": "v0.5.0", "date": "2027-01-05", "status": "plan", "owner": "我", "desc": "日历提醒与重复待办（规划中）",
+      "requirements": [
+        { "id": "r9", "title": "待办提醒与重复规则", "content": "支持每天 / 每周 / 每月重复待办，支持桌面通知提醒。", "owner": "我", "status": "todo", "prio": "normal" },
+        { "id": "r10", "title": "版本与待办联动", "content": "版本发布日自动生成待办；版本需求可直接转为待办事项。", "owner": "我", "status": "todo", "prio": "normal" }
+      ],
+      "notes": "# v0.5.0 上线注意事项（草稿）\n\n- 规划中，发布前补充"
+    }
+  ],
+  "backlog": [
+    { "id": "r11", "title": "待办到期桌面提醒", "content": "待办设置提醒时间后，到点弹出桌面通知，支持「稍后提醒」与「标记完成」。", "owner": "我", "status": "todo", "prio": "important" },
+    { "id": "r12", "title": "版本发布日自动生成上线待办", "content": "新建或修改版本发布日期时，自动在日历对应日期生成「上线 vX.Y.Z」待办事项。", "owner": "我", "status": "todo", "prio": "normal" },
+    { "id": "r13", "title": "需求关联外部链接 / 文档", "content": "需求卡片支持附带设计稿、接口文档链接，方便评审与追溯。", "owner": "待分配", "status": "doing", "prio": "normal" }
+  ]
+}
