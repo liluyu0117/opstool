@@ -422,6 +422,142 @@ public class SyncService {
         return out;
     }
 
+    /** 恢复前预览：下载云盘备份并与本地对比（不写入本地）。 */
+    public Map<String, Object> preview() {
+        DavCtx c = ctx();
+        String manifestTxt = null;
+        String notesTxt = null;
+        String sqlTxt = null;
+        String connTxt = null;
+        List<String> warnings = new ArrayList<>();
+        try {
+            manifestTxt = getFile(c, "manifest.json");
+        } catch (ApiException e) {
+            warnings.add("读取备份清单失败：" + e.getMessage());
+        }
+        try {
+            notesTxt = getFile(c, "notes.json");
+        } catch (ApiException e) {
+            warnings.add("下载云笔记失败：" + e.getMessage());
+        }
+        try {
+            sqlTxt = getFile(c, "sql_library.json");
+        } catch (ApiException e) {
+            warnings.add("下载 SQL 库失败：" + e.getMessage());
+        }
+        try {
+            connTxt = getFile(c, "connections.json");
+        } catch (ApiException e) {
+            warnings.add("下载连接信息失败：" + e.getMessage());
+        }
+        if (notesTxt == null && sqlTxt == null && connTxt == null) {
+            String tip = warnings.isEmpty() ? "" : "（" + String.join("；", warnings) + "）";
+            throw new ApiException("云盘目录「" + c.remoteDir + "」中没有找到备份数据，请先点击「同步到云盘」" + tip);
+        }
+        long remoteAt = 0;
+        if (manifestTxt != null) {
+            try {
+                Map<String, Object> mf = mapper.readValue(manifestTxt, new TypeReference<Map<String, Object>>() {});
+                remoteAt = num(mf.get("syncedAt"));
+            } catch (Exception ignore) {
+                // manifest optional
+            }
+        }
+        Map<String, Object> report = new LinkedHashMap<>();
+        if (notesTxt != null) {
+            try {
+                List<Map<String, Object>> remote = mapper.readValue(notesTxt, new TypeReference<List<Map<String, Object>>>() {});
+                List<String> remoteNames = new ArrayList<>();
+                for (Map<String, Object> n : remote) {
+                    remoteNames.add(n.get("name") == null ? "未命名" : String.valueOf(n.get("name")));
+                }
+                List<String> localNames = new ArrayList<>();
+                for (NoteNode n : notesStore.tree()) {
+                    localNames.add(n.name == null ? "未命名" : n.name);
+                }
+                report.put("notes", diffSummary(remoteNames, localNames));
+            } catch (Exception e) {
+                warnings.add("云笔记数据解析失败：" + e.getMessage());
+            }
+        }
+        if (sqlTxt != null) {
+            try {
+                Map<String, Object> remoteSql = mapper.readValue(sqlTxt, new TypeReference<Map<String, Object>>() {});
+                report.put("sqlLibrary", diffSummary(scriptNames(remoteSql), scriptNames(sqlStore.listAll())));
+            } catch (Exception e) {
+                warnings.add("SQL 库数据解析失败：" + e.getMessage());
+            }
+        }
+        if (connTxt != null) {
+            try {
+                Map<String, Object> remoteConn = mapper.readValue(connTxt, new TypeReference<Map<String, Object>>() {});
+                List<String> remoteNames = new ArrayList<>();
+                if (remoteConn.get("connections") instanceof List<?> list) {
+                    for (Object o : list) {
+                        if (o instanceof Map<?, ?> m) {
+                            remoteNames.add(m.get("name") == null ? "未命名" : String.valueOf(m.get("name")));
+                        }
+                    }
+                }
+                List<String> localNames = new ArrayList<>();
+                for (ConnectionConfig cc : connStore.list()) {
+                    localNames.add(cc.name == null ? "未命名" : cc.name);
+                }
+                report.put("connections", diffSummary(remoteNames, localNames));
+            } catch (Exception e) {
+                warnings.add("连接信息解析失败：" + e.getMessage());
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("remoteSyncedAt", remoteAt);
+        out.put("remoteDir", c.remoteDir);
+        out.put("report", report);
+        out.put("warnings", warnings);
+        return out;
+    }
+
+    private static List<String> scriptNames(Map<String, Object> payload) {
+        List<String> names = new ArrayList<>();
+        if (payload != null && payload.get("scripts") instanceof List<?> list) {
+            for (Object o : list) {
+                if (o instanceof Map<?, ?> m) {
+                    names.add(m.get("name") == null ? "未命名脚本" : String.valueOf(m.get("name")));
+                }
+            }
+        }
+        return names;
+    }
+
+    private static Map<String, Object> diffSummary(List<String> remoteNames, List<String> localNames) {
+        List<String> remoteOnly = new ArrayList<>();
+        List<String> localOnly = new ArrayList<>();
+        int same = 0;
+        List<String> local = localNames == null ? new ArrayList<>() : localNames;
+        List<String> remote = remoteNames == null ? new ArrayList<>() : remoteNames;
+        for (String n : remote) {
+            if (local.contains(n)) {
+                same++;
+            } else if (!remoteOnly.contains(n)) {
+                remoteOnly.add(n);
+            }
+        }
+        for (String n : local) {
+            if (!remote.contains(n) && !localOnly.contains(n)) {
+                localOnly.add(n);
+            }
+        }
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("remoteCount", remote.size());
+        m.put("localCount", local.size());
+        m.put("newFromRemote", remoteOnly.size());
+        m.put("localOnly", localOnly.size());
+        m.put("sameName", same);
+        m.put("remoteOnlyNames", remoteOnly);
+        m.put("localOnlyNames", localOnly);
+        return m;
+    }
+
     public Map<String, Object> restore() {
         DavCtx c = ctx();
         String manifestTxt = null;

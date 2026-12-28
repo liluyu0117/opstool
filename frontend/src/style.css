@@ -1985,3 +1985,20 @@ kbd{font-family:var(--mono);font-size:11px;padding:1px 5px;border-radius:4px;bor
 
 .audit-mask{font-size:11.5px;white-space:nowrap}
 .audit-filters .set-check{flex-shrink:0}
+
+/* redis diagnostics */
+.rd-diag-tabs{display:flex;align-items:center;gap:4px;border-bottom:1px solid var(--border-soft);padding-bottom:4px;flex-wrap:wrap}
+.rd-diag-list{display:flex;flex-direction:column;gap:5px;max-height:320px;overflow:auto}
+.rd-diag-row{display:flex;align-items:center;gap:7px;padding:6px 8px;border:1px solid var(--border-soft);border-radius:8px;background:var(--panel-3);font-size:12px}
+.rd-diag-idx{width:20px;color:var(--text-faint);font-family:var(--mono);font-size:11px;text-align:right}
+.rd-diag-key{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rd-diag-size{width:78px;text-align:right;color:var(--text-dim)}
+.rd-diag-slow{padding:7px 9px;border:1px solid var(--border-soft);border-radius:8px;background:var(--panel-3)}
+.rd-diag-slow-top{display:flex;align-items:center;gap:10px;font-size:11.5px;margin-bottom:4px}
+.rd-diag-cmd{margin:0;font-size:11.5px;white-space:pre-wrap;word-break:break-all;color:var(--text)}
+.rd-diag-pre{margin:0;padding:9px 11px;border:1px solid var(--border-soft);border-radius:8px;background:var(--panel-3);font-size:11.5px;line-height:1.55;white-space:pre-wrap;word-break:break-all;max-height:170px;overflow:auto}
+
+/* SQL explain tree */
+.explain-wrap{flex:1;min-height:0;display:flex;flex-direction:column;border:1px solid var(--border-soft);border-radius:10px;background:var(--panel);overflow:hidden}
+.explain-head{padding:8px 12px;border-bottom:1px solid var(--border-soft);font-size:12.5px;font-weight:650;flex-shrink:0}
+.explain-tree{margin:0;padding:12px 14px;flex:1;min-height:0;overflow:auto;font-size:12px;line-height:1.7;white-space:pre;color:var(--text);background:var(--panel-3)}

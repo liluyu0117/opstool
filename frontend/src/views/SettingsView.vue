@@ -253,6 +253,23 @@ async function pushSync() {
   }
 }
 
+async function previewSync() {
+  if (syncBusy.value) return
+  if (!(await saveSync(true))) return
+  syncBusy.value = 'preview'
+  syncResult.value = null
+  try {
+    const res = await api.post('/api/sync/preview')
+    syncResult.value = { type: 'preview', ...res }
+    toast('已生成云盘差异预览（未修改本地数据）', 'success', 3000)
+  } catch (e) {
+    syncResult.value = { type: 'error', message: e.message }
+    toast(e.message, 'error', 5000)
+  } finally {
+    syncBusy.value = ''
+  }
+}
+
 async function restoreSync() {
   if (syncBusy.value) return
   if (!(await saveSync(true))) return
@@ -283,7 +300,21 @@ function reportRows(report) {
   for (const key of ['notes', 'sqlLibrary', 'connections']) {
     const r = report[key]
     if (!r) continue
-    rows.push({ key, label: REPORT_LABELS[key], added: r.added || 0, updated: r.updated || 0, keptLocal: r.keptLocal || 0, unchanged: r.unchanged || 0, conflicts: r.conflicts || [] })
+    rows.push({
+      key,
+      label: REPORT_LABELS[key],
+      added: r.added || 0,
+      updated: r.updated || 0,
+      keptLocal: r.keptLocal || 0,
+      unchanged: r.unchanged || 0,
+      conflicts: r.conflicts || [],
+      remoteCount: r.remoteCount || 0,
+      localCount: r.localCount || 0,
+      newFromRemote: r.newFromRemote || 0,
+      localOnly: r.localOnly || 0,
+      sameName: r.sameName || 0,
+      remoteOnlyNames: r.remoteOnlyNames || []
+    })
   }
   return rows
 }
@@ -374,6 +405,7 @@ function reportRows(report) {
             <button class="btn btn-sm" :disabled="!!syncBusy" @click="saveSync()">保存配置</button>
             <button class="btn btn-sm" :disabled="!!syncBusy" @click="testSync">{{ syncBusy === 'test' ? '测试中…' : '测试连接' }}</button>
             <button class="btn btn-primary btn-sm" :disabled="!!syncBusy" @click="pushSync">{{ syncBusy === 'push' ? '同步中…' : '同步到云盘' }}</button>
+            <button class="btn btn-sm" :disabled="!!syncBusy" @click="previewSync">{{ syncBusy === 'preview' ? '对比中…' : '预览差异' }}</button>
             <button class="btn btn-sm" :disabled="!!syncBusy" @click="restoreSync">{{ syncBusy === 'restore' ? '恢复中…' : '从云盘恢复（合并）' }}</button>
           </div>
           <div class="set-row"><span class="sk">上次同步到云盘</span><span class="sv mono">{{ sync.lastSyncAt ? fmtTime(sync.lastSyncAt) : '从未同步' }}</span></div>
@@ -383,6 +415,27 @@ function reportRows(report) {
             <template v-if="syncResult.type === 'push'">
               <div class="sync-result-title">✓ 已同步到云盘 <span class="hint">· {{ fmtTime(syncResult.syncedAt) }} · 目录 {{ syncResult.remoteDir }}</span></div>
               <div class="hint">云笔记 {{ syncResult.notesCount }} 个顶层条目 · SQL 库 {{ syncResult.sqlCount }} 个脚本 · 连接 {{ syncResult.connCount }} 个 · 文件：{{ (syncResult.files || []).join('、') }}</div>
+            </template>
+            <template v-else-if="syncResult.type === 'preview'">
+              <div class="sync-result-title">云盘差异预览 <span class="hint">· 云盘备份时间 {{ syncResult.remoteSyncedAt ? fmtTime(syncResult.remoteSyncedAt) : '未知' }} · 目录 {{ syncResult.remoteDir }}</span></div>
+              <table class="sync-report">
+                <thead><tr><th>模块</th><th>云盘条目</th><th>本地条目</th><th>云盘独有（将新增）</th><th>本地独有（保留）</th><th>同名</th></tr></thead>
+                <tbody>
+                  <tr v-for="row in reportRows(syncResult.report)" :key="'p-' + row.key">
+                    <td>{{ row.label }}</td>
+                    <td class="mono">{{ row.remoteCount }}</td>
+                    <td class="mono">{{ row.localCount }}</td>
+                    <td class="mono">{{ row.newFromRemote }}</td>
+                    <td class="mono">{{ row.localOnly }}</td>
+                    <td class="mono">{{ row.sameName }}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <div v-for="row in reportRows(syncResult.report).filter(r => r.remoteOnlyNames && r.remoteOnlyNames.length)" :key="'pn-' + row.key" class="hint">
+                {{ row.label }}云盘独有：{{ row.remoteOnlyNames.join('、') }}
+              </div>
+              <div class="hint">预览不会修改本地数据；确认无误后点击「从云盘恢复（合并）」才会写入（恢复前会自动备份本地数据到 <code>backups/</code>）。</div>
+              <div v-for="(w, i) in (syncResult.warnings || [])" :key="'pw-' + i" class="sync-warning">⚠ {{ w }}</div>
             </template>
             <template v-else-if="syncResult.type === 'restore'">
               <div class="sync-result-title">✓ 合并恢复完成 <span class="hint">· 本次恢复 {{ fmtTime(syncResult.restoredAt) }}{{ syncResult.remoteSyncedAt ? ' · 云盘备份时间 ' + fmtTime(syncResult.remoteSyncedAt) : '' }}</span></div>
