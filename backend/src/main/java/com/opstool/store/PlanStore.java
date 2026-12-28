@@ -44,6 +44,9 @@ public class PlanStore {
         if (loaded == null) {
             loaded = loadDefault();
             normalizeInto(loaded);
+            if (lng(data.get("updatedAt")) <= 0) {
+                data.put("updatedAt", System.currentTimeMillis());
+            }
             try {
                 persist();
             } catch (Exception ignore) {
@@ -51,6 +54,15 @@ public class PlanStore {
             }
         } else {
             normalizeInto(loaded);
+            if (lng(data.get("updatedAt")) <= 0) {
+                long at = System.currentTimeMillis();
+                try {
+                    at = Files.getLastModifiedTime(file).toMillis();
+                } catch (Exception ignore) {
+                    // keep now
+                }
+                data.put("updatedAt", at);
+            }
         }
     }
 
@@ -124,6 +136,26 @@ public class PlanStore {
         data.put("todos", todos);
         data.put("versions", versions);
         data.put("backlog", backlog);
+        data.put("updatedAt", lng(src.get("updatedAt")));
+    }
+
+    private static long lng(Object o) {
+        try {
+            return Long.parseLong(String.valueOf(o).trim());
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    private static int sizeOf(Object o) {
+        return o instanceof List<?> l ? l.size() : 0;
+    }
+
+    private static int totalItems(Map<String, Object> m) {
+        if (m == null) {
+            return 0;
+        }
+        return sizeOf(m.get("todos")) + sizeOf(m.get("versions")) + sizeOf(m.get("backlog"));
     }
 
     private List<Map<String, Object>> normalizeRequirements(Object o) {
@@ -157,20 +189,83 @@ public class PlanStore {
         out.put("todos", data.getOrDefault("todos", new ArrayList<>()));
         out.put("versions", data.getOrDefault("versions", new ArrayList<>()));
         out.put("backlog", data.getOrDefault("backlog", new ArrayList<>()));
+        out.put("updatedAt", lng(data.get("updatedAt")));
         return out;
     }
 
     public synchronized Map<String, Object> save(Map<String, Object> body) {
-        if (body == null) {
-            body = new LinkedHashMap<>();
-        }
-        normalizeInto(body);
+        Map<String, Object> src = body == null ? new LinkedHashMap<>() : new LinkedHashMap<>(body);
+        src.put("updatedAt", System.currentTimeMillis());
+        normalizeInto(src);
         try {
             persist();
         } catch (Exception e) {
             throw new ApiException("保存日历/版本数据失败：" + e.getMessage());
         }
         return get();
+    }
+
+    /**
+     * 云同步合并恢复：按根级 updatedAt 判断新旧（云盘较新则覆盖本地并写回 plan.json；
+     * 本地较新或时间相同但内容不同则保留本地，并在冲突列表中报告）。
+     */
+    public synchronized Map<String, Object> mergeFromRemote(Map<String, Object> remote) {
+        Map<String, Object> report = new LinkedHashMap<>();
+        long localAt = lng(data.get("updatedAt"));
+        long remoteAt = lng(remote == null ? null : remote.get("updatedAt"));
+        int remoteTotal = totalItems(remote);
+        if (remote == null || (remoteTotal == 0 && remoteAt <= 0)) {
+            report.put("added", 0);
+            report.put("updated", 0);
+            report.put("keptLocal", 0);
+            report.put("unchanged", 1);
+            report.put("conflicts", new ArrayList<>());
+            report.put("remoteUpdatedAt", remoteAt);
+            report.put("localUpdatedAt", localAt);
+            return report;
+        }
+        if (remoteAt > localAt) {
+            normalizeInto(remote);
+            data.put("updatedAt", remoteAt);
+            try {
+                persist();
+            } catch (Exception e) {
+                throw new ApiException("写回日历/版本数据失败：" + e.getMessage());
+            }
+            report.put("added", 0);
+            report.put("updated", 1);
+            report.put("keptLocal", 0);
+            report.put("unchanged", 0);
+            report.put("conflicts", new ArrayList<>());
+            report.put("todos", sizeOf(data.get("todos")));
+            report.put("versions", sizeOf(data.get("versions")));
+            report.put("backlog", sizeOf(data.get("backlog")));
+        } else {
+            boolean same;
+            try {
+                same = mapper.valueToTree(remote).equals(mapper.valueToTree(get()));
+            } catch (Exception e) {
+                same = false;
+            }
+            report.put("added", 0);
+            report.put("updated", 0);
+            if (same) {
+                report.put("keptLocal", 0);
+                report.put("unchanged", 1);
+                report.put("conflicts", new ArrayList<>());
+            } else {
+                report.put("keptLocal", 1);
+                report.put("unchanged", 0);
+                List<String> conflicts = new ArrayList<>();
+                if (remoteAt <= localAt) {
+                    conflicts.add("日历待办 / 版本记录（保留本地较新数据）");
+                }
+                report.put("conflicts", conflicts);
+            }
+        }
+        report.put("remoteUpdatedAt", remoteAt);
+        report.put("localUpdatedAt", localAt);
+        return report;
     }
 
     private void persist() throws Exception {

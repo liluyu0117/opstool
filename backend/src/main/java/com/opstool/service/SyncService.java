@@ -7,6 +7,7 @@ import com.opstool.model.ConnectionConfig;
 import com.opstool.model.NoteNode;
 import com.opstool.store.ConnectionStore;
 import com.opstool.store.NotesStore;
+import com.opstool.store.PlanStore;
 import com.opstool.store.SqlLibraryStore;
 import com.opstool.util.AppPaths;
 import com.opstool.util.ApiException;
@@ -49,6 +50,7 @@ public class SyncService {
     private final NotesStore notesStore;
     private final SqlLibraryStore sqlStore;
     private final ConnectionStore connStore;
+    private final PlanStore planStore;
     private final MysqlService mysqlService;
 
     private final ObjectMapper mapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
@@ -62,10 +64,11 @@ public class SyncService {
 
     private Map<String, Object> cfg = defaultCfg();
 
-    public SyncService(NotesStore notesStore, SqlLibraryStore sqlStore, ConnectionStore connStore, MysqlService mysqlService) {
+    public SyncService(NotesStore notesStore, SqlLibraryStore sqlStore, ConnectionStore connStore, PlanStore planStore, MysqlService mysqlService) {
         this.notesStore = notesStore;
         this.sqlStore = sqlStore;
         this.connStore = connStore;
+        this.planStore = planStore;
         this.mysqlService = mysqlService;
     }
 
@@ -379,22 +382,26 @@ public class SyncService {
         String notesJson;
         String sqlJson;
         String connJson;
+        String planJson;
+        Map<String, Object> planData = planStore.get();
         try {
             notesJson = mapper.writeValueAsString(notesStore.tree());
             sqlJson = mapper.writeValueAsString(sqlStore.listAll());
             connJson = mapper.writeValueAsString(connStore.snapshotForSync());
+            planJson = mapper.writeValueAsString(planData);
         } catch (Exception e) {
             throw new ApiException("生成备份数据失败: " + e.getMessage());
         }
         Map<String, Object> manifest = new LinkedHashMap<>();
         manifest.put("app", "OpsTool");
-        manifest.put("version", "0.2.0");
+        manifest.put("version", "0.4.1");
         manifest.put("syncedAt", now);
         manifest.put("remoteDir", c.remoteDir);
         List<String> files = new ArrayList<>();
         files.add("notes.json");
         files.add("sql_library.json");
         files.add("connections.json");
+        files.add("plan.json");
         manifest.put("files", files);
         String manifestJson;
         try {
@@ -406,11 +413,15 @@ public class SyncService {
         putFile(c, "notes.json", notesJson);
         putFile(c, "sql_library.json", sqlJson);
         putFile(c, "connections.json", connJson);
+        putFile(c, "plan.json", planJson);
         putFile(c, "manifest.json", manifestJson);
         synchronized (this) {
             cfg.put("lastSyncAt", now);
             persistCfg();
         }
+        int todoCount = planData.get("todos") instanceof List<?> tl ? tl.size() : 0;
+        int versionCount = planData.get("versions") instanceof List<?> vl ? vl.size() : 0;
+        int backlogCount = planData.get("backlog") instanceof List<?> bl ? bl.size() : 0;
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("ok", true);
         out.put("syncedAt", now);
@@ -419,6 +430,10 @@ public class SyncService {
         out.put("notesCount", notesStore.tree().size());
         out.put("sqlCount", sqlStore.listAll().get("scripts") instanceof List<?> l ? l.size() : 0);
         out.put("connCount", connStore.list().size());
+        out.put("todoCount", todoCount);
+        out.put("versionCount", versionCount);
+        out.put("backlogCount", backlogCount);
+        out.put("planCount", todoCount + versionCount + backlogCount);
         return out;
     }
 
@@ -429,6 +444,7 @@ public class SyncService {
         String notesTxt = null;
         String sqlTxt = null;
         String connTxt = null;
+        String planTxt = null;
         List<String> warnings = new ArrayList<>();
         try {
             manifestTxt = getFile(c, "manifest.json");
@@ -450,7 +466,15 @@ public class SyncService {
         } catch (ApiException e) {
             warnings.add("下载连接信息失败：" + e.getMessage());
         }
-        if (notesTxt == null && sqlTxt == null && connTxt == null) {
+        try {
+            planTxt = getFile(c, "plan.json");
+        } catch (ApiException e) {
+            String m = e.getMessage() == null ? "" : e.getMessage();
+            if (!m.contains("不存在") && !m.contains("404") && !m.contains("未找到")) {
+                warnings.add("下载日历/版本数据失败：" + m);
+            }
+        }
+        if (notesTxt == null && sqlTxt == null && connTxt == null && planTxt == null) {
             String tip = warnings.isEmpty() ? "" : "（" + String.join("；", warnings) + "）";
             throw new ApiException("云盘目录「" + c.remoteDir + "」中没有找到备份数据，请先点击「同步到云盘」" + tip);
         }
@@ -508,6 +532,18 @@ public class SyncService {
                 warnings.add("连接信息解析失败：" + e.getMessage());
             }
         }
+        if (planTxt != null) {
+            try {
+                Map<String, Object> remotePlan = mapper.readValue(planTxt, new TypeReference<Map<String, Object>>() {});
+                Map<String, Object> localPlan = planStore.get();
+                Map<String, Object> planDiff = diffSummary(planItemNames(remotePlan), planItemNames(localPlan));
+                planDiff.put("remoteUpdatedAt", num(remotePlan.get("updatedAt")));
+                planDiff.put("localUpdatedAt", num(localPlan.get("updatedAt")));
+                report.put("plan", planDiff);
+            } catch (Exception e) {
+                warnings.add("日历/版本数据解析失败：" + e.getMessage());
+            }
+        }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("ok", true);
         out.put("remoteSyncedAt", remoteAt);
@@ -515,6 +551,44 @@ public class SyncService {
         out.put("report", report);
         out.put("warnings", warnings);
         return out;
+    }
+
+    /** 日历/版本数据用于差异预览的条目名称列表（待办标题 / 版本名 / 需求池需求标题）。 */
+    private static List<String> planItemNames(Map<String, Object> plan) {
+        List<String> names = new ArrayList<>();
+        if (plan == null) {
+            return names;
+        }
+        if (plan.get("todos") instanceof List<?> list) {
+            for (Object o : list) {
+                if (o instanceof Map<?, ?> m) {
+                    names.add("待办 · " + (m.get("title") == null ? "未命名" : String.valueOf(m.get("title"))));
+                }
+            }
+        }
+        if (plan.get("versions") instanceof List<?> list) {
+            for (Object o : list) {
+                if (o instanceof Map<?, ?> m) {
+                    String vn = m.get("name") == null ? "未命名版本" : String.valueOf(m.get("name"));
+                    names.add("版本 · " + vn);
+                    if (m.get("requirements") instanceof List<?> rl) {
+                        for (Object ro : rl) {
+                            if (ro instanceof Map<?, ?> rm) {
+                                names.add("需求 · " + vn + " / " + (rm.get("title") == null ? "未命名" : String.valueOf(rm.get("title"))));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (plan.get("backlog") instanceof List<?> list) {
+            for (Object o : list) {
+                if (o instanceof Map<?, ?> m) {
+                    names.add("需求池 · " + (m.get("title") == null ? "未命名" : String.valueOf(m.get("title"))));
+                }
+            }
+        }
+        return names;
     }
 
     private static List<String> scriptNames(Map<String, Object> payload) {
@@ -564,6 +638,7 @@ public class SyncService {
         String notesTxt = null;
         String sqlTxt = null;
         String connTxt = null;
+        String planTxt = null;
         List<String> warnings = new ArrayList<>();
         try {
             manifestTxt = getFile(c, "manifest.json");
@@ -585,7 +660,15 @@ public class SyncService {
         } catch (ApiException e) {
             warnings.add("下载连接信息失败：" + e.getMessage());
         }
-        if (notesTxt == null && sqlTxt == null && connTxt == null) {
+        try {
+            planTxt = getFile(c, "plan.json");
+        } catch (ApiException e) {
+            String m = e.getMessage() == null ? "" : e.getMessage();
+            if (!m.contains("不存在") && !m.contains("404") && !m.contains("未找到")) {
+                warnings.add("下载日历/版本数据失败：" + m);
+            }
+        }
+        if (notesTxt == null && sqlTxt == null && connTxt == null && planTxt == null) {
             String tip = warnings.isEmpty() ? "" : "（" + String.join("；", warnings) + "）";
             throw new ApiException("云盘目录「" + c.remoteDir + "」中没有找到备份数据，请先点击「同步到云盘」" + tip);
         }
@@ -631,6 +714,14 @@ public class SyncService {
                 warnings.add("连接信息解析失败：" + e.getMessage());
             }
         }
+        if (planTxt != null) {
+            try {
+                Map<String, Object> remotePlan = mapper.readValue(planTxt, new TypeReference<Map<String, Object>>() {});
+                report.put("plan", planStore.mergeFromRemote(remotePlan));
+            } catch (Exception e) {
+                warnings.add("日历/版本数据解析失败：" + e.getMessage());
+            }
+        }
         long now = System.currentTimeMillis();
         synchronized (this) {
             cfg.put("lastRestoreAt", now);
@@ -651,7 +742,7 @@ public class SyncService {
             String ts = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
             Path bdir = dir.resolve("backups").resolve("restore-" + ts);
             Files.createDirectories(bdir);
-            for (String name : new String[]{"notes.json", "sql_library.json", "connections.json", "connection_groups.json", "sql_audit.json", "secret.key", "sync.json"}) {
+            for (String name : new String[]{"notes.json", "sql_library.json", "connections.json", "connection_groups.json", "sql_audit.json", "plan.json", "secret.key", "sync.json"}) {
                 Path src = dir.resolve(name);
                 if (Files.exists(src)) {
                     Files.copy(src, bdir.resolve(name), StandardCopyOption.REPLACE_EXISTING);
