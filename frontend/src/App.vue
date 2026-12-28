@@ -1,8 +1,8 @@
 <script setup>
 import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, nextTick, watch } from 'vue'
-import { store, go, closeModal, closeCtx, handleCtxItem, loadConnections, openModal, ctxMenuHeight } from './store.js'
+import { store, go, closeModal, closeCtx, handleCtxItem, loadConnections, openModal, ctxMenuHeight, openCtx } from './store.js'
 import { ui, toast, answerAsk } from './ui.js'
-import { applyTheme } from './settings.js'
+import { applyTheme, settings, updateSettings } from './settings.js'
 
 // 页面按需懒加载，减小首屏体积
 const HomeView = defineAsyncComponent(() => import('./views/HomeView.vue'))
@@ -37,6 +37,29 @@ const ctxStyle = computed(() => {
   return { left: x + 'px', top: y + 'px' }
 })
 const ctxSubSide = computed(() => (store.ctx && store.ctx.x > window.innerWidth - 470 ? 'left' : 'right'))
+
+const THEME_META = {
+  light: { label: '浅色', icon: '☀' },
+  dark: { label: '深色', icon: '☾' },
+  system: { label: '跟随系统', icon: '◐' }
+}
+const themeMeta = computed(() => THEME_META[settings.theme] || THEME_META.light)
+function setTheme(t) {
+  updateSettings({ theme: t })
+  const m = THEME_META[t] || THEME_META.light
+  toast('界面主题已切换为：' + m.label, 'success', 1800)
+}
+function openThemeMenu(ev) {
+  const rect = ev.currentTarget ? ev.currentTarget.getBoundingClientRect() : null
+  const cur = settings.theme
+  openCtx(ev, [
+    { label: (cur === 'light' ? '✓ ' : '') + '☀ 浅色', action: () => setTheme('light') },
+    { label: (cur === 'dark' ? '✓ ' : '') + '☾ 深色', action: () => setTheme('dark') },
+    { label: (cur === 'system' ? '✓ ' : '') + '◐ 跟随系统', action: () => setTheme('system') },
+    { sep: true },
+    { label: '更多主题设置…', icon: '⚙', action: () => go('settings') }
+  ], rect ? { anchorRect: rect } : {})
+}
 
 const askValue = ref('')
 const askInput = ref(null)
@@ -124,6 +147,7 @@ onBeforeUnmount(() => {
       </nav>
       <div class="top-actions">
         <span class="env-pill"><span class="dot ok"></span> 本地模式</span>
+        <button class="btn btn-ghost btn-sm top-theme-btn" title="切换界面主题（浅色 / 深色 / 跟随系统）" @click="openThemeMenu($event)">{{ themeMeta.icon }} {{ themeMeta.label }}</button>
         <button class="btn btn-ghost btn-sm" @click="openModal({ type: 'share-center', tab: 'mine' })">⇄ 共享中心</button>
         <div class="avatar" title="本地用户">本</div>
       </div>

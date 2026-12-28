@@ -2002,3 +2002,5 @@ kbd{font-family:var(--mono);font-size:11px;padding:1px 5px;border-radius:4px;bor
 .explain-wrap{flex:1;min-height:0;display:flex;flex-direction:column;border:1px solid var(--border-soft);border-radius:10px;background:var(--panel);overflow:hidden}
 .explain-head{padding:8px 12px;border-bottom:1px solid var(--border-soft);font-size:12.5px;font-weight:650;flex-shrink:0}
 .explain-tree{margin:0;padding:12px 14px;flex:1;min-height:0;overflow:auto;font-size:12px;line-height:1.7;white-space:pre;color:var(--text);background:var(--panel-3)}
+
+.top-theme-btn{flex-shrink:0}
