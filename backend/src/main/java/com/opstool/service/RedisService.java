@@ -1016,6 +1016,153 @@ public class RedisService {
     }
 
     /** Execute one raw Redis command (redis-cli style) and return a console-friendly result. */
+    /** 慢查询日志（SLOWLOG GET n）。 */
+    public Map<String, Object> slowLog(String connId, int count) {
+        int n = Math.max(1, Math.min(128, count <= 0 ? 20 : count));
+        Map<String, Object> r = command(connId, "SLOWLOG GET " + n, 0);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", r.get("ok"));
+        out.put("error", r.getOrDefault("error", ""));
+        out.put("items", r.get("result"));
+        return out;
+    }
+
+    /** 集群节点与集群信息。 */
+    public Map<String, Object> clusterStatus(String connId) {
+        ConnectionConfig c = redisConn(connId);
+        Map<String, Object> nodes = command(connId, "CLUSTER NODES", 0);
+        Map<String, Object> info = command(connId, "CLUSTER INFO", 0);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", nodes.get("ok"));
+        out.put("error", nodes.getOrDefault("error", ""));
+        out.put("nodes", nodes.get("result"));
+        out.put("info", info.get("result"));
+        out.put("cluster", isCluster(c));
+        return out;
+    }
+
+    /** 大 key 扫描：扫描最多 2000 个 key，用 MEMORY USAGE 排序取 Top N。 */
+    public Map<String, Object> bigKeys(String connId, Integer db, int count) {
+        int topN = Math.max(1, Math.min(100, count <= 0 ? 10 : count));
+        java.util.Map<String, String> keyTypes = new LinkedHashMap<>();
+        String cursor = "0";
+        int pages = 0;
+        try {
+            do {
+                Map<String, Object> page = scan(connId, "*", cursor, 1000, db);
+                if (page.get("keys") instanceof List<?> list) {
+                    for (Object o : list) {
+                        if (o instanceof Map<?, ?> m) {
+                            String k = m.get("key") == null ? "" : String.valueOf(m.get("key"));
+                            if (!k.isEmpty()) {
+                                keyTypes.putIfAbsent(k, m.get("type") == null ? "" : String.valueOf(m.get("type")));
+                            }
+                        }
+                    }
+                }
+                cursor = String.valueOf(page.getOrDefault("cursor", "0"));
+                pages++;
+            } while (!"0".equals(cursor) && pages < 4 && keyTypes.size() < 2000);
+        } catch (ApiException e) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", false);
+            out.put("error", e.getMessage());
+            out.put("items", new ArrayList<>());
+            return out;
+        }
+        List<Map<String, Object>> all = new ArrayList<>();
+        for (Map.Entry<String, String> e : keyTypes.entrySet()) {
+            String key = e.getKey();
+            long bytes = -1;
+            try {
+                String quoted = "\"" + key.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+                Map<String, Object> r = command(connId, "MEMORY USAGE " + quoted, db);
+                if (Boolean.TRUE.equals(r.get("ok"))) {
+                    try {
+                        bytes = Long.parseLong(String.valueOf(r.get("result")).trim());
+                    } catch (Exception ignore) {
+                        bytes = -1;
+                    }
+                }
+                if (bytes < 0) {
+                    bytes = fallbackKeyBytes(connId, key, e.getValue(), quoted, db);
+                }
+            } catch (Exception ignore) {
+                // keep -1
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("key", key);
+            item.put("type", e.getValue());
+            item.put("bytes", bytes);
+            all.add(item);
+        }
+        all.sort((a, b) -> Long.compare(longOf(b.get("bytes")), longOf(a.get("bytes"))));
+        List<Map<String, Object>> top = new ArrayList<>(all.subList(0, Math.min(topN, all.size())));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("scanned", keyTypes.size());
+        out.put("items", top);
+        return out;
+    }
+
+    private long fallbackKeyBytes(String connId, String key, String type, String quotedKey, Integer db) {
+        String t = type == null ? "" : type.toLowerCase(java.util.Locale.ROOT);
+        String cmd;
+        switch (t) {
+            case "string": cmd = "STRLEN " + quotedKey; break;
+            case "hash": cmd = "HLEN " + quotedKey; break;
+            case "list": cmd = "LLEN " + quotedKey; break;
+            case "set": cmd = "SCARD " + quotedKey; break;
+            case "zset": cmd = "ZCARD " + quotedKey; break;
+            case "stream": cmd = "XLEN " + quotedKey; break;
+            default: return -1;
+        }
+        Map<String, Object> r = command(connId, cmd, db);
+        if (!Boolean.TRUE.equals(r.get("ok"))) {
+            return -1;
+        }
+        try {
+            long n = Long.parseLong(String.valueOf(r.get("result")).trim());
+            return n;
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    private static long longOf(Object o) {
+        try {
+            return Long.parseLong(String.valueOf(o).trim());
+        } catch (Exception e) {
+            return -1L;
+        }
+    }
+
+    /** 批量删除 key。 */
+    public Map<String, Object> batchDelete(String connId, List<String> keys, Integer db) {
+        int deleted = 0;
+        List<Map<String, Object>> failed = new ArrayList<>();
+        for (String k : keys == null ? List.<String>of() : keys) {
+            String key = k == null ? "" : k.trim();
+            if (key.isEmpty()) {
+                continue;
+            }
+            try {
+                delete(connId, key, db);
+                deleted++;
+            } catch (Exception e) {
+                Map<String, Object> f = new LinkedHashMap<>();
+                f.put("key", key);
+                f.put("error", Errs.message(e));
+                failed.add(f);
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", failed.isEmpty());
+        out.put("deleted", deleted);
+        out.put("failed", failed);
+        return out;
+    }
+
     public Map<String, Object> command(String connId, String rawCmd, Integer db) {
         ConnectionConfig c = redisConn(connId);
         List<String> args = splitCommand(rawCmd == null ? "" : rawCmd.trim());

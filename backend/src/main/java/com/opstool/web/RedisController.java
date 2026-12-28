@@ -154,6 +154,35 @@ public class RedisController {
         return o == null ? "" : String.valueOf(o);
     }
 
+    @GetMapping("/slowlog")
+    public Map<String, Object> slowlog(@RequestParam String connId, @RequestParam(defaultValue = "20") int count) {
+        return redisService.slowLog(connId, count);
+    }
+
+    @GetMapping("/cluster")
+    public Map<String, Object> cluster(@RequestParam String connId) {
+        return redisService.clusterStatus(connId);
+    }
+
+    @GetMapping("/bigkeys")
+    public Map<String, Object> bigkeys(@RequestParam String connId, @RequestParam(required = false) Integer db, @RequestParam(defaultValue = "10") int count) {
+        return redisService.bigKeys(connId, db, count);
+    }
+
+    @PostMapping("/batch-delete")
+    public Map<String, Object> batchDelete(@RequestBody Map<String, Object> body) {
+        java.util.List<String> keys = new java.util.ArrayList<>();
+        if (body.get("keys") instanceof java.util.List<?> l) {
+            for (Object o : l) {
+                if (o != null) {
+                    keys.add(String.valueOf(o));
+                }
+            }
+        }
+        Integer db = body.get("db") == null || String.valueOf(body.get("db")).isEmpty() ? null : parseInt(String.valueOf(body.get("db")));
+        return redisService.batchDelete(str(body.get("connId")), keys, db);
+    }
+
     @PostMapping("/command")
     public Map<String, Object> command(@RequestBody Map<String, Object> body) {
         return redisService.command(str(body.get("connId")), str(body.get("command")), parseInt(str(body.get("db"))));
