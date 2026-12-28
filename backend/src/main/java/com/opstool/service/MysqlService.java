@@ -377,62 +377,168 @@ public class MysqlService {
         return execute(connId, database, rawSql, "查询");
     }
 
+    /**
+     * 把 SQL 文本按顶层分号拆成多条语句；忽略单引号、双引号、反引号以及注释里的分号。
+     */
+    public static List<String> splitSqlStatements(String sql) {
+        List<String> out = new ArrayList<>();
+        if (sql == null) {
+            return out;
+        }
+        StringBuilder cur = new StringBuilder();
+        int n = sql.length();
+        int i = 0;
+        while (i < n) {
+            char ch = sql.charAt(i);
+            char next = i + 1 < n ? sql.charAt(i + 1) : '\0';
+            if (ch == '\'' || ch == '"' || ch == '`') {
+                char q = ch;
+                cur.append(ch);
+                i++;
+                while (i < n) {
+                    char c2 = sql.charAt(i);
+                    cur.append(c2);
+                    if (c2 == '\\' && q != '`' && i + 1 < n) {
+                        i++;
+                        cur.append(sql.charAt(i));
+                    } else if (c2 == q) {
+                        if (q != '`' && i + 1 < n && sql.charAt(i + 1) == q) {
+                            i++;
+                            cur.append(sql.charAt(i));
+                        } else {
+                            i++;
+                            break;
+                        }
+                    }
+                    i++;
+                }
+                continue;
+            }
+            if (ch == '-' && next == '-' && (i + 2 >= n || Character.isWhitespace(sql.charAt(i + 2)))) {
+                int j = sql.indexOf('\n', i);
+                if (j < 0) {
+                    j = n;
+                }
+                cur.append(sql, i, j);
+                i = j;
+                continue;
+            }
+            if (ch == '#') {
+                int j = sql.indexOf('\n', i);
+                if (j < 0) {
+                    j = n;
+                }
+                cur.append(sql, i, j);
+                i = j;
+                continue;
+            }
+            if (ch == '/' && next == '*') {
+                int j = sql.indexOf("*/", i + 2);
+                j = j < 0 ? n : j + 2;
+                cur.append(sql, i, j);
+                i = j;
+                continue;
+            }
+            if (ch == ';') {
+                String stmt = cur.toString().trim();
+                if (hasSqlContent(stmt)) {
+                    out.add(stmt);
+                }
+                cur.setLength(0);
+                i++;
+                continue;
+            }
+            cur.append(ch);
+            i++;
+        }
+        String tail = cur.toString().trim();
+        if (hasSqlContent(tail)) {
+            out.add(tail);
+        }
+        return out;
+    }
+
+    /** 去掉注释后是否还有实际 SQL 内容。 */
+    private static boolean hasSqlContent(String stmt) {
+        if (stmt == null) {
+            return false;
+        }
+        String s = stmt.replaceAll("(?s)/\\*.*?\\*/", " ");
+        s = s.replaceAll("(?m)--[^\\n]*$", " ").replaceAll("(?m)^\\s*#[^\\n]*$", " ");
+        return !s.trim().isEmpty();
+    }
+
     public Map<String, Object> execute(String connId, String database, String rawSql, String source) {
         ConnectionConfig c = mysqlConn(connId);
         if (rawSql == null || rawSql.trim().isEmpty()) {
             throw new ApiException("SQL 不能为空");
         }
         String sql = rawSql.trim();
-        while (sql.endsWith(";")) {
-            sql = sql.substring(0, sql.length() - 1).trim();
+        List<String> statements = splitSqlStatements(sql);
+        if (statements.isEmpty()) {
+            throw new ApiException("SQL 不能为空");
         }
         long start = System.currentTimeMillis();
         try (Connection conn = open(c, database);
              Statement st = conn.createStatement()) {
             st.setQueryTimeout(30);
             st.setMaxRows(MAX_ROWS + 1);
-            boolean hasResult = st.execute(sql);
             Map<String, Object> out = new LinkedHashMap<>();
-            out.put("elapsedMs", System.currentTimeMillis() - start);
             long rowCount = 0;
-            long affected = 0;
-            if (hasResult) {
-                try (ResultSet rs = st.getResultSet()) {
-                    ResultSetMetaData md = rs.getMetaData();
-                    int count = md.getColumnCount();
-                    List<Map<String, Object>> columns = new ArrayList<>();
-                    for (int i = 1; i <= count; i++) {
-                        Map<String, Object> col = new LinkedHashMap<>();
-                        col.put("label", md.getColumnLabel(i));
-                        col.put("type", md.getColumnTypeName(i));
-                        columns.add(col);
-                    }
-                    List<List<String>> rows = new ArrayList<>();
-                    boolean truncated = false;
-                    while (rs.next()) {
-                        if (rows.size() >= MAX_ROWS) {
-                            truncated = true;
-                            break;
-                        }
-                        List<String> row = new ArrayList<>(count);
+            long affectedSum = 0;
+            // 逐条执行（同一连接、同一会话，保证 SET @变量 对后续 SELECT 生效），返回最后一条语句的结果
+            for (int si = 0; si < statements.size(); si++) {
+                String stmt = statements.get(si);
+                boolean hasResult = st.execute(stmt);
+                out = new LinkedHashMap<>();
+                long rowCountThis = 0;
+                if (hasResult) {
+                    try (ResultSet rs = st.getResultSet()) {
+                        ResultSetMetaData md = rs.getMetaData();
+                        int count = md.getColumnCount();
+                        List<Map<String, Object>> columns = new ArrayList<>();
                         for (int i = 1; i <= count; i++) {
-                            row.add(rs.getString(i));
+                            Map<String, Object> col = new LinkedHashMap<>();
+                            col.put("label", md.getColumnLabel(i));
+                            col.put("type", md.getColumnTypeName(i));
+                            columns.add(col);
                         }
-                        rows.add(row);
+                        List<List<String>> rows = new ArrayList<>();
+                        boolean truncated = false;
+                        while (rs.next()) {
+                            if (rows.size() >= MAX_ROWS) {
+                                truncated = true;
+                                break;
+                            }
+                            List<String> row = new ArrayList<>(count);
+                            for (int i = 1; i <= count; i++) {
+                                row.add(rs.getString(i));
+                            }
+                            rows.add(row);
+                        }
+                        rowCountThis = rows.size();
+                        out.put("kind", "rows");
+                        out.put("columns", columns);
+                        out.put("rows", rows);
+                        out.put("truncated", truncated);
                     }
-                    rowCount = rows.size();
-                    out.put("kind", "rows");
-                    out.put("columns", columns);
-                    out.put("rows", rows);
-                    out.put("truncated", truncated);
+                } else {
+                    long affectedThis = Math.max(0, st.getUpdateCount());
+                    out.put("kind", "update");
+                    out.put("updateCount", st.getUpdateCount());
+                    affectedSum += affectedThis;
                 }
-            } else {
-                affected = Math.max(0, st.getUpdateCount());
-                out.put("kind", "update");
-                out.put("updateCount", st.getUpdateCount());
+                rowCount = rowCountThis;
+                if (statements.size() > 1) {
+                    out.put("statementIndex", si + 1);
+                }
+            }
+            if (statements.size() > 1) {
+                out.put("statementCount", statements.size());
+                out.put("affectedTotal", affectedSum);
             }
             out.put("elapsedMs", System.currentTimeMillis() - start);
-            audit(source, c, database, sql, start, true, rowCount, affected, "");
+            audit(source, c, database, sql, start, true, rowCount, affectedSum, "");
             return out;
         } catch (ApiException e) {
             audit(source, c, database, sql, start, false, 0, 0, e.getMessage());

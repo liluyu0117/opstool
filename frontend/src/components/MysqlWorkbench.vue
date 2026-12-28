@@ -2608,7 +2608,7 @@ async function runQuery(overrideSql = null) {
     q.result = res
     q.explainJson = null
     q.explainRows = null
-    q.message = (overrideSql != null ? '已执行选中的 SQL' : '执行成功') + '，耗时 ' + res.elapsedMs + ' ms'
+    q.message = (overrideSql != null ? '已执行选中的 SQL' : '执行成功') + (res.statementCount > 1 ? '（共执行 ' + res.statementCount + ' 条语句）' : '') + '，耗时 ' + res.elapsedMs + ' ms'
     q.resultTab = 'result'
     q.selCell = { r: 0, c: 0 }
     pushHistory({
