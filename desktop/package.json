@@ -1,7 +1,7 @@
 {
   "name": "opstool-desktop",
   "productName": "OpsTool",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "OpsTool 开发运维工作台",
   "main": "main.js",
   "private": true,
