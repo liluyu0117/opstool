@@ -1,7 +1,7 @@
 <script setup>
 import { onMounted, onBeforeUnmount, watch } from 'vue'
 import { api } from '../api.js'
-import { toast as toastApp } from '../ui.js'
+import { toast as toastApp, askConfirm } from '../ui.js'
 import { settings, resolveTheme } from '../settings.js'
 import Vditor from 'vditor'
 import 'vditor/dist/index.css'
@@ -768,7 +768,7 @@ function initCalendarPage() {
       const doing = v.requirements.filter((r) => r.status === 'doing').length
       right = '<section class="card ver-detail"><div class="vd-scroll">' +
         '<div class="vd-head"><div><div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap"><span class="vd-name">' + escapeHtml(v.name) + '</span><span class="ver-badge ' + st.cls + '">' + st.label + '</span></div><div class="vd-sub">发布日期 ' + v.date + ' · 负责人 ' + escapeHtml(v.owner || '—') + ' · 共 ' + total + ' 个需求</div></div>' +
-        '<div class="vd-actions"><select class="vd-status" id="vdStatus">' + Object.keys(VER_STATUS).map((k) => '<option value="' + k + '" ' + (k === v.status ? 'selected' : '') + '>状态：' + VER_STATUS[k].label + '</option>').join('') + '</select><button class="btn" id="editVerBtn">编辑版本</button></div></div>' +
+        '<div class="vd-actions"><select class="vd-status" id="vdStatus">' + Object.keys(VER_STATUS).map((k) => '<option value="' + k + '" ' + (k === v.status ? 'selected' : '') + '>状态：' + VER_STATUS[k].label + '</option>').join('') + '</select><button class="btn" id="editVerBtn">编辑版本</button><button class="btn-danger" id="delVerBtn" style="height:29px;padding:0 11px;font-size:12px">删除版本</button></div></div>' +
         '<p class="vd-desc">' + escapeHtml(v.desc || '（暂无版本说明）') + '</p>' +
         '<div class="vd-stats"><div class="vd-stat"><span class="n">' + total + '</span><span class="l">需求总数</span></div><div class="vd-stat"><span class="n" style="color:#1d4ed8">' + doing + '</span><span class="l">开发中</span></div><div class="vd-stat"><span class="n" style="color:#15803d">' + done + '</span><span class="l">已完成</span></div><div class="vd-stat"><span class="n">' + (v.notes || '').split('\n').filter((x) => x.trim()).length + '</span><span class="l">上线注意事项行数</span></div></div>' +
         secHtml(filtered, { showVerTag: false }) +
@@ -802,6 +802,24 @@ function initCalendarPage() {
     if (newBtn) newBtn.onclick = () => openVersionModal()
     const editBtn = $('#editVerBtn')
     if (editBtn) editBtn.onclick = () => { const v = state.versions.find((x) => x.id === state.versionId); if (v) openVersionModal(v.id) }
+    const delBtn = $('#delVerBtn')
+    if (delBtn) delBtn.onclick = async () => {
+      const v = state.versions.find((x) => x.id === state.versionId)
+      if (!v) return
+      const reqCount = v.requirements.length
+      const msg = reqCount
+        ? `确定删除版本「${v.name}」吗？\n\n版本下的 ${reqCount} 个需求会移动到「需求池（未关联）」，不会丢失。`
+        : `确定删除版本「${v.name}」吗？`
+      if (!(await askConfirm(msg, '删除版本'))) return
+      for (const r of v.requirements) {
+        if (!state.backlog.some((x) => x.id === r.id)) state.backlog.push(r)
+      }
+      state.versions = state.versions.filter((x) => x.id !== v.id)
+      state.versionId = state.versions.length ? state.versions[0].id : 'all'
+      destroyNotesVditor()
+      toast(`已删除版本「${v.name}」` + (reqCount ? `，${reqCount} 个需求已移到需求池` : ''))
+      render()
+    }
     const stSel = $('#vdStatus')
     if (stSel) stSel.onchange = () => {
       const v = state.versions.find((x) => x.id === state.versionId)
