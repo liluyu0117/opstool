@@ -183,9 +183,23 @@ public class ApiRequestService {
                         if (!enabled || k.isEmpty()) {
                             continue;
                         }
+                        String fileName = str(f.get("fileName"));
+                        String fileBase64 = str(f.get("fileBase64"));
                         baos.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
-                        baos.write(("Content-Disposition: form-data; name=\"" + k.replace("\"", "%22") + "\"\r\n\r\n").getBytes(StandardCharsets.UTF_8));
-                        baos.write(str(f.get("value")).getBytes(StandardCharsets.UTF_8));
+                        if (!fileName.isEmpty() && !fileBase64.isEmpty()) {
+                            byte[] fileBytes;
+                            try {
+                                fileBytes = Base64.getDecoder().decode(fileBase64);
+                            } catch (Exception e) {
+                                throw new ApiException("文件「" + fileName + "」内容无法解析（Base64 解码失败）");
+                            }
+                            baos.write(("Content-Disposition: form-data; name=\"" + k.replace("\"", "%22") + "\"; filename=\"" + fileName.replace("\"", "%22") + "\"\r\n").getBytes(StandardCharsets.UTF_8));
+                            baos.write("Content-Type: application/octet-stream\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+                            baos.write(fileBytes);
+                        } else {
+                            baos.write(("Content-Disposition: form-data; name=\"" + k.replace("\"", "%22") + "\"\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                            baos.write(str(f.get("value")).getBytes(StandardCharsets.UTF_8));
+                        }
                         baos.write("\r\n".getBytes(StandardCharsets.UTF_8));
                     }
                     baos.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));

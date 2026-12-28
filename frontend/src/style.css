@@ -1958,3 +1958,27 @@ kbd{font-family:var(--mono);font-size:11px;padding:1px 5px;border-radius:4px;bor
 .imp-name{font-size:12px;font-weight:600;min-width:90px;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .imp-url{flex:1;min-width:0;font-size:11px;color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .imp-row .cap-method{height:18px;min-width:38px;font-size:10px;padding:0 5px}
+
+/* API multi-environment */
+.api-env-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:7px 9px;border:1px solid var(--border-soft);border-radius:9px;background:var(--panel-3)}
+.tr-side-env{display:flex;align-items:center;gap:6px;margin-bottom:4px}
+
+/* API tabs / cookie / response search / file upload */
+.api-tabs-bar{display:flex;align-items:center;gap:4px;flex-shrink:0;overflow-x:auto;padding-bottom:2px}
+.api-reqtab{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 8px 0 10px;border:1px solid var(--border-soft);border-radius:7px 7px 5px 5px;background:var(--panel-2);color:var(--text-dim);font-size:11.5px;cursor:pointer;max-width:190px;flex-shrink:0}
+.api-reqtab:hover{border-color:var(--border)}
+.api-reqtab.active{background:var(--panel);border-color:rgba(32,187,54,0.45);color:var(--text);font-weight:600;box-shadow:inset 0 -2px 0 rgba(32,187,54,0.55)}
+.api-reqtab-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.api-reqtab-ok{font-size:7px;color:#20bb36}
+.api-reqtab-close{width:16px;height:16px;border:none;background:transparent;color:var(--text-faint);font-size:9px;line-height:1;border-radius:4px;padding:0;flex-shrink:0}
+.api-reqtab-close:hover{background:rgba(15,23,42,0.08);color:var(--text)}
+.api-reqtab-add{width:26px;height:26px;border:1px dashed var(--border);border-radius:6px;background:transparent;color:var(--text-dim);font-size:14px;line-height:1;flex-shrink:0;padding:0}
+.api-reqtab-add:hover{background:rgba(15,23,42,0.04);color:var(--text)}
+.api-resp-search{width:170px;height:26px;font-size:11.5px;padding:0 8px}
+.api-file-row{display:flex;align-items:center;gap:6px;flex-shrink:0;padding-left:30px}
+.ff-file-input{font-size:11px;max-width:200px;color:var(--text-dim)}
+.api-cookie-list{display:flex;flex-direction:column;gap:5px;max-height:160px;overflow:auto}
+.api-cookie-row{display:flex;align-items:center;gap:6px;padding:5px 8px;border:1px solid var(--border-soft);border-radius:7px;background:var(--panel-3);font-size:11.5px}
+.api-cookie-host{min-width:120px;font-weight:600}
+.api-cookie-val{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-dim)}
+.api-hist-filters{display:flex;gap:6px;flex-shrink:0}

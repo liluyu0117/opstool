@@ -806,7 +806,9 @@ function parseOpsTool(doc) {
       auth: r.auth
     }))
   }
-  return wrapResult('opstool', 'OpsTool 备份文件', groups, items)
+  const result = wrapResult('opstool', 'OpsTool 备份文件', groups, items)
+  if (Array.isArray(doc.environments)) result.environments = doc.environments
+  return result
 }
 
 function convertDetected(doc) {
@@ -817,6 +819,15 @@ function convertDetected(doc) {
     throw new Error('无法识别该 JSON 格式：支持 Postman Collection、OpenAPI 3 / Swagger 2（JSON / YAML）、YApi、HAR、Insomnia、OpsTool 备份文件')
   }
   if (doc && typeof doc === 'object') {
+    // Postman Environment（{ name, values: [{key, value, enabled}] }）
+    if (!doc.item && !doc.openapi && !doc.swagger && Array.isArray(doc.values) && (doc._postman_variable_scope || doc.name || doc.id)) {
+      const variables = doc.values
+        .filter((v) => v && v.enabled !== false && v.key != null && String(v.key).trim())
+        .map((v) => ({ key: String(v.key).trim(), value: v.value == null ? '' : String(v.value) }))
+      if (variables.length) {
+        return { format: 'postman-env', label: 'Postman 环境变量', groups: ['默认'], items: [], variables, suggestedName: String(doc.name || '') }
+      }
+    }
     if (typeof doc.openapi === 'string') return parseOpenApi3(doc)
     if (typeof doc.swagger === 'string') return parseSwagger2(doc)
     if (doc.log && Array.isArray(doc.log.entries)) return parseHar(doc)
@@ -1100,8 +1111,8 @@ export function buildOpenApi3(groups, items) {
   return doc
 }
 
-export function buildOpsToolBackup(groups, items) {
-  return {
+export function buildOpsToolBackup(groups, items, envs) {
+  const out = {
     format: 'opstool-api',
     version: 1,
     exportedAt: new Date().toISOString(),
@@ -1113,9 +1124,11 @@ export function buildOpsToolBackup(groups, items) {
       request: it.request || {}
     }))
   }
+  if (Array.isArray(envs) && envs.length) out.environments = envs
+  return out
 }
 
-export function exportApiData(kind, groups, items, nameHint = '') {
+export function exportApiData(kind, groups, items, nameHint = '', extra = {}) {
   const stamp = fileStamp()
   const hint = String(nameHint || '').trim() ? '-' + safeFileName(String(nameHint).trim(), 'api') : ''
   if (kind === 'postman') {
@@ -1138,7 +1151,7 @@ export function exportApiData(kind, groups, items, nameHint = '') {
     return { count: (items || []).length, filename }
   }
   if (kind === 'opstool') {
-    const data = buildOpsToolBackup(groups, items)
+    const data = buildOpsToolBackup(groups, items, extra && extra.envs)
     const filename = `opstool-api${hint}-backup-${stamp}.json`
     downloadText(filename, JSON.stringify(data, null, 2), 'application/json;charset=utf-8')
     return { count: (items || []).length, filename }
