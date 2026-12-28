@@ -1,7 +1,10 @@
 <script setup>
-import { onMounted, onBeforeUnmount } from 'vue'
+import { onMounted, onBeforeUnmount, watch } from 'vue'
 import { api } from '../api.js'
 import { toast as toastApp } from '../ui.js'
+import { settings, resolveTheme } from '../settings.js'
+import Vditor from 'vditor'
+import 'vditor/dist/index.css'
 import '../calendar.css'
 
 function initCalendarPage() {
@@ -606,6 +609,65 @@ function initCalendarPage() {
     { key: 'cancel', label: '已取消', color: '#ef4444' }
   ]
 
+  /* ---------- 上线注意事项：Vditor 即时渲染（Typora 风格，与云笔记一致） ---------- */
+  let notesVditor = null
+  let notesVditing = false
+
+  function applyNotesVdTheme() {
+    if (!notesVditor) return
+    try {
+      const dark = resolveTheme() === 'dark'
+      notesVditor.setTheme(dark ? 'dark' : 'classic', dark ? 'dark' : 'light', dark ? 'native' : 'github')
+    } catch (e) { /* ignore */ }
+  }
+
+  function destroyNotesVditor() {
+    if (!notesVditor) return
+    try { notesVditor.destroy() } catch (e) { /* ignore */ }
+    notesVditor = null
+  }
+
+  function mountNotesEditor(v) {
+    const el = $('#verNotesWrap')
+    if (!el) {
+      destroyNotesVditor()
+      return
+    }
+    destroyNotesVditor()
+    notesVditing = true
+    try {
+      notesVditor = new Vditor(el, {
+        mode: 'ir',
+        cdn: '/vditor',
+        value: v.notes || '',
+        height: '420px',
+        minHeight: 260,
+        placeholder: '# ' + (v.name || '版本') + ' 上线注意事项\n\n## 发布前\n- [ ] 备份 data/ 目录\n- [ ] ...',
+        cache: { enable: false },
+        icon: 'ant',
+        toolbar: ['headings', 'bold', 'italic', 'strike', '|', 'list', 'ordered-list', 'check', 'outdent', 'indent', '|', 'quote', 'line', 'code', 'inline-code', 'link', 'table', '|', 'undo', 'redo'],
+        toolbarConfig: { pin: true },
+        outline: { enable: false },
+        preview: { delay: 100, hljs: { style: 'github', lineNumber: false } },
+        input: (value) => {
+          if (notesVditing) return
+          const cur = state.versions.find((x) => x.id === state.versionId)
+          if (cur && cur.id === v.id && cur.notes !== value) {
+            cur.notes = value
+            schedulePersist()
+          }
+        },
+        after: () => {
+          notesVditing = false
+          applyNotesVdTheme()
+        }
+      })
+    } catch (e) {
+      notesVditor = null
+      toast('Markdown 编辑器初始化失败：' + ((e && e.message) || e), 'error', 4000)
+    }
+  }
+
   function renderVersionView() {
     const wrap = $('#versionView')
     if (!wrap) return
@@ -710,7 +772,7 @@ function initCalendarPage() {
         '<p class="vd-desc">' + escapeHtml(v.desc || '（暂无版本说明）') + '</p>' +
         '<div class="vd-stats"><div class="vd-stat"><span class="n">' + total + '</span><span class="l">需求总数</span></div><div class="vd-stat"><span class="n" style="color:#1d4ed8">' + doing + '</span><span class="l">开发中</span></div><div class="vd-stat"><span class="n" style="color:#15803d">' + done + '</span><span class="l">已完成</span></div><div class="vd-stat"><span class="n">' + (v.notes || '').split('\n').filter((x) => x.trim()).length + '</span><span class="l">上线注意事项行数</span></div></div>' +
         secHtml(filtered, { showVerTag: false }) +
-        '<div class="vd-sec"><div class="vd-sec-head"><span class="vd-sec-title">上线注意事项</span><span class="vd-sec-sub">Markdown 格式 · 左侧编辑，右侧实时预览</span><span class="spacer"></span><button class="btn" id="notesTplBtn" style="height:26px;padding:0 9px;font-size:11.5px">插入模板</button></div><div class="vd-sec-body"><div class="md-editor"><textarea class="md-src" id="verNotes" spellcheck="false" placeholder="# ' + escapeHtml(v.name) + ' 上线注意事项&#10;&#10;## 发布前&#10;- [ ] 备份 data/ 目录&#10;- [ ] ...">' + escapeHtml(v.notes || '') + '</textarea><div class="md-pv" id="verNotesPreview">' + mdToHtml(v.notes || '') + '</div></div><div class="md-hint">支持标题(# / ##)、列表(- / 1.)、任务清单(- [ ] / - [x])、**加粗**、`行内代码`、代码块、引用(>)、表格；内容随版本保存。</div></div></div>' +
+        '<div class="vd-sec"><div class="vd-sec-head"><span class="vd-sec-title">上线注意事项</span><span class="vd-sec-sub">Markdown · 即时渲染（Typora 风格），边写边看</span><span class="spacer"></span><button class="btn" id="notesTplBtn" style="height:26px;padding:0 9px;font-size:11.5px">插入模板</button></div><div class="vd-sec-body"><div class="vd-notes-wrap"><div id="verNotesWrap" class="vd-notes-editor"></div></div><div class="md-hint">直接输入 Markdown：标题、列表、任务清单(- [ ] / - [x])、表格、代码块、引用会即时渲染；内容随版本自动保存。</div></div></div>' +
         '</div></section>'
     } else {
       const title = isBacklog ? '需求池（未关联版本）' : '全部需求'
@@ -726,6 +788,8 @@ function initCalendarPage() {
     }
     wrap.innerHTML = '<div class="ver-layout">' + left + right + '</div>'
     bindVersionEvents()
+    if (curVer) mountNotesEditor(curVer)
+    else destroyNotesVditor()
   }
 
   function bindVersionEvents() {
@@ -807,17 +871,6 @@ function initCalendarPage() {
         render()
       })
     })
-    const ta = $('#verNotes')
-    const pv = $('#verNotesPreview')
-    if (ta && pv) {
-      ta.addEventListener('input', () => {
-        const v = state.versions.find((x) => x.id === state.versionId)
-        if (!v) return
-        v.notes = ta.value
-        pv.innerHTML = mdToHtml(ta.value)
-        schedulePersist()
-      })
-    }
     const tplBtn = $('#notesTplBtn')
     if (tplBtn) tplBtn.onclick = () => {
       const v = state.versions.find((x) => x.id === state.versionId)
@@ -1071,7 +1124,9 @@ function initCalendarPage() {
   })()
 
   return {
+    applyTheme: applyNotesVdTheme,
     destroy() {
+      destroyNotesVditor()
       for (const [t, f, o] of docListeners) document.removeEventListener(t, f, o)
       docListeners.length = 0
       if (persistTimer) clearTimeout(persistTimer)
@@ -1082,6 +1137,7 @@ function initCalendarPage() {
 
 let instance = null
 onMounted(() => { instance = initCalendarPage() })
+watch(() => settings.theme, () => { if (instance) instance.applyTheme() })
 onBeforeUnmount(() => { if (instance) { instance.destroy(); instance = null } })
 </script>
 

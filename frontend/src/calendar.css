@@ -372,3 +372,22 @@
     .cal-page .cal-side{width:200px;flex-basis:200px}
   }
 
+
+/* 上线注意事项：Vditor 即时渲染编辑器 */
+.cal-page .vd-notes-wrap{height:420px;border:1px solid var(--border-soft);border-radius:9px;overflow:hidden;display:flex;flex-direction:column;background:var(--panel)}
+.cal-page .vd-notes-editor{flex:1;min-height:0;height:100%;width:100%;display:flex;flex-direction:column;overflow:hidden}
+.cal-page .vd-notes-editor .vditor{height:100% !important;border:none;border-radius:0;background:var(--panel);flex:1;min-height:0}
+.cal-page .vd-notes-editor .vditor-toolbar{border-bottom:1px solid var(--border-soft);background:var(--panel);padding:4px 10px}
+.cal-page .vd-notes-editor .vditor-content{background:var(--panel);flex:1;min-height:0}
+.cal-page .vd-notes-editor .vditor-ir pre.vditor-reset{background:var(--panel);padding:14px 20px;min-height:100%}
+.cal-page .vd-notes-editor .vditor-reset{color:var(--text);font-size:13px;line-height:1.8}
+.cal-page .vd-notes-editor .vditor-reset h1,.cal-page .vd-notes-editor .vditor-reset h2{border-bottom-color:var(--border-soft)}
+.cal-page .vd-notes-editor .vditor-reset code:not(.hljs){background:var(--panel-3);color:var(--text)}
+.cal-page .vd-notes-editor .vditor-reset pre>code{background:var(--panel-3)}
+.cal-page .vd-notes-editor .vditor-reset blockquote{border-left-color:var(--border);color:var(--text-dim)}
+.cal-page .vd-notes-editor .vditor-toolbar__item button{color:var(--text-dim)}
+.cal-page .vd-notes-editor .vditor-toolbar__item button:hover{background:rgba(15,23,42,0.06)}
+.cal-page .vd-notes-editor .vditor-panel,.cal-page .vd-notes-editor .vditor-hint{background:var(--panel);border-color:var(--border);color:var(--text)}
+.cal-page .vd-notes-editor .vditor-hint button{color:var(--text-dim)}
+html[data-theme="dark"] .cal-page .vd-notes-editor .vditor{--textarea-background-color:#161b22;--textarea-text-color:#e6edf3}
+html[data-theme="dark"] .cal-page .vd-notes-editor .vditor-toolbar__item button:hover{background:rgba(255,255,255,0.08)}
