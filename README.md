@@ -1,39 +1,144 @@
 # OpsTool · 开发运维工作台
 
-OpsTool 是一个本地运行的开发 / 运维一体化桌面工作台（Windows / macOS 安装包），前端 Vue 3 + Vite，后端 Spring Boot 3（内嵌 Tomcat），桌面壳 Electron（内置 jlink 精简 JRE，不依赖本机 Java）。
+OpsTool 是一个**本地运行**的开发 / 运维一体化桌面工作台（Windows / macOS 安装包）。前端 Vue 3 + Vite，后端 Spring Boot 3（内嵌 Tomcat，仅监听 `127.0.0.1`），桌面壳 Electron（内置 jlink 精简 JRE，**不依赖本机 Java**）。
 
-## 功能概览
+所有数据保存在应用安装目录下的 `data/` 中，不写用户目录；支持自动备份、坚果云 WebDAV 云同步、深浅色主题、自动更新。
 
-- **数据库工作台（MySQL）**：Navicat 风格对象树、库/表懒加载、表数据网格（多行多选、行/单元格右键、单元格编辑器、行内新增/保存/撤销、无主键表编辑）、Navicat 风格设计表（字段/索引/外键/检查/触发器/选项/注释/SQL 预览）、筛选 & 排序条、SQL 查询（语法高亮/自动补全/右键菜单/多结果页签）、表头注释提示、友好的错误提示与重试。
-- **数据库工作台（Redis）**：仿 Tiny RDM / RDM —— 左侧 Key 树（按 `:` 前缀折叠、类型徽标、模式搜索、加载更多/加载全部）、底部数据库切换、右侧 `详情 / 键详情 / 命令行` 页签；String/Hash/List/Set/ZSet/Stream/JSON 查看与编辑、新建 Key、重命名、设置 TTL（实时倒计时）、删除、版本化执行记录；深色终端命令行（支持引号参数、历史、集群 MOVED/ASK 重定向）；支持 Redis Cluster（逗号分隔多节点地址）。
-- **SQL 库**：全局复用的 SQL 脚本库（上线前执行 / 取数 SQL / 数据修复 / 运维 / 自定义分类、标签、描述、版本历史、执行记录），脚本不绑定连接与库；编辑区可直接选择连接与数据库后运行，支持 `{{变量}}` 占位符、风险（UPDATE/DELETE 无 WHERE、DROP/TRUNCATE 等）确认、`在查询中打开` 以及从查询页保存到 SQL 库。
-- **开发页**：连接列表移至顶部工具栏，支持多连接同时打开各自保留工作台状态。
-- **工具箱**：JSON 解析、Git/正则备忘录、正则测试、URL 计时、文件信息、端口查杀、Chmod、Cron、Diff、WebSocket/SSE 演示；云笔记（Markdown/空白文档/协同表格，目录树，可拖拽分栏）。
-- **连接管理**：MySQL / Redis / SSH，本地 AES-GCM 加密存储凭据；数据保存在**应用安装目录下的 `data/`**（`connections.json`、`notes.json`、`sql_library.json`、`shares.json`、`sync.json` 等，不再写入 C 盘用户目录的 `~/.opstool`；首次运行会自动把旧的 `~/.opstool` 数据迁移过去并清理旧目录；也可用环境变量 `OPSTOOL_DATA_DIR` 或 JVM 参数 `-Dopstool.data.dir` 覆盖）。
-- **云盘同步（坚果云 WebDAV）**：在「设置 → 共享与同步」配置坚果云账号与应用密码，可将 **云笔记 / SQL 库 / 连接信息** 一键同步到云盘（远程目录默认 `OpsTool`，包含 `notes.json`、`sql_library.json`、`connections.json`、`manifest.json`）；支持从云盘**合并恢复**（云盘较新则更新本地、本地较新保留本地、云盘独有新增、本地独有保留，冲突列出并保留本地；恢复前自动备份到数据目录下的 `backups/restore-<时间>/`）。跨设备恢复连接时密码会用备份携带的密钥解密后再以本机密钥重新加密。
+![首页 · 我的连接](docs/screenshots/home.png)
 
-## 目录结构
+---
+
+## 功能特色
+
+### 🗄 开发 · 数据库工作台
+
+- **MySQL（Navicat 风格）**
+  - 对象树（库 / 表 / 视图 / 存储过程等懒加载），多连接页签同时打开、各自保留状态
+  - 表数据网格：多行多选、行 / 单元格右键菜单、单元格编辑器、行内新增 / 保存 / 撤销、无主键表编辑、整列与区域选择 + `Ctrl+C/Ctrl+V` TSV 粘贴、统一修改
+  - 设计表：字段 / 索引 / 外键 / 检查 / 触发器 / 选项 / 注释 / SQL 预览
+  - 查询：SQL 语法高亮与自动补全、多语句脚本（`SET @var = ...; SELECT ...`）在同一会话连续执行、解释选中 SQL（`EXPLAIN FORMAT=JSON` 树形可视化 / 普通 EXPLAIN 表格）、结果多页签
+  - 查询结果导出：CSV / Excel(.xlsx) / JSON / SQL INSERT / TSV；查询脚本可保存到 SQL 库
+  - 库右键「转储 SQL 文件」（仅结构 / 结构和数据）、筛选 & 排序条、表头注释提示、友好的中文错误提示
+- **Redis（仿 RDM / Tiny RDM）**
+  - 左侧 Key 树（按 `:` 前缀折叠、类型徽标、模式搜索、加载更多 / 加载全部、可拖拽调宽）、底部数据库切换
+  - `详情 / 键详情 / 命令行` 页签；String / Hash / List / Set / ZSet / Stream / JSON 七种类型查看与编辑、新建 Key、重命名、TTL 实时倒计时、删除
+  - 深色终端风格命令行：支持引号参数、↑/↓ 历史、Tab 命令补全、集群 MOVED/ASK 重定向
+  - 诊断面板：大 Key 扫描（MEMORY USAGE Top N）、慢查询（SLOWLOG）、集群节点（CLUSTER NODES / INFO）、批量删除
+  - 支持 Redis Cluster（逗号分隔多个节点地址）
+- **SQL 库**
+  - 全局复用的 SQL 脚本库（上线前执行 / 取数 / 数据修复 / 运维 / 自定义分类），不绑定连接与库
+  - 内联连接 + 数据库选择、`{{变量}}` 占位符、风险 SQL 确认、版本历史、执行记录、在查询中打开
+- **SQL 审计**
+  - 记录所有已执行 SQL（查询、SQL 库、表数据增删改、DDL、脚本、表设计器）
+  - 可折叠侧边栏、来源 / 状态筛选、搜索、详情在右侧主面板展示
+  - 导出 CSV / JSON、敏感字段脱敏开关
+
+| 开发 · SQL 库 | 开发 · SQL 审计 |
+| --- | --- |
+| ![SQL 库](docs/screenshots/dev-sql.png) | ![SQL 审计](docs/screenshots/dev-audit.png) |
+
+### 🧪 测试 · 抓包调试 / API 请求 / 接口测试
+
+- **抓包调试**：内置 HTTP/HTTPS MITM 代理（默认 `0.0.0.0:9000`），本地根证书管理、一键信任（Windows）、手机 CA 下载（`http://<IP>:<端口>/__opstool/ca.cer`）与 iOS / Android 安装指引；请求列表按协议 / 类型 / 状态码 / 域名 / 方法筛选与搜索，详情查看请求响应头与 Body、响应内容搜索高亮、复制 cURL、重放到 API 请求、导出 HAR
+- **API 请求**（Postman 风格）：Params / Headers / Body（none / JSON / form-urlencoded / form-data 文件上传 / raw）/ Auth（Bearer / Basic / API Key）；多标签请求页签、Cookie 自动管理、多环境变量（dev / test / prod）、响应 JSON 树形 / 原始文本、下载响应、搜索高亮、请求历史筛选与重放
+- **接口导入导出**：支持 Postman Collection v2.1、OpenAPI 3.0 / Swagger 2.0（JSON / YAML）、YApi、HAR、Insomnia、OpsTool 备份、cURL、Postman 环境变量；导入预览与冲突策略（跳过 / 覆盖 / 另存副本）；目录 / 接口级导入导出
+- **接口测试（MVP）**：用例集、断言（状态码 / JSONPath / 响应包含 / 响应时间 / 响应头）、变量提取、`{{var}}` 串联、批量运行、环境选择
+
+| 抓包调试 | API 请求 | 接口测试 |
+| --- | --- | --- |
+| ![抓包调试](docs/screenshots/test-capture.png) | ![API 请求](docs/screenshots/test-api.png) | ![接口测试](docs/screenshots/test-runner.png) |
+
+### 📅 日历待办与版本记录
+
+- **日历待办**：月 / 周 / 日视图、迷你月历、上一页 / 下一页 / 今天、分类（工作 / 运维 / 个人 / 学习）与快速筛选、搜索；当天待办面板（进度条、快捷添加、编辑弹窗）；有版本发布的日期显示版本标记并跳转
+- **版本与需求（合并页）**
+  - 版本：版本号、发布日期、状态（计划中 / 开发中 / 待发布 / 已上线）、负责人、版本说明
+  - 需求：一个版本挂多个需求，支持**看板（拖拽改状态）/ 列表**切换、按状态分四列、负责人与优先级、需求池（未关联版本）可在编辑时移动到指定版本
+  - 上线注意事项：**Vditor 即时渲染（Typora 风格）**，标题 / 列表 / 任务清单 / 表格 / 代码块 / 引用边写边渲染，提供标准模板一键插入
+
+| 日历待办 | 版本与需求 |
+| --- | --- |
+| ![日历待办](docs/screenshots/calendar.png) | ![版本与需求](docs/screenshots/versions.png) |
+
+### 🧰 工具箱与云笔记
+
+- **云笔记**：Markdown / 空白文档 / 协同表格；目录树、置顶、搜索、拖拽分栏；Markdown 使用 **Vditor 即时渲染（Typora 风格）** 实时编辑；离线资源打包（`/vditor`）
+- **工具箱**（5 大分类，全部可用）
+  - 开发：JSON 解析（树形折叠）、Git 备忘录、正则备忘录、正则测试、URL 计时、文件信息、端口查杀、Chmod、Cron、Diff、WebSocket / SSE
+  - 转换器：时间戳、Base64、URL 编解码、进制转换、JSON ↔ YAML、命名风格
+  - 加密：Hash、AES、JWT、随机密码、RSA
+  - Web：HTTP 状态码、URL 解析、UA 解析、MIME、Cookie
+  - 日常办公：字数统计、待办、番茄钟、计算器
+
+| 云笔记（Vditor 实时渲染） | 工具箱 · JSON 解析 |
+| --- | --- |
+| ![云笔记](docs/screenshots/tools-notes.png) | ![JSON 解析](docs/screenshots/tools-json.png) |
+
+### ⚙️ 设置、数据与安全
+
+- **设置页**：通用（界面主题浅色 / 深色 / 跟随系统、API 默认超时 / 重定向 / SSL / 代理、数据目录与日志、快捷键说明）、安全与凭据、共享与同步、关于（版本、Java、系统、启动时间、软件更新、数据备份）
+- **主题**：顶栏右上角可快速切换主题并记住选择；深色主题覆盖主要页面
+- **快捷键**：`Ctrl+Enter` 发送 API 请求 / 执行 SQL，`Ctrl+S` 保存，`Ctrl+F` 聚焦搜索，`Esc` 关闭弹窗 / 菜单
+- **数据存储**：安装目录 `data/`（连接、SQL 库、云笔记、日历待办 / 版本、抓包证书、日志等）；首次运行自动迁移旧 `~/.opstool` 并清理
+- **安全**：连接密码与云同步应用密码使用 AES-GCM 加密存储（`secret.key` 独立存放）；后端仅监听 `127.0.0.1`；导出默认不含密码
+- **自动备份**：每日首次启动自动备份到 `data/backups/auto-日期`（保留最近 7 份），设置页可随时「立即备份」
+- **云盘同步（坚果云 WebDAV）**：云笔记 / SQL 库 / 连接信息一键同步、合并恢复（恢复前自动备份，支持差异预览）
+- **自动更新**：基于 electron-updater 从 GitHub Releases 检查 / 下载 / 安装更新
+
+![设置](docs/screenshots/settings.png)
+
+---
+
+## 技术栈与目录结构
+
+| 层 | 技术 |
+| --- | --- |
+| 前端 | Vue 3（`<script setup>`）+ Vite + CodeMirror + xterm.js + Vditor |
+| 后端 | Spring Boot 3.3 + Java 17 + MySQL JDBC + Jedis + JSch + BouncyCastle |
+| 桌面壳 | Electron 45 + electron-builder（NSIS / DMG）+ 内置 jlink 精简 JRE |
+| 测试 / CI | Vitest 单测 + GitHub Actions（PR 单测；`v*` tag 三平台打包发布） |
 
 ```
-backend/    Spring Boot 3 后端（REST API + 静态资源服务，端口默认 18080，仅监听 127.0.0.1）
-frontend/   Vue 3 + Vite 前端（构建产物输出到 backend/src/main/resources/static）
-desktop/    Electron 桌面壳（main.js 启动内置 JRE 的 jar，并打开应用窗口）
-prototype/  早期交互原型（静态 HTML）
+backend/     Spring Boot 后端（REST API + 静态资源服务，默认 18080，仅监听 127.0.0.1）
+frontend/    Vue 3 + Vite 前端（构建产物输出到 backend/src/main/resources/static）
+desktop/     Electron 桌面壳（main.js 启动内置 JRE 的 jar 并打开应用窗口，preload.js 暴露桌面能力）
+docs/        README 截图等文档资源
+prototype/   早期交互原型（静态 HTML）
 .github/workflows/release.yml  发布流水线
 ```
+
+---
+
+## 下载安装
+
+前往 [GitHub Releases](https://github.com/liluyu0117/opstool/releases) 下载最新安装包：
+
+| 平台 | 文件 |
+| --- | --- |
+| Windows x64 | `OpsTool-Setup-<version>-win-x64.exe`（NSIS 安装包） |
+| macOS Intel | `OpsTool-<version>-mac-x64.dmg` |
+| macOS Apple Silicon | `OpsTool-<version>-mac-arm64.dmg` |
+
+> 当前版本未做代码签名，首次运行提示属正常现象，处理方式见下方「未签名安装说明」。
+
+---
 
 ## 云盘同步（坚果云 WebDAV）使用说明
 
 1. 坚果云网页端 → 账户信息 → 安全选项 → 第三方应用管理 → 添加应用，获得**应用密码**（不是登录密码）。
 2. OpsTool 打开「设置 → 共享与同步 → 云盘同步（坚果云 WebDAV）」：WebDAV 地址保持 `https://dav.jianguoyun.com/dav/`，填写坚果云登录邮箱与应用密码，远程目录默认 `OpsTool`。
-3. 点击「测试连接」验证；点击「同步到云盘」上传备份；点击「从云盘恢复（合并）」下载并按上述合并规则恢复。
+3. 点击「测试连接」验证；点击「同步到云盘」上传备份；点击「预览差异」查看云端与本地条目对比；点击「从云盘恢复（合并）」下载并按合并规则恢复。
+
+合并规则：云盘记录较新则更新本地、本地较新保留本地、云盘独有新增、本地独有保留不删除、时间相同但内容不同时保留本地并列出冲突；恢复前自动备份到数据目录下的 `backups/`。跨设备恢复连接时密码会用备份携带的密钥解密后再以本机密钥重新加密。
+
+---
 
 ## 本地开发
 
 环境要求：JDK 17、Maven 3.6+、Node.js 20+。
 
 ```bash
-# 1. 构建前端（输出到 backend/src/main/resources/static）
+# 1. 构建前端（输出到 backend/src/main/resources/static；prebuild 会自动复制 Vditor 离线资源）
 cd frontend
 npm install
 npm run build
@@ -62,7 +167,7 @@ jlink --add-modules java.base,java.compiler,java.datatransfer,java.xml,java.pref
 
 cd desktop
 npm install
-npm run dist:win    # Windows：生成 NSIS 安装包 release/OpsTool-Setup-0.2.0-win-x64.exe
+npm run dist:win    # Windows：生成 NSIS 安装包 release/OpsTool-Setup-<version>-win-x64.exe
 npm run dist:mac    # macOS：生成 DMG 安装包（需在 macOS 上执行）
 ```
 
@@ -79,15 +184,15 @@ npm run dist:mac    # macOS：生成 DMG 安装包（需在 macOS 上执行）
 | macos-15 (arm64) | `OpsTool-<version>-mac-arm64.dmg` |
 
 ```bash
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.4.0
+git push origin v0.4.0
 ```
 
 发布完成后可在仓库 Releases 页面下载对应安装包：<https://github.com/liluyu0117/opstool/releases>。
 
 > 提示：GitHub 托管的 macOS Runner 偶发排队超时（`The job was not acquired by Runner of type hosted`），在 Actions 运行记录里点击 “Re-run failed jobs” 重试即可。
 
-流水线步骤：前端 `npm ci && npm run build` → 后端 `mvn package` → 将 jar 与 `jlink` 生成当前平台精简 JRE 放入 `desktop/build-resources` → `electron-builder` 生成安装包 → 上传到 GitHub Release（可在仓库 Releases 页面下载）。也支持在 Actions 页面手动 `workflow_dispatch` 触发（不上传 Release，产物在运行记录的 Artifacts 中）。
+流水线步骤：前端 `npm ci && npm run build` → 后端 `mvn package` → 将 jar 与 `jlink` 生成当前平台精简 JRE 放入 `desktop/build-resources` → `electron-builder` 生成安装包 → 上传到 GitHub Release。也支持在 Actions 页面手动 `workflow_dispatch` 触发（不上传 Release，产物在运行记录的 Artifacts 中）；PR 与 `master` 推送会运行前端单测。
 
 ## 未签名安装说明（当前版本）
 
@@ -115,7 +220,16 @@ git push origin v0.2.0
 
 ```bash
 cd frontend
-npm test        # vitest：接口导入导出格式转换单测
+npm test        # vitest：接口导入导出格式转换等单测
 ```
 
-CI（`.github/workflows/release.yml`）会在 PR 与 `master` 推送时运行单测；tag `v*` 推送时执行三平台打包并发布 Release。
+## 贡献与反馈
+
+- 欢迎提交 Issue / PR：<https://github.com/liluyu0117/opstool/issues>
+- 提交代码前请先运行 `cd frontend && npm test` 与 `npm run build` 确认通过。
+
+## 开源协议
+
+本项目采用 **MIT License** 开源，详见 [LICENSE](LICENSE)。
+
+选择 MIT 的原因：协议简洁宽松，允许个人与企业自由使用、修改、分发甚至商用，仅需保留版权声明；同时不提供任何担保、不承担使用风险，适合 OpsTool 这类本地开发运维工具。如果你的使用场景更看重**专利授权条款**或需要更正式的企业合规文本，也可以改为 Apache License 2.0（届时替换 `LICENSE` 文件并更新本节说明即可）。
