@@ -131,6 +131,153 @@ function initCalendarPage() {
   function toast(msg, type) { toastApp(msg, type || 'success', 2000) }
   function escapeHtml(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])) }
 
+  /* ---------- 自定义日期选择器（替代原生 input[type=date]） ---------- */
+  let dpePop = null
+  let dpeInput = null
+  let dpeCur = null
+  let dpeOutside = null
+  let dpeKey = null
+
+  function dateFieldHtml(id, value) {
+    return '<div class="dpe-field"><input type="text" readonly id="' + id + '" class="dpe-input" value="' + escapeHtml(value || '') + '" placeholder="选择日期" autocomplete="off" /><span class="dpe-ico">📅</span></div>'
+  }
+  function closeDatePicker() {
+    if (dpePop) {
+      try { dpePop.remove() } catch (e) { /* ignore */ }
+      dpePop = null
+    }
+    if (dpeOutside) {
+      document.removeEventListener('mousedown', dpeOutside, true)
+      dpeOutside = null
+    }
+    if (dpeKey) {
+      document.removeEventListener('keydown', dpeKey, true)
+      dpeKey = null
+    }
+  }
+  function bindDatePicker(id) {
+    const inp = $('#' + id)
+    if (!inp) return
+    inp.addEventListener('click', (ev) => {
+      ev.stopPropagation()
+      if (dpeInput === inp && dpePop) {
+        closeDatePicker()
+      } else {
+        openDatePicker(inp)
+      }
+    })
+    inp.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ' || ev.key === 'ArrowDown') {
+        ev.preventDefault()
+        openDatePicker(inp)
+      }
+    })
+  }
+  function openDatePicker(input) {
+    closeDatePicker()
+    dpeInput = input
+    const val = String(input.value || '').trim()
+    const base = /^\d{4}-\d{2}-\d{2}$/.test(val) ? parseYmd(val) : parseYmd(TODAY)
+    dpeCur = new Date(base.getFullYear(), base.getMonth(), 1)
+    const root = document.querySelector('.cal-page') || document.body
+    dpePop = document.createElement('div')
+    dpePop.className = 'dpe-pop'
+    root.appendChild(dpePop)
+    renderDatePicker(val)
+    positionDatePicker(input)
+    dpePop.addEventListener('click', onDpeClick)
+    dpeOutside = (ev) => {
+      if (dpePop && !dpePop.contains(ev.target) && ev.target !== input) closeDatePicker()
+    }
+    dpeKey = (ev) => {
+      if (ev.key === 'Escape') {
+        ev.stopPropagation()
+        closeDatePicker()
+      }
+    }
+    setTimeout(() => {
+      if (!dpePop) return
+      document.addEventListener('mousedown', dpeOutside, true)
+      document.addEventListener('keydown', dpeKey, true)
+    }, 0)
+  }
+  function positionDatePicker(input) {
+    if (!dpePop || !input) return
+    const r = input.getBoundingClientRect()
+    const w = dpePop.offsetWidth || 268
+    const h = dpePop.offsetHeight || 300
+    let left = r.left
+    if (left + w > window.innerWidth - 8) left = window.innerWidth - w - 8
+    if (left < 8) left = 8
+    let top = r.bottom + 6
+    if (top + h > window.innerHeight - 8) top = r.top - h - 6
+    if (top < 8) top = 8
+    dpePop.style.left = left + 'px'
+    dpePop.style.top = top + 'px'
+  }
+  function renderDatePicker(selVal) {
+    if (!dpePop || !dpeCur) return
+    const y = dpeCur.getFullYear()
+    const m = dpeCur.getMonth()
+    const first = new Date(y, m, 1)
+    const start = startOfWeek(first)
+    const today = TODAY
+    let html = '<div class="dpe-head"><button type="button" class="dpe-nav" data-dpe-nav="-1" title="上个月">‹</button>' +
+      '<div class="dpe-title">' + y + '年' + (m + 1) + '月</div>' +
+      '<button type="button" class="dpe-nav" data-dpe-nav="1" title="下个月">›</button></div>' +
+      '<div class="dpe-wds"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div><div class="dpe-grid">'
+    for (let i = 0; i < 42; i++) {
+      const d = addDays(start, i)
+      const ds = ymd(d)
+      const cls = ['dpe-cell']
+      if (d.getMonth() !== m) cls.push('other')
+      if (ds === today) cls.push('today')
+      if (ds === selVal) cls.push('sel')
+      html += '<button type="button" class="' + cls.join(' ') + '" data-dpe-date="' + ds + '">' + d.getDate() + '</button>'
+    }
+    html += '</div><div class="dpe-foot"><button type="button" class="dpe-quick primary" data-dpe-quick="today">今天</button>' +
+      '<button type="button" class="dpe-quick" data-dpe-quick="tomorrow">明天</button><span class="spacer"></span>' +
+      '<button type="button" class="dpe-quick" data-dpe-quick="clear">清除</button></div>'
+    dpePop.innerHTML = html
+  }
+  function onDpeClick(ev) {
+    const nav = ev.target.closest('[data-dpe-nav]')
+    if (nav) {
+      ev.stopPropagation()
+      const dir = Number(nav.dataset.dpeNav) || 0
+      dpeCur = new Date(dpeCur.getFullYear(), dpeCur.getMonth() + dir, 1)
+      renderDatePicker(dpeInput ? String(dpeInput.value || '').trim() : '')
+      positionDatePicker(dpeInput)
+      return
+    }
+    const cell = ev.target.closest('[data-dpe-date]')
+    if (cell) {
+      ev.stopPropagation()
+      pickDate(cell.dataset.dpeDate)
+      return
+    }
+    const quick = ev.target.closest('[data-dpe-quick]')
+    if (quick) {
+      ev.stopPropagation()
+      const q = quick.dataset.dpeQuick
+      if (q === 'clear') {
+        pickDate('')
+      } else if (q === 'today') {
+        pickDate(TODAY)
+      } else if (q === 'tomorrow') {
+        pickDate(ymd(addDays(parseYmd(TODAY), 1)))
+      }
+    }
+  }
+  function pickDate(ds) {
+    const inp = dpeInput
+    if (inp) {
+      inp.value = ds
+      try { inp.dispatchEvent(new Event('change', { bubbles: true })) } catch (e) { /* ignore */ }
+    }
+    closeDatePicker()
+  }
+
   /* ---------- versions ---------- */
   const VER_STATUS = {
     plan: { label: '计划中', cls: 'plan' },
@@ -525,7 +672,7 @@ function initCalendarPage() {
       '<div class="modal-head"><h3>' + (t ? '编辑待办' : '新建待办') + '</h3><button class="mini-nav" id="modalX" style="border:none;background:transparent;font-size:14px;color:var(--text-faint);padding:4px 6px">✕</button></div>' +
       '<div class="modal-body">' +
       '<div class="form-row"><label>标题</label><input id="mTitle" placeholder="例如：检查 MySQL 慢查询" value="' + escapeHtml(t ? t.title : '') + '" /></div>' +
-      '<div class="form-row"><label>日期</label><div class="form-2"><input type="date" id="mDate" value="' + date + '" /><input type="time" id="mTime" value="' + (t && t.time ? t.time : '') + '" /></div></div>' +
+      '<div class="form-row"><label>日期</label><div class="form-2">' + dateFieldHtml('mDate', date) + '<input type="time" id="mTime" value="' + (t && t.time ? t.time : '') + '" /></div></div>' +
       '<div class="form-row"><label>分类</label><div class="prio-grp" id="mCats">' + CATS.map((c) => '<button type="button" data-cat="' + c.key + '" class="' + (c.key === formCat ? 'on' : '') + '" style="' + (c.key === formCat ? 'background:' + c.color + '1c;border-color:' + c.color + '88;color:' + c.color + ';font-weight:650' : '') + '">' + c.name + '</button>').join('') + '</div></div>' +
       '<div class="form-row"><label>优先级</label><div class="prio-grp" id="mPrio">' + Object.keys(PRIO).map((p) => '<button type="button" data-p="' + p + '" class="' + (p === formPrio ? 'on' : '') + '">' + PRIO[p] + '</button>').join('') + '</div></div>' +
       '<div class="form-row"><label>备注</label><textarea id="mNote" placeholder="补充说明、子步骤、链接…">' + escapeHtml(t ? t.note || '' : '') + '</textarea></div>' +
@@ -540,6 +687,7 @@ function initCalendarPage() {
     bindModal()
   }
   function bindModal() {
+    bindDatePicker('mDate')
     const mask = $('#modalMask')
     mask.addEventListener('click', (e) => { if (e.target === mask) closeModal() })
     $('#modalX').onclick = closeModal
@@ -575,7 +723,7 @@ function initCalendarPage() {
       if (e.key === 'Enter' && (e.target.id === 'mTitle' || e.target.id === 'mDate' || e.target.id === 'mTime')) saveModal()
     })
   }
-  function closeModal() { $('#modalRoot').innerHTML = '' }
+  function closeModal() { closeDatePicker(); $('#modalRoot').innerHTML = '' }
   function saveModal() {
     const title = $('#mTitle').value.trim()
     if (!title) { toast('请输入待办标题'); $('#mTitle').focus(); return }
@@ -907,7 +1055,7 @@ function initCalendarPage() {
       '<div class="modal-head"><h3>' + (v ? '编辑版本' : '新建版本') + '</h3><button id="modalX" style="border:none;background:transparent;font-size:14px;color:var(--text-faint);padding:4px 6px">✕</button></div>' +
       '<div class="modal-body">' +
       '<div class="form-row"><label>版本号</label><input id="vName" placeholder="如 v0.4.1" value="' + escapeHtml(v ? v.name : '') + '" /></div>' +
-      '<div class="form-row"><label>发布日期</label><input type="date" id="vDate" value="' + (v ? v.date : state.selected) + '" /></div>' +
+      '<div class="form-row"><label>发布日期</label>' + dateFieldHtml('vDate', v ? v.date : state.selected) + '</div>' +
       '<div class="form-row"><label>负责人</label><input id="vOwner" placeholder="负责人" value="' + escapeHtml(v ? v.owner || '' : '我') + '" /></div>' +
       '<div class="form-row"><label>状态</label><div class="prio-grp" id="vStatusG">' + Object.keys(VER_STATUS).map((k) => '<button type="button" data-s="' + k + '" class="' + (vstatus === k ? 'on' : '') + '">' + VER_STATUS[k].label + '</button>').join('') + '</div></div>' +
       '<div class="form-row"><label>版本说明</label><textarea id="vDesc" placeholder="本次版本主要包含什么…">' + escapeHtml(v ? v.desc || '' : '') + '</textarea></div>' +
@@ -925,6 +1073,7 @@ function initCalendarPage() {
     mask.addEventListener('click', (e) => { if (e.target === mask) closeModal() })
     $('#modalX').onclick = closeModal
     $('#mCancel').onclick = closeModal
+    bindDatePicker('vDate')
     $('#mSave').onclick = () => {
       const name = $('#vName').value.trim()
       if (!name) { toast('请输入版本号'); return }
@@ -1144,6 +1293,7 @@ function initCalendarPage() {
   return {
     applyTheme: applyNotesVdTheme,
     destroy() {
+      closeDatePicker()
       destroyNotesVditor()
       for (const [t, f, o] of docListeners) document.removeEventListener(t, f, o)
       docListeners.length = 0
