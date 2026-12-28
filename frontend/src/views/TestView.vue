@@ -4,6 +4,8 @@ import { api } from '../api.js'
 import { toast, copyText, fmtSize, askConfirm } from '../ui.js'
 import ApiRequestPanel from '../components/ApiRequestPanel.vue'
 import TestRunner from '../components/TestRunner.vue'
+import DropSelect from '../components/DropSelect.vue'
+import { downloadText, fileStamp } from '../exporters.js'
 
 const status = reactive({
   running: false,
@@ -32,6 +34,10 @@ const q = ref('')
 const proto = ref('全部')
 const typeFilter = ref('all')
 const statusFilter = ref('全部')
+const hostFilter = ref('全部')
+const methodFilter = ref('全部')
+const detailSearch = ref('')
+const replayPayload = ref(null)
 const activeTab = ref('capture')
 function switchTab(t) {
   activeTab.value = t
@@ -82,12 +88,114 @@ const filtered = computed(() => {
       const want = Number(statusFilter.value.charAt(0))
       if (d !== want) return false
     }
+    if (hostFilter.value !== '全部' && (r.host || '') !== hostFilter.value) return false
+    if (methodFilter.value !== '全部' && String(r.method || '').toUpperCase() !== methodFilter.value) return false
     if (kw) {
       const hay = [r.url, r.host, r.method, String(r.status || ''), r.contentType, r.path].join(' ').toLowerCase()
       if (!hay.includes(kw)) return false
     }
     return true
   })
+})
+const hostFilterOpts = computed(() => {
+  const set = new Set()
+  for (const r of records.value) if (r.host) set.add(r.host)
+  return [{ label: '全部域名', value: '全部' }, ...[...set].sort().map((h) => ({ label: h, value: h }))]
+})
+const methodFilterOpts = ['全部', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'CONNECT'].map((m) => ({ label: m === '全部' ? '全部方法' : m, value: m }))
+
+function parseQueryPairs(qs) {
+  const out = []
+  for (const part of String(qs || '').split('&')) {
+    if (!part) continue
+    const i = part.indexOf('=')
+    let k = i < 0 ? part : part.slice(0, i)
+    let v = i < 0 ? '' : part.slice(i + 1)
+    try { k = decodeURIComponent(k.replace(/\+/g, ' ')) } catch (e) { /* ignore */ }
+    try { v = decodeURIComponent(v.replace(/\+/g, ' ')) } catch (e) { /* ignore */ }
+    out.push({ key: k, value: v, enabled: true })
+  }
+  return out
+}
+function splitUrlQuery(raw) {
+  const s = String(raw || '')
+  const i = s.indexOf('?')
+  if (i < 0) return { url: s, params: [] }
+  return { url: s.slice(0, i), params: parseQueryPairs(s.slice(i + 1).split('#')[0]) }
+}
+
+async function exportHar() {
+  if (!records.value.length) {
+    toast('当前没有可导出的抓包记录', 'info')
+    return
+  }
+  try {
+    const data = await api.get('/api/capture/export/har')
+    const name = `opstool-capture-${fileStamp()}.har`
+    downloadText(name, JSON.stringify(data, null, 2), 'application/json;charset=utf-8')
+    toast(`已导出 ${records.value.length} 条记录：${name}`, 'success', 3500)
+  } catch (e) {
+    toast(e.message || '导出 HAR 失败', 'error', 4000)
+  }
+}
+
+function replayDetail() {
+  const d = detail.value
+  if (!d) return
+  const sp = splitUrlQuery(d.url || '')
+  const headers = (d.requestHeaders || [])
+    .filter((h) => h && h.name && !/^:(authority|method|path|scheme)$/i.test(h.name) && !/^(content-length|host|connection|accept-encoding)$/i.test(h.name))
+    .map((h) => ({ key: h.name, value: h.value || '', enabled: true }))
+  const ct = String(d.contentType || (headers.find((h) => /^content-type$/i.test(h.key)) || {}).value || '').toLowerCase()
+  let bodyType = 'none'
+  let body = ''
+  let rawContentType = 'text/plain'
+  let formFields = []
+  const rb = String(d.requestBody || '')
+  if (rb) {
+    if (ct.includes('x-www-form-urlencoded')) {
+      bodyType = 'form-urlencoded'
+      formFields = parseQueryPairs(rb)
+    } else if (ct.includes('json') || /^[\[{]/.test(rb.trim())) {
+      bodyType = 'json'
+      body = rb
+    } else {
+      bodyType = 'raw'
+      body = rb
+      rawContentType = ct.split(';')[0].trim() || 'text/plain'
+    }
+  }
+  replayPayload.value = {
+    name: `${d.method || 'GET'} ${sp.url}`,
+    method: d.method || 'GET',
+    url: sp.url,
+    params: sp.params,
+    headers,
+    bodyType,
+    body,
+    rawContentType,
+    formFields,
+    auth: { type: 'none', token: '', username: '', password: '', apiKeyName: '', apiKeyValue: '', apiKeyIn: 'header' }
+  }
+  activeTab.value = 'api'
+  toast('已回放到 API 请求，可修改后发送', 'success')
+}
+
+function escHtml(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+function escReg(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+const respHighlighted = computed(() => {
+  const kw = detailSearch.value.trim()
+  if (!kw || prettyResponse.value.kind !== 'text') return ''
+  const safeKw = escHtml(kw)
+  try {
+    return escHtml(prettyResponse.value.text).replace(new RegExp(escReg(safeKw), 'gi'), (m) => '<mark class="cap-hl">' + m + '</mark>')
+  } catch (e) {
+    return escHtml(prettyResponse.value.text)
+  }
 })
 
 function statusClass(code) {
@@ -222,6 +330,7 @@ async function trustCaNow() {
 async function selectRow(r) {
   selected.value = r
   detailTab.value = 'req'
+  detailSearch.value = ''
   detail.value = null
   detailLoading.value = true
   try {
@@ -331,6 +440,7 @@ onBeforeUnmount(() => {
           </div>
           <div class="csc-right">
             <span class="badge badge-gray">已捕获 {{ total }}</span>
+            <button class="btn btn-sm" :disabled="!records.length" title="把当前抓包记录导出为 HAR 文件" @click="exportHar">导出 HAR</button>
             <button class="btn btn-ghost btn-sm" :disabled="!records.length" title="清空请求记录" @click="clearRequests">清空</button>
           </div>
         </div>
@@ -346,6 +456,9 @@ onBeforeUnmount(() => {
             <button v-for="t in typeOpts" :key="t.v" class="cap-chip" :class="{ on: typeFilter === t.v }" @click="typeFilter = t.v">{{ t.label }}</button>
             <span class="cap-chip-sep"></span>
             <button v-for="s in statusOpts" :key="s" class="cap-chip" :class="{ on: statusFilter === s }" @click="statusFilter = s">{{ s }}</button>
+            <span class="cap-chip-sep"></span>
+            <div class="cap-chip-select"><DropSelect size="sm" :model-value="hostFilter" :options="hostFilterOpts" @update:model-value="(v) => (hostFilter = v)" /></div>
+            <div class="cap-chip-select"><DropSelect size="sm" :model-value="methodFilter" :options="methodFilterOpts" @update:model-value="(v) => (methodFilter = v)" /></div>
           </div>
         </div>
 
@@ -386,6 +499,7 @@ onBeforeUnmount(() => {
               <span class="capd-url mono" :title="detail.url">{{ detail.url }}</span>
             </div>
             <div class="capd-actions">
+              <button class="btn btn-sm" title="把这条请求回填到「API 请求」面板重新发送" @click="replayDetail">重放到 API 请求</button>
               <button class="btn btn-sm" title="复制为 cURL 命令" @click="copyCurl">复制 cURL</button>
               <button class="btn btn-sm" @click="copyText(detail.url || '', 'URL')">复制 URL</button>
             </div>
@@ -403,6 +517,7 @@ onBeforeUnmount(() => {
             <button class="sub-tab" :class="{ active: detailTab === 'req' }" @click="detailTab = 'req'">请求</button>
             <button class="sub-tab" :class="{ active: detailTab === 'resp' }" @click="detailTab = 'resp'">响应</button>
             <span class="flex1"></span>
+            <input v-if="detailTab === 'resp'" v-model="detailSearch" class="input capd-search" placeholder="搜索响应内容" />
             <span class="hint" style="font-size: 11px">{{ timeOnly(detail.at) }} · 客户端 {{ detail.clientIp || '-' }}</span>
           </div>
           <div class="capd-scroll">
@@ -426,7 +541,8 @@ onBeforeUnmount(() => {
                 <div v-if="!(detail.responseHeaders || []).length" class="lp-empty">没有响应头</div>
               </div>
               <h4>响应体 <template v-if="prettyResponse.note"><span class="hint" style="font-weight: 400">{{ prettyResponse.note }}</span></template></h4>
-              <pre class="tool-pre mono capd-body" :class="{ empty: prettyResponse.kind !== 'text' }">{{ prettyResponse.text }}</pre>
+              <pre v-if="detailSearch.trim() && prettyResponse.kind === 'text'" class="tool-pre mono capd-body" v-html="respHighlighted"></pre>
+              <pre v-else class="tool-pre mono capd-body" :class="{ empty: prettyResponse.kind !== 'text' }">{{ prettyResponse.text }}</pre>
             </template>
           </div>
         </template>
@@ -480,7 +596,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
     </template>
-    <ApiRequestPanel v-else-if="activeTab === 'api'" />
+    <ApiRequestPanel v-else-if="activeTab === 'api'" :replay="replayPayload" @replayed="replayPayload = null" />
     <TestRunner v-else />
   </div>
 </template>

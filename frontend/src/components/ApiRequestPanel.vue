@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { api } from '../api.js'
 import { toast, copyText, fmtSize, askText, askConfirm } from '../ui.js'
 import { openCtx } from '../store.js'
@@ -9,6 +9,9 @@ import PanelResizer from './PanelResizer.vue'
 import { usePanelWidth } from '../resize.js'
 import { parseImportText, exportApiData } from '../apiFormats.js'
 import { settings } from '../settings.js'
+
+const props = defineProps({ replay: { type: Object, default: null } })
+const emit = defineEmits(['replayed'])
 
 const sideW = usePanelWidth('api-side', 260, 180, 520)
 
@@ -212,6 +215,16 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onApiKeydown)
   if (controller) controller.abort()
 })
+
+// 从抓包记录 / 其他入口回填请求
+watch(() => props.replay, (v) => {
+  if (!v) return
+  loadRequest({ ...blankRequest(), ...v })
+  reqTab.value = 'params'
+  sideTab.value = 'saved'
+  toast('已回填请求，可修改后发送', 'success')
+  emit('replayed')
+}, { immediate: true })
 
 const savedTree = computed(() => {
   const q = sideQ.value.trim().toLowerCase()
