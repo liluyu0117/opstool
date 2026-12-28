@@ -726,6 +726,36 @@ public class CaptureService {
     }
 
     private void handleHttp(InputStream rawIn, OutputStream rawOut, HttpMsg req, String clientIp) {
+        // 手机/其他设备可通过 http://<本机IP>:<端口>/__opstool/ca.cer 直接下载根证书
+        String special = req.target == null ? "" : req.target;
+        int qIdx = special.indexOf('?');
+        if (qIdx >= 0) {
+            special = special.substring(0, qIdx);
+        }
+        if (special.endsWith("/__opstool/ca.cer") || special.endsWith("/__opstool/ca.pem")) {
+            try {
+                boolean pem = special.endsWith(".pem");
+                Path f = dir.resolve(pem ? "ca.pem" : "ca.cer");
+                if (!Files.exists(f)) {
+                    ensureCa();
+                }
+                byte[] data = Files.readAllBytes(f);
+                String ct = pem ? "application/x-pem-file" : "application/x-x509-ca-cert";
+                String head = "HTTP/1.1 200 OK\r\nContent-Type: " + ct
+                        + "\r\nContent-Disposition: attachment; filename=\"" + f.getFileName() + "\""
+                        + "\r\nContent-Length: " + data.length + "\r\nConnection: close\r\n\r\n";
+                rawOut.write(head.getBytes(StandardCharsets.ISO_8859_1));
+                rawOut.write(data);
+                rawOut.flush();
+            } catch (Exception e) {
+                try {
+                    writeSimpleResponse(rawOut, 500, "Internal Server Error", "证书导出失败：" + e.getMessage());
+                } catch (Exception ignore) {
+                    // ignore
+                }
+            }
+            return;
+        }
         String scheme = "http";
         String host;
         int port = 80;

@@ -468,7 +468,9 @@ onBeforeUnmount(() => {
             <div class="ca-step"><b>Windows</b>：双击下载的 <code>.cer</code> → 安装证书 → 选择「当前用户」→ 将证书放入「受信任的根证书颁发机构」→ 完成。部分浏览器需重启。</div>
             <div class="ca-step"><b>macOS</b>：双击 <code>.pem</code> 加入「钥匙串访问」→ 找到 OpsTool Capture Root CA → 显示简介 → 信任 → 设为「始终信任」。</div>
             <div class="ca-step"><b>本机浏览器</b>：点击右上角「系统代理」即可（自动设置为 <code>127.0.0.1:{{ status.port }}</code>）；也可在浏览器/系统代理中手动填写该地址。修改代理后建议重启浏览器。</div>
-            <div class="ca-step"><b>手机 / 其他设备</b>：将 Wi-Fi 代理设为 <code>{{ status.address || '本机IP:端口' }}</code>（先开始抓包），并安装并信任该根证书。</div>
+            <div class="ca-step"><b>手机 / 其他设备</b>：将 Wi-Fi 代理设为 <code>{{ status.address || '本机IP:端口' }}</code>（先开始抓包），手机浏览器访问 <code>http://{{ (status.address || '').split(':')[0] || '本机IP' }}:{{ status.port }}/__opstool/ca.cer</code> 下载证书，或把 <code>ca.cer</code> 传到手机安装。</div>
+            <div class="ca-step"><b>iOS</b>：设置 → 通用 → VPN 与设备管理 → 安装描述文件/证书 → 设置 → 通用 → 关于本机 → 证书信任设置 → 开启对 OpsTool Capture Root CA 的完全信任。</div>
+            <div class="ca-step"><b>Android</b>：设置 → 安全 → 加密与凭据 → 安装证书 → CA 证书 → 选择下载的 <code>.cer</code> 安装（Android 7+ 部分应用不信任用户 CA，仅系统应用/浏览器可抓）。</div>
           </div>
         </div>
         <div class="modal-foot">

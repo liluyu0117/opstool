@@ -8,6 +8,7 @@ import JsonTree from './JsonTree.vue'
 import PanelResizer from './PanelResizer.vue'
 import { usePanelWidth } from '../resize.js'
 import { parseImportText, exportApiData } from '../apiFormats.js'
+import { settings } from '../settings.js'
 
 const sideW = usePanelWidth('api-side', 260, 180, 520)
 
@@ -47,7 +48,11 @@ function blankRequest() {
     rawContentType: 'text/plain',
     formFields: [],
     auth: { type: 'none', token: '', username: '', password: '', apiKeyName: '', apiKeyValue: '', apiKeyIn: 'header' },
-    options: { timeoutSec: 30, followRedirect: true, ignoreSsl: false }
+    options: {
+      timeoutSec: settings.defaultTimeoutSec || 30,
+      followRedirect: settings.followRedirect !== false,
+      ignoreSsl: settings.ignoreSsl === true
+    }
   }
 }
 
@@ -79,9 +84,9 @@ function normalizeRequest(data) {
   const o = d.options && typeof d.options === 'object' ? d.options : {}
   const t = Number(o.timeoutSec)
   out.options = {
-    timeoutSec: Number.isFinite(t) && t > 0 ? Math.min(300, Math.round(t)) : 30,
-    followRedirect: o.followRedirect !== false,
-    ignoreSsl: o.ignoreSsl === true
+    timeoutSec: Number.isFinite(t) && t > 0 ? Math.min(300, Math.round(t)) : (settings.defaultTimeoutSec || 30),
+    followRedirect: o.followRedirect !== undefined ? o.followRedirect !== false : settings.followRedirect !== false,
+    ignoreSsl: o.ignoreSsl !== undefined ? o.ignoreSsl === true : settings.ignoreSsl === true
   }
   return out
 }
@@ -177,10 +182,34 @@ async function loadHistory() {
     history.value = (await api.get('/api/api-request/history')) || []
   } catch (e) { /* ignore */ }
 }
+function onApiKeydown(e) {
+  const mod = e.ctrlKey || e.metaKey
+  if (mod && !e.altKey && !e.shiftKey) {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      if (!sending.value) sendRequest()
+      return
+    }
+    if (e.key === 's' || e.key === 'S') {
+      e.preventDefault()
+      if (!saveModal.open) openSaveModal(false)
+      return
+    }
+  }
+  if (e.key === 'Escape') {
+    if (saveModal.open) saveModal.open = false
+    else if (curlModal.open) curlModal.open = false
+    else if (varModal.value) closeVarModal()
+    else if (optModal.value) optModal.value = false
+  }
+}
+
 onMounted(async () => {
+  window.addEventListener('keydown', onApiKeydown)
   await Promise.all([loadSaved(), loadHistory()])
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onApiKeydown)
   if (controller) controller.abort()
 })
 
@@ -346,7 +375,7 @@ function buildPayload() {
       apiKeyName: r(req.auth.apiKeyName),
       apiKeyValue: r(req.auth.apiKeyValue)
     },
-    options: { ...req.options }
+    options: { ...req.options, proxy: settings.proxyUrl || '' }
   }
   return { payload, missing: [...missing] }
 }
@@ -1064,11 +1093,11 @@ function doExport(kind) {
           <DropSelect size="sm" mono :model-value="req.method" :options="methodOptions" @update:model-value="(v) => (req.method = v)" />
         </div>
         <input v-model="req.url" class="input mono api-url" placeholder="输入请求 URL，如 https://api.example.com/users?page=1" @blur="syncParamsFromUrl" @keydown.enter="sendRequest" />
-        <button v-if="!sending" class="btn btn-primary api-send-btn" @click="sendRequest">▶ 发送</button>
+        <button v-if="!sending" class="btn btn-primary api-send-btn" title="发送请求（Ctrl+Enter）" @click="sendRequest">▶ 发送</button>
         <button v-else class="btn btn-danger api-send-btn" @click="cancelSend">■ 取消</button>
       </div>
       <div class="api-req-tools">
-        <button class="btn btn-sm" title="保存当前接口" @click="openSaveModal(false)">保存</button>
+        <button class="btn btn-sm" title="保存当前接口（Ctrl+S）" @click="openSaveModal(false)">保存</button>
         <button class="btn btn-sm" title="另存为新接口" @click="openSaveModal(true)">另存为</button>
         <button class="btn btn-sm" title="粘贴 cURL 命令并解析成请求" @click="openCurlImport">导入 cURL</button>
         <button class="btn btn-sm" title="复制当前请求为 cURL 命令" @click="copyCurl">复制 cURL</button>

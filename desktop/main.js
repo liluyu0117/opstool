@@ -1,6 +1,6 @@
 // OpsTool desktop shell: starts the bundled Spring Boot backend on a local port
 // and shows the UI in a native application window (no browser, no address bar).
-const { app, BrowserWindow, Menu, session, shell, dialog } = require('electron')
+const { app, BrowserWindow, Menu, session, shell, dialog, ipcMain } = require('electron')
 const { spawn, spawnSync } = require('node:child_process')
 const path = require('node:path')
 const fs = require('node:fs')
@@ -11,6 +11,34 @@ const APP_NAME = 'OpsTool'
 let javaProc = null
 let mainWindow = null
 let backendUrl = ''
+let logFilePath = ''
+
+// ---------- 自动更新（electron-updater，发布在 GitHub Releases） ----------
+let autoUpdater = null
+try {
+  autoUpdater = require('electron-updater').autoUpdater
+} catch (e) {
+  autoUpdater = null
+}
+let updateStatus = { state: 'idle', message: '尚未检查更新', version: '', percent: 0 }
+function sendUpdateStatus(patch) {
+  updateStatus = { ...updateStatus, ...patch }
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('opstool:update-status', updateStatus)
+  } catch (e) {
+    /* ignore */
+  }
+}
+if (autoUpdater) {
+  autoUpdater.autoDownload = false
+  autoUpdater.autoInstallOnAppQuit = true
+  autoUpdater.on('checking-for-update', () => sendUpdateStatus({ state: 'checking', message: '正在检查更新…', percent: 0 }))
+  autoUpdater.on('update-available', (info) => sendUpdateStatus({ state: 'available', message: '发现新版本 v' + (info && info.version), version: (info && info.version) || '' }))
+  autoUpdater.on('update-not-available', () => sendUpdateStatus({ state: 'none', message: '当前已是最新版本' }))
+  autoUpdater.on('download-progress', (p) => sendUpdateStatus({ state: 'downloading', message: '正在下载更新…', percent: Math.round((p && p.percent) || 0) }))
+  autoUpdater.on('update-downloaded', (info) => sendUpdateStatus({ state: 'downloaded', message: '更新已下载，重启后安装 v' + (info && info.version), version: (info && info.version) || '', percent: 100 }))
+  autoUpdater.on('error', (err) => sendUpdateStatus({ state: 'error', message: String((err && err.message) || err) }))
+}
 
 function resourcesDir() {
   if (app.isPackaged) return process.resourcesPath
@@ -79,9 +107,20 @@ function startBackend(port) {
   } catch (e) {
     /* ignore */
   }
+  logFilePath = logFile
+  // 日志轮转：超过 5MB 时把旧日志重命名为 backend.log.old，仅保留一份
+  try {
+    if (fs.existsSync(logFile) && fs.statSync(logFile).size > 5 * 1024 * 1024) {
+      const old = logFile + '.old'
+      try { fs.rmSync(old, { force: true }) } catch (e) { /* ignore */ }
+      fs.renameSync(logFile, old)
+    }
+  } catch (e) {
+    /* ignore */
+  }
   let out = 'ignore'
   try {
-    out = fs.openSync(logFile, 'w')
+    out = fs.openSync(logFile, 'a')
   } catch (e) {
     /* ignore */
   }
@@ -141,7 +180,8 @@ function createWindow() {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
-      spellcheck: false
+      spellcheck: false,
+      preload: path.join(__dirname, 'preload.js')
     }
   })
   mainWindow.once('ready-to-show', () => {
@@ -163,6 +203,70 @@ function createWindow() {
   })
 }
 
+// ---------- 桌面能力（给页面的安全桥） ----------
+ipcMain.handle('opstool:open-data-dir', async () => {
+  const dir = dataDirPath()
+  try { fs.mkdirSync(dir, { recursive: true }) } catch (e) { /* ignore */ }
+  const err = await shell.openPath(dir)
+  return { ok: !err, error: err || '', path: dir }
+})
+ipcMain.handle('opstool:open-log-file', async () => {
+  const file = logFilePath || path.join(dataDirPath(), 'backend.log')
+  if (!fs.existsSync(file)) return { ok: false, error: '日志文件不存在', path: file }
+  const err = await shell.openPath(file)
+  return { ok: !err, error: err || '', path: file }
+})
+ipcMain.handle('opstool:open-external', async (_e, url) => {
+  const u = String(url || '')
+  if (!/^https?:\/\//i.test(u)) return { ok: false, error: '仅支持 http/https 链接' }
+  await shell.openExternal(u)
+  return { ok: true }
+})
+ipcMain.handle('opstool:runtime', async () => ({
+  version: app.getVersion(),
+  platform: process.platform,
+  packaged: app.isPackaged,
+  dataDir: dataDirPath(),
+  logFile: logFilePath || path.join(dataDirPath(), 'backend.log')
+}))
+ipcMain.handle('opstool:update-status', async () => updateStatus)
+ipcMain.handle('opstool:update-check', async () => {
+  if (!app.isPackaged) {
+    return { ok: false, message: '开发模式不支持检查更新，请使用安装版', status: updateStatus }
+  }
+  if (!autoUpdater) {
+    return { ok: false, message: '当前环境不支持自动更新', status: updateStatus }
+  }
+  try {
+    await autoUpdater.checkForUpdates()
+    return { ok: true, status: updateStatus }
+  } catch (e) {
+    sendUpdateStatus({ state: 'error', message: String((e && e.message) || e) })
+    return { ok: false, message: String((e && e.message) || e), status: updateStatus }
+  }
+})
+ipcMain.handle('opstool:update-download', async () => {
+  if (!autoUpdater) return { ok: false, message: '当前环境不支持自动更新' }
+  try {
+    await autoUpdater.downloadUpdate()
+    return { ok: true }
+  } catch (e) {
+    sendUpdateStatus({ state: 'error', message: String((e && e.message) || e) })
+    return { ok: false, message: String((e && e.message) || e) }
+  }
+})
+ipcMain.handle('opstool:update-install', async () => {
+  if (!autoUpdater) return { ok: false, message: '当前环境不支持自动更新' }
+  try {
+    setTimeout(() => {
+      try { autoUpdater.quitAndInstall() } catch (e) { /* ignore */ }
+    }, 100)
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, message: String((e && e.message) || e) }
+  }
+})
+
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
   app.quit()
@@ -173,11 +277,39 @@ if (!gotLock) {
       mainWindow.focus()
     }
   })
-  app.on('window-all-closed', () => {
-    stopBackend()
-    app.quit()
+  let quitting = false
+  // 退出前先请求后端停止抓包（还原系统代理），再结束后端进程
+  const gracefulQuit = () => {
+    if (quitting) return
+    quitting = true
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      stopBackend()
+      app.exit(0)
+    }
+    try {
+      if (backendUrl) {
+        const req = http.request(backendUrl + 'api/capture/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, timeout: 800 }, () => finish())
+        req.on('error', finish)
+        req.on('timeout', () => { try { req.destroy() } catch (e) { /* ignore */ } ; finish() })
+        req.end('{}')
+        setTimeout(finish, 1500)
+        return
+      }
+    } catch (e) {
+      /* ignore */
+    }
+    finish()
+  }
+  app.on('window-all-closed', () => gracefulQuit())
+  app.on('before-quit', (e) => {
+    if (!quitting) {
+      e.preventDefault()
+      gracefulQuit()
+    }
   })
-  app.on('before-quit', () => stopBackend())
   process.on('exit', () => stopBackend())
   app.whenReady().then(() => {
     if (process.platform === 'win32') app.setAppUserModelId('com.opstool.desktop')

@@ -1,13 +1,16 @@
 <script setup>
-import { computed, onMounted, onBeforeUnmount, ref, nextTick, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, nextTick, watch } from 'vue'
 import { store, go, closeModal, closeCtx, handleCtxItem, loadConnections, openModal, ctxMenuHeight } from './store.js'
 import { ui, toast, answerAsk } from './ui.js'
-import HomeView from './views/HomeView.vue'
-import DevView from './views/DevView.vue'
-import OpsView from './views/OpsView.vue'
-import TestView from './views/TestView.vue'
-import ToolsView from './views/ToolsView.vue'
-import SettingsView from './views/SettingsView.vue'
+import { applyTheme } from './settings.js'
+
+// 页面按需懒加载，减小首屏体积
+const HomeView = defineAsyncComponent(() => import('./views/HomeView.vue'))
+const DevView = defineAsyncComponent(() => import('./views/DevView.vue'))
+const OpsView = defineAsyncComponent(() => import('./views/OpsView.vue'))
+const TestView = defineAsyncComponent(() => import('./views/TestView.vue'))
+const ToolsView = defineAsyncComponent(() => import('./views/ToolsView.vue'))
+const SettingsView = defineAsyncComponent(() => import('./views/SettingsView.vue'))
 import NewConnWizard from './components/NewConnWizard.vue'
 import ConnEditModal from './components/ConnEditModal.vue'
 import ShareModal from './components/ShareModal.vue'
@@ -52,21 +55,52 @@ function answerAskOk() {
   answerAsk(ui.ask.kind === 'confirm' ? true : askValue.value)
 }
 
+function focusGlobalSearch() {
+  const sels = [
+    '.api-side-search input',
+    'input[data-global-search]',
+    '.audit-side input[placeholder*="搜索"]',
+    '.lp-search input',
+    'input[placeholder*="搜索"]:not([disabled])',
+    'input[placeholder*="筛选"]:not([disabled])'
+  ]
+  for (const s of sels) {
+    const el = document.querySelector(s)
+    if (el && el.offsetParent !== null) {
+      el.focus()
+      try { el.select() } catch (err) { /* ignore */ }
+      return true
+    }
+  }
+  return false
+}
+
 function onKey(e) {
-  if (e.key !== 'Escape') return
-  if (ui.ask) answerAsk(null)
-  else if (store.ctx) closeCtx()
-  else if (store.modal) closeModal()
+  if (e.key === 'Escape') {
+    if (ui.ask) answerAsk(null)
+    else if (store.ctx) closeCtx()
+    else if (store.modal) closeModal()
+    // 让页面内自定义弹窗/面板也能响应 Esc
+    window.dispatchEvent(new CustomEvent('ops-esc'))
+    return
+  }
+  const mod = e.ctrlKey || e.metaKey
+  if (!mod || e.altKey || e.shiftKey) return
+  if (e.key === 'f' || e.key === 'F') {
+    if (ui.ask || store.modal) return
+    if (focusGlobalSearch()) e.preventDefault()
+  }
 }
 
 onMounted(() => {
+  applyTheme()
   loadConnections().catch((e) => toast(e.message, 'error'))
-  document.addEventListener('keydown', onKey)
+  document.addEventListener('keydown', onKey, true)
   document.addEventListener('click', closeCtx)
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('keydown', onKey)
+  document.removeEventListener('keydown', onKey, true)
   document.removeEventListener('click', closeCtx)
 })
 </script>
