@@ -65,6 +65,11 @@ public class CaptureController {
         return captureService.clearRequests();
     }
 
+    @GetMapping("/export/har")
+    public Map<String, Object> exportHar() {
+        return captureService.exportHar();
+    }
+
     @PostMapping("/system-proxy")
     public Map<String, Object> systemProxy(@RequestBody Map<String, Object> body) {
         boolean enable = Boolean.TRUE.equals(body.get("enable")) || "true".equalsIgnoreCase(String.valueOf(body.get("enable")));
