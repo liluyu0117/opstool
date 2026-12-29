@@ -62,6 +62,36 @@ function dataDirPath() {
   return path.join(__dirname, '..', 'data')
 }
 
+// If the NSIS uninstaller preserved data in %LOCALAPPDATA%\OpsToolDataPreserve (for example
+// when the installer could not finish restoring it), bring the complete data folder back on startup.
+function restoreDataFromVaultIfNeeded(dataDir) {
+  if (process.platform !== 'win32') return
+  const base = process.env.LOCALAPPDATA || ''
+  if (!base) return
+  const vault = path.join(base, 'OpsToolDataPreserve')
+  try {
+    if (!fs.existsSync(vault)) return
+    const markers = [
+      'notes.json', 'sql_library.json', 'connections.json', 'connection_groups.json',
+      'sql_audit.json', 'plan.json', 'api_requests.json', 'api_history.json', 'api_tests.json',
+      'shares.json', 'docker.json', 'secret.key', 'sync.json', 'meta.json'
+    ]
+    const hasData = markers.some((m) => {
+      try { return fs.existsSync(path.join(dataDir, m)) } catch (e) { return false }
+    })
+    if (hasData) return
+    const entries = fs.readdirSync(vault)
+    if (!entries.length) return
+    fs.mkdirSync(dataDir, { recursive: true })
+    fs.cpSync(vault, dataDir, { recursive: true, force: true })
+    if (markers.some((m) => fs.existsSync(path.join(dataDir, m))) || fs.readdirSync(dataDir).length > 0) {
+      try { fs.rmSync(vault, { recursive: true, force: true }) } catch (e) { /* ignore */ }
+    }
+  } catch (e) {
+    /* best-effort recovery; backend will still start with an empty data folder if this fails */
+  }
+}
+
 function pickPort(port) {
   return new Promise((resolve) => {
     const tryPort = (p) => {
@@ -101,6 +131,7 @@ function startBackend(port) {
   } catch (e) {
     useDataDir = false
   }
+  if (useDataDir) restoreDataFromVaultIfNeeded(dataDir)
   let logFile = useDataDir ? path.join(dataDir, 'backend.log') : path.join(app.getPath('userData'), 'backend.log')
   try {
     fs.mkdirSync(path.dirname(logFile), { recursive: true })

@@ -62,7 +62,8 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "OpsTool",
-      "artifactName": "OpsTool-Setup-${version}-win-${arch}.${ext}"
+      "artifactName": "OpsTool-Setup-${version}-win-${arch}.${ext}",
+      "include": "nsis/installer.nsh"
     },
     "mac": {
       "target": [
