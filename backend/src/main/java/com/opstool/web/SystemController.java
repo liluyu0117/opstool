@@ -18,7 +18,7 @@ import java.util.Map;
 @RequestMapping("/api/system")
 public class SystemController {
 
-    @Value("${opstool.version:0.4.4}")
+    @Value("${opstool.version:0.4.5}")
     private String appVersion;
 
     private final BackupService backupService;
