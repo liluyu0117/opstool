@@ -3,6 +3,7 @@ import { onMounted, onBeforeUnmount, watch } from 'vue'
 import { api } from '../api.js'
 import { toast as toastApp, askConfirm } from '../ui.js'
 import { settings, resolveTheme } from '../settings.js'
+import { openCtx } from '../store.js'
 import Vditor from 'vditor'
 import 'vditor/dist/index.css'
 import '../calendar.css'
@@ -617,7 +618,7 @@ function initCalendarPage() {
       const list = todosOn(ds)
       const ver = versionOn(ds)
       const wlist = worklogsOn(ds)
-      html += '<div class="week-col' + (ds === state.today ? ' today' : '') + '">'
+      html += '<div class="week-col' + (ds === state.today ? ' today' : '') + '" data-day="' + ds + '">'
       html += '<div class="week-col-head" data-day="' + ds + '"><span class="wk-wd">' + WD[d.getDay()] + '</span><span class="wk-num">' + d.getDate() + '</span></div>'
       html += '<div class="week-col-body">'
       if (ver) {
@@ -646,7 +647,7 @@ function initCalendarPage() {
     const ds = state.selected
     const d = parseYmd(ds)
     const list = todosOn(ds)
-    let html = '<div style="flex:1;min-height:0;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:8px">'
+    let html = '<div data-day="' + ds + '" style="flex:1;min-height:0;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:8px">'
     const dver = versionOn(ds)
     html += '<div style="display:flex;align-items:center;gap:8px"><span style="font-size:13px;font-weight:650">' + d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日</span><span style="font-size:11.5px;color:var(--text-faint)">' + WD[d.getDay()] + (ds === state.today ? ' · 今天' : '') + ' · 共 ' + list.length + ' 项</span><span class="spacer"></span><button class="btn-primary" data-add="' + ds + '">＋ 新建待办</button></div>'
     if (dver) html += '<div class="dp-ver" data-ver="' + dver.id + '" style="margin:0"><span class="dv-ico">🚀</span><div class="dv-main"><div class="dv-name">版本 ' + escapeHtml(dver.name) + ' <span class="ver-badge ' + VER_STATUS[dver.status].cls + '" style="margin-left:4px">' + VER_STATUS[dver.status].label + '</span></div><div class="dv-sub">发布日 · 挂载 ' + dver.requirements.length + ' 个需求</div></div><span class="dv-go">查看版本 →</span></div>'
@@ -1156,7 +1157,7 @@ function initCalendarPage() {
     }
   }
 
-  function openVersionModal(id) {
+  function openVersionModal(id, presetDate) {
     const v = id ? state.versions.find((x) => x.id === id) : null
     let vstatus = v ? v.status : 'plan'
     $('#modalRoot').innerHTML =
@@ -1164,7 +1165,7 @@ function initCalendarPage() {
       '<div class="modal-head"><h3>' + (v ? '编辑版本' : '新建版本') + '</h3><button id="modalX" style="border:none;background:transparent;font-size:14px;color:var(--text-faint);padding:4px 6px">✕</button></div>' +
       '<div class="modal-body">' +
       '<div class="form-row"><label>版本号</label><input id="vName" placeholder="如 v0.4.1" value="' + escapeHtml(v ? v.name : '') + '" /></div>' +
-      '<div class="form-row"><label>发布日期</label>' + dateFieldHtml('vDate', v ? v.date : state.selected) + '</div>' +
+      '<div class="form-row"><label>发布日期</label>' + dateFieldHtml('vDate', v ? v.date : (presetDate || state.selected)) + '</div>' +
       '<div class="form-row"><label>负责人</label><input id="vOwner" placeholder="负责人" value="' + escapeHtml(v ? v.owner || '' : '我') + '" /></div>' +
       '<div class="form-row"><label>状态</label><div class="prio-grp" id="vStatusG">' + Object.keys(VER_STATUS).map((k) => '<button type="button" data-s="' + k + '" class="' + (vstatus === k ? 'on' : '') + '">' + VER_STATUS[k].label + '</button>').join('') + '</div></div>' +
       '<div class="form-row"><label>版本说明</label><textarea id="vDesc" placeholder="本次版本主要包含什么…">' + escapeHtml(v ? v.desc || '' : '') + '</textarea></div>' +
@@ -1335,6 +1336,62 @@ function initCalendarPage() {
     render()
   }
 
+  function copyText(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).catch(() => fallbackCopy(text))
+        return
+      }
+    } catch (e) { /* ignore */ }
+    fallbackCopy(text)
+  }
+  function fallbackCopy(text) {
+    try {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.style.position = 'fixed'
+      ta.style.left = '-9999px'
+      document.body.appendChild(ta)
+      ta.select()
+      document.execCommand('copy')
+      ta.remove()
+    } catch (e) { /* ignore */ }
+  }
+  function openDateCtxMenu(ev, ds) {
+    if (!ds) return
+    ev.preventDefault()
+    ev.stopPropagation()
+    if (state.selected !== ds) {
+      state.selected = ds
+      const d = parseYmd(ds)
+      if (state.view === 'month' && (d.getMonth() !== state.cursor.getMonth() || d.getFullYear() !== state.cursor.getFullYear())) {
+        state.cursor = new Date(d.getFullYear(), d.getMonth(), 1)
+      }
+      render()
+    }
+    const list = todosOn(ds)
+    const pending = list.filter((t) => !t.done).length
+    const d = parseYmd(ds)
+    const dayLabel = (d.getMonth() + 1) + '月' + d.getDate() + '日'
+    const items = [
+      { icon: '＋', label: '新建待办（' + dayLabel + '）', action: () => openModal(null, ds) },
+      { icon: '📝', label: '记录工作内容（' + dayLabel + '）', action: () => openWorkModal(null, ds) },
+      { icon: '🚀', label: '新建版本（' + dayLabel + '发布）', action: () => openVersionModal(null, ds) },
+      { sep: true },
+      { icon: '📅', label: '查看当天', action: () => { state.view = 'day'; state.cursor = new Date(d.getFullYear(), d.getMonth(), 1); render() } },
+      { icon: '✓', label: pending ? '完成当日全部待办（' + pending + '）' : '当日待办已全部完成', disabled: pending === 0, action: () => { todosOn(ds).forEach((t) => { t.done = true }); render(); toast('已完成 ' + dayLabel + ' 的 ' + pending + ' 项待办') } },
+      { icon: '🗑', label: list.length ? '清空当日待办（' + list.length + '）' : '清空当日待办', cls: 'danger', disabled: list.length === 0, action: async () => {
+        if (!(await askConfirm('确定删除 ' + dayLabel + ' 的 ' + list.length + ' 项待办吗？删除后不可恢复。', '清空当日待办'))) return
+        state.todos = state.todos.filter((t) => t.date !== ds)
+        render()
+        toast('已清空 ' + dayLabel + ' 的待办')
+      } },
+      { sep: true },
+      { icon: '📋', label: '复制日期（' + ds + '）', action: () => { copyText(ds); toast('已复制日期：' + ds) } }
+    ]
+    openCtx(ev, items)
+  }
+
   function bindGlobal() {
     onDoc('click', (e) => {
       const wDel = e.target.closest('[data-work-del]')
@@ -1406,6 +1463,19 @@ function initCalendarPage() {
         state.selected = cell.dataset.day
         openModal(null, cell.dataset.day)
       }
+    })
+    // 右键日历 / 日期显示快捷功能列表
+    onDoc('contextmenu', (e) => {
+      if (e.target.closest('.modal-mask, .dpe-pop, input, textarea, select')) return
+      if (!e.target.closest('.cal-page')) return
+      const el = e.target.closest('[data-day], .mini-day, .day-panel')
+      if (!el) return
+      let ds = ''
+      if (el.classList.contains('mini-day')) ds = el.dataset.date
+      else if (el.classList.contains('day-panel')) ds = state.selected
+      else ds = el.dataset.day
+      if (!ds || !/^\d{4}-\d{2}-\d{2}$/.test(ds)) return
+      openDateCtxMenu(e, ds)
     })
     $('#pageTabs').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-page]')
