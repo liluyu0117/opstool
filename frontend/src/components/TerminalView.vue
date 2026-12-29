@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import DropSelect from './DropSelect.vue'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
@@ -16,6 +17,7 @@ const termHost = ref(null)
 
 const sshList = computed(() => conns.value.filter((c) => c.type === 'SSH'))
 const selectedConn = computed(() => sshList.value.find((c) => c.id === selectedId.value))
+const sshOptions = computed(() => sshList.value.map((c) => ({ label: `${c.name} — ${c.username}@${c.host}:${c.port}`, value: c.id })))
 
 let term = null
 let fitAddon = null
@@ -178,11 +180,7 @@ onBeforeUnmount(cleanup)
     <template v-else>
       <div class="toolbar term-toolbar">
         <div class="toolbar-left">
-          <select class="input" v-model="selectedId" @change="onSelectChange">
-            <option v-for="c in sshList" :key="c.id" :value="c.id">
-              {{ c.name }} — {{ c.username }}@{{ c.host }}:{{ c.port }}
-            </option>
-          </select>
+          <div style="width: 320px; max-width: 46vw; flex-shrink: 0"><DropSelect v-model="selectedId" :options="sshOptions" @change="onSelectChange" /></div>
           <span class="status-pill" :class="status">
             <span class="dot" :class="status === 'connected' ? 'ok' : status === 'connecting' ? 'warn' : ''"></span>
             {{ STATUS_TEXT[status] }}

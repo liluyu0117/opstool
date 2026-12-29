@@ -1,5 +1,6 @@
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
+import DropSelect from './DropSelect.vue'
 import { api } from '../api.js'
 import { toast, TYPE_META, defaultPort, askConfirm } from '../ui.js'
 
@@ -25,6 +26,10 @@ const form = reactive({
 })
 
 const sshList = computed(() => connections.value.filter((c) => c.type === 'SSH'))
+const sshOptions = computed(() => [
+  { label: '不使用隧道，直连目标', value: '' },
+  ...sshList.value.map((s) => ({ label: `${s.name}（${s.username}@${s.host}:${s.port}）`, value: s.id }))
+])
 const ICONS = { SSH: 'SSH', MYSQL: 'SQL', REDIS: 'RDS' }
 const PORT_DEFAULTS = [22, 3306, 6379]
 
@@ -284,10 +289,7 @@ onMounted(load)
 
             <div v-if="form.type !== 'SSH'" class="field" :class="{ span2: form.type === 'REDIS' }">
               <label>SSH 跳板机 / 隧道（可选）</label>
-              <select v-model="form.sshTunnelId" class="input">
-                <option value="">不使用隧道，直连目标</option>
-                <option v-for="s in sshList" :key="s.id" :value="s.id">{{ s.name }}（{{ s.username }}@{{ s.host }}:{{ s.port }}）</option>
-              </select>
+              <DropSelect v-model="form.sshTunnelId" :options="sshOptions" />
               <span class="hint">目标在内网时，可先添加 SSH 连接，再通过它做本地端口转发。</span>
             </div>
           </div>

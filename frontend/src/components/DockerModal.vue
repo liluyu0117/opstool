@@ -1,5 +1,6 @@
 <script setup>
 import { reactive, computed, onMounted, ref } from 'vue'
+import DropSelect from './DropSelect.vue'
 import { api } from '../api.js'
 import { store, closeModal } from '../store.js'
 import { toast } from '../ui.js'
@@ -9,6 +10,10 @@ const mode = ref('tcp')
 const form = reactive({ name: '', host: '127.0.0.1', port: 2375, socketPath: '/var/run/docker.sock', sshTunnelId: '' })
 const saving = ref(false)
 const sshList = computed(() => store.connections.filter((c) => c.type === 'SSH'))
+const sshOptions = computed(() => [
+  { label: '请选择 SSH 服务器', value: '' },
+  ...sshList.value.map((s) => ({ label: `${s.name}（${s.username}@${s.host}:${s.port}）`, value: s.id }))
+])
 
 onMounted(async () => {
   if (props.dockerId) {
@@ -81,10 +86,7 @@ async function save() {
           <template v-else>
             <div class="field span2">
               <label>SSH 服务器</label>
-              <select v-model="form.sshTunnelId" class="input">
-                <option value="">请选择 SSH 服务器</option>
-                <option v-for="s in sshList" :key="s.id" :value="s.id">{{ s.name }}（{{ s.username }}@{{ s.host }}:{{ s.port }}）</option>
-              </select>
+              <DropSelect v-model="form.sshTunnelId" :options="sshOptions" />
               <span class="hint">通过 SSH 端口转发访问目标机器的 Docker TCP 端口（默认 2375）。</span>
             </div>
             <div class="field"><label>Docker 主机（相对 SSH 服务器）</label><input v-model="form.host" class="input mono" placeholder="127.0.0.1" /></div>

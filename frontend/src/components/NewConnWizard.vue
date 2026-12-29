@@ -1,5 +1,6 @@
 <script setup>
 import { reactive, computed } from 'vue'
+import DropSelect from './DropSelect.vue'
 import { api } from '../api.js'
 import { store, closeModal, loadConnections } from '../store.js'
 import { toast } from '../ui.js'
@@ -43,6 +44,11 @@ const filtered = computed(() => {
 const recent = CARDS.filter((c) => c.ready)
 const canNext = computed(() => !!(m.selType && CARDS.some((c) => c.key === m.selType && c.ready)))
 const sshList = computed(() => store.connections.filter((c) => c.type === 'SSH'))
+const SSL_MODES = ['关闭', '首选', '要求', '验证 CA', '双向验证']
+const sshOptions = computed(() => [
+  { label: '不使用隧道，直连目标', value: '' },
+  ...sshList.value.map((s) => ({ label: `${s.name}（${s.username}@${s.host}:${s.port}）`, value: s.id }))
+])
 const d = computed(() => DEFAULTS[m.connType] || DEFAULTS.MYSQL)
 
 function select(t) {
@@ -65,7 +71,7 @@ function next() {
   m.step = 2
   m.tab = 'basic'
   const x = DEFAULTS[t]
-  m.form = { name: x.name, host: x.host, port: String(x.port), username: x.user, password: '', database: x.db, sslMode: '关闭', sshTunnelId: '', httpUrl: '' }
+  m.form = { name: x.name, host: x.host, port: String(x.port), username: x.user, password: '', database: x.db, sslMode: '关闭', sshTunnelId: '', authMode: '密码认证', httpUrl: '' }
 }
 
 function back() {
@@ -184,7 +190,7 @@ async function save() {
             <div class="field"><label>名称</label><input v-model="m.form.name" class="input" :placeholder="d.label" /></div>
             <div class="field">
               <label>{{ m.connType === 'REDIS' ? 'DB 序号' : (m.connType === 'MYSQL' ? '默认库（可选）' : '认证方式') }}</label>
-              <select v-if="m.connType === 'SSH'" class="input"><option>密码认证</option><option>私钥认证（规划中）</option></select>
+              <DropSelect v-if="m.connType === 'SSH'" v-model="m.form.authMode" :options="['密码认证', '私钥认证（规划中）']" />
               <input v-else v-model="m.form.database" class="input" :placeholder="m.connType === 'MYSQL' ? '可留空，连接后选择' : '0'" />
             </div>
             <div class="field"><label>主机 <span class="req">*</span></label><input v-model="m.form.host" class="input mono" placeholder="127.0.0.1 或域名" /></div>
@@ -196,7 +202,7 @@ async function save() {
           <template v-else-if="m.tab === 'ssl'">
             <div class="field">
               <label>SSL 模式</label>
-              <select v-model="m.form.sslMode" class="input"><option>关闭</option><option>首选</option><option>要求</option><option>验证 CA</option><option>双向验证</option></select>
+              <DropSelect v-model="m.form.sslMode" :options="SSL_MODES" />
             </div>
             <div class="form-grid">
               <div class="field"><label>CA 证书路径</label><input class="input mono" placeholder="/path/to/ca.pem" /></div>
@@ -209,10 +215,7 @@ async function save() {
           <template v-else-if="m.tab === 'ssh'">
             <div class="field">
               <label>SSH 隧道 / 跳板机</label>
-              <select v-model="m.form.sshTunnelId" class="input">
-                <option value="">不使用隧道，直连目标</option>
-                <option v-for="s in sshList" :key="s.id" :value="s.id">{{ s.name }}（{{ s.username }}@{{ s.host }}:{{ s.port }}）</option>
-              </select>
+              <DropSelect v-model="m.form.sshTunnelId" :options="sshOptions" />
               <span class="hint">目标数据库在内网时，选择一台 SSH 服务器建立本地端口转发；连接配置保存后会自动复用该隧道。</span>
             </div>
             <div v-if="!sshList.length" class="err-box">还没有 SSH 连接，请先创建一个 SSH 连接作为跳板机。</div>

@@ -3531,12 +3531,7 @@ onBeforeUnmount(() => {
               <button :disabled="activeTable.page <= 1" @click="setPage(activeTable, activeTable.page - 1)">‹</button>
               <button class="on">{{ activeTable.page }}</button>
               <button :disabled="activeTable.page >= Math.ceil(activeTable.total / activeTable.size)" @click="setPage(activeTable, activeTable.page + 1)">›</button>
-              <select class="input" style="height: 24px; width: 82px; padding: 0 20px 0 6px; font-size: 11px; margin-left: 6px" :value="activeTable.size" @change="changeSize(activeTable, Number($event.target.value))">
-                <option :value="50">50 / 页</option>
-                <option :value="100">100 / 页</option>
-                <option :value="200">200 / 页</option>
-                <option :value="500">500 / 页</option>
-              </select>
+              <span style="display:inline-block;width:86px;margin-left:6px;vertical-align:middle"><DropSelect size="xs" :model-value="String(activeTable.size)" :options="[{ label: '50 / 页', value: '50' }, { label: '100 / 页', value: '100' }, { label: '200 / 页', value: '200' }, { label: '500 / 页', value: '500' }]" @update:model-value="(v) => changeSize(activeTable, Number(v))" /></span>
             </span>
           </div>
             </div>

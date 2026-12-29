@@ -2024,3 +2024,64 @@ kbd{font-family:var(--mono);font-size:11px;padding:1px 5px;border-radius:4px;bor
 .md-vditor .vditor-reset table td,.md-vditor .vditor-reset table th{border-color:var(--border-soft)}
 html[data-theme="dark"] .md-vditor .vditor{--textarea-background-color:#161b22;--textarea-text-color:#e6edf3}
 html[data-theme="dark"] .md-vditor .vditor-toolbar__item button:hover{background:rgba(255,255,255,0.08)}
+
+/* ---- DropSelect 全局统一样式（v2） ---- */
+.ds-root{position:relative;width:100%;min-width:0}
+.ds-trigger{border-color:var(--border);background:var(--panel-3);color:var(--text);transition:border-color .14s,box-shadow .14s,background .14s}
+.ds-trigger:hover:not(:disabled){border-color:#c5ccd6;background:var(--panel)}
+.ds-trigger:focus-visible,.ds-trigger.open{border-color:rgba(32,187,54,0.55);box-shadow:0 0 0 3px rgba(32,187,54,0.10);background:var(--panel)}
+.ds-trigger.sm{height:26px;padding:0 7px;font-size:12px;border-radius:5px}
+.ds-trigger.xs{height:24px;padding:0 6px;font-size:11px;border-radius:5px}
+.ds-trigger.plain{height:26px;padding:0 5px;border-color:transparent;background:transparent;border-radius:4px}
+.ds-trigger.plain.sm{height:25px;font-size:12px}
+.ds-trigger.plain:hover:not(:disabled){border-color:transparent;background:rgba(15,23,42,0.04)}
+.ds-trigger.plain.open,.ds-trigger.plain:focus-visible{border-color:transparent;box-shadow:inset 0 0 0 1px var(--accent);background:var(--panel)}
+.ds-trigger.plain .ds-arrow{opacity:.55}
+.ds-trigger.plain:hover .ds-arrow,.ds-trigger.plain.open .ds-arrow{opacity:1}
+.ds-trigger .ds-arrow{transition:transform .16s,opacity .14s}
+.ds-label{font-size:inherit;line-height:1.2}
+.ds-panel{z-index:720;min-width:180px;max-width:min(460px,92vw);padding:6px;border:1px solid var(--border);border-radius:12px;background:var(--panel);box-shadow:0 16px 44px rgba(15,23,42,0.22);display:flex;flex-direction:column;animation:ctx-in .1s ease-out;overflow:hidden}
+.ds-search{padding:0 0 7px;margin-bottom:4px;border-bottom:1px solid var(--border-soft);flex-shrink:0}
+.ds-search-input{width:100%;height:30px;padding:0 9px;border:1px solid var(--border);border-radius:8px;background:var(--panel-3);font-size:12px;outline:none;color:var(--text)}
+.ds-search-input:focus{border-color:rgba(32,187,54,0.55);box-shadow:0 0 0 2px rgba(32,187,54,0.10);background:var(--panel)}
+.ds-list{overflow:auto;display:flex;flex-direction:column;gap:1px;padding-right:2px;overscroll-behavior:contain}
+.ds-group-label{padding:6px 8px 4px;font-size:10.5px;font-weight:650;color:var(--text-faint);letter-spacing:.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0}
+.ds-group-label:not(:first-child){margin-top:5px;padding-top:8px;border-top:1px solid var(--border-soft)}
+.ds-item{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border:none;border-radius:7px;background:transparent;color:var(--text);font-size:12.5px;text-align:left;white-space:nowrap;flex-shrink:0;line-height:1.35;cursor:pointer;transition:background .1s,color .1s}
+.ds-item.active:not(.disabled),.ds-item:hover:not(.disabled){background:rgba(32,187,54,0.10);color:var(--text)}
+.ds-item.selected{color:#15803d;font-weight:650}
+.ds-item.selected.active{background:rgba(32,187,54,0.13)}
+.ds-item.disabled{opacity:.4;cursor:not-allowed}
+.ds-item.disabled.active,.ds-item.disabled:hover{background:transparent}
+.ds-empty{padding:14px 8px;text-align:center;color:var(--text-faint);font-size:12px}
+.field .ds-root,.form-grid .ds-root,.form-row .ds-root{width:100%;min-width:0}
+html[data-theme="dark"] .ds-panel{background:var(--panel);border-color:var(--border)}
+html[data-theme="dark"] .ds-trigger:hover:not(:disabled){border-color:#3b4654;background:var(--panel)}
+html[data-theme="dark"] .ds-search-input{background:var(--panel-3)}
+html[data-theme="dark"] .ds-item.active:not(.disabled),html[data-theme="dark"] .ds-item:hover:not(.disabled){background:rgba(34,197,94,0.14)}
+html[data-theme="dark"] .ds-item.selected{color:#4ade80}
+html[data-theme="dark"] .ds-item.selected.active{background:rgba(34,197,94,0.18)}
+html[data-theme="dark"] .ds-check{color:#4ade80}
+html[data-theme="dark"] .ds-trigger.plain:hover:not(:disabled){background:rgba(255,255,255,0.06)}
+/* TableDesign / 紧凑场景下拉 */
+.td-grid td .ds-root{width:100%;min-width:0}
+.td-grid td .ds-trigger.plain{width:100%;height:25px;padding:0 4px;border-radius:4px;font-size:12px}
+.td-idx-field-row .ds-root{flex:1;min-width:0}
+.td-idx-field-row .ds-trigger{height:25px;padding:0 5px;font-size:12px;border-radius:5px}
+.td-inline>.ds-root{flex:1;min-width:0}
+.td-gen .ds-root{width:96px;flex:none}
+.pager .ds-root{width:86px}
+/* 原生复选框 / 单选框 / 滑块统一主题色 */
+input[type="checkbox"],input[type="radio"]{accent-color:#20bb36}
+input[type="range"]{accent-color:#20bb36;height:4px;cursor:pointer}
+/* TestRunner 用例集自绘建议下拉 */
+.tr-suite-combo{position:relative;width:150px;flex:0 0 150px}
+.tr-suite-combo .tr-suite-input{width:100%;height:32px;font-size:12px}
+.tr-suite-pop{position:absolute;top:calc(100% + 5px);left:0;min-width:220px;max-width:320px;padding:5px;border:1px solid var(--border);border-radius:10px;background:var(--panel);box-shadow:0 16px 44px rgba(15,23,42,0.22);z-index:60;display:flex;flex-direction:column;gap:1px;animation:ctx-in .1s ease-out}
+.tr-suite-opt{display:flex;align-items:center;width:100%;padding:6px 8px;border:none;border-radius:7px;background:transparent;color:var(--text);font-size:12.5px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.tr-suite-opt:hover{background:rgba(32,187,54,0.10)}
+html[data-theme="dark"] .tr-suite-pop{background:var(--panel);border-color:var(--border)}
+html[data-theme="dark"] .tr-suite-opt:hover{background:rgba(34,197,94,0.14)}
+.pager .ds-trigger{height:24px;padding:0 6px;border:1px solid var(--border);border-radius:6px;background:var(--panel);color:var(--text-dim);font-size:11px;min-width:0}
+.pager .ds-trigger:hover:not(:disabled){border-color:#c5ccd6;background:var(--panel-3);color:var(--text)}
+html[data-theme="dark"] .pager .ds-trigger:hover:not(:disabled){border-color:#3b4654;background:var(--panel-3)}

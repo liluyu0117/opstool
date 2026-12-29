@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import DropSelect from './DropSelect.vue'
 import { api } from '../api.js'
 import { toast, fmtTtl, askConfirm } from '../ui.js'
 
@@ -30,6 +31,7 @@ let scanSeq = 0
 
 const redisList = computed(() => conns.value.filter((c) => c.type === 'REDIS'))
 const activeConn = computed(() => redisList.value.find((c) => c.id === connId.value))
+const connOptions = computed(() => redisList.value.map((c) => ({ label: `${c.name} — ${c.host}:${c.port} / db${c.database || 0}`, value: c.id })))
 
 async function loadInfo() {
   info.value = await api.get(`/api/redis/info?connId=${encodeURIComponent(connId.value)}`)
@@ -173,11 +175,7 @@ onMounted(async () => {
     <template v-else>
       <div class="toolbar">
         <div class="toolbar-left">
-          <select class="input" v-model="connId" @change="connect" style="width: 250px">
-            <option v-for="c in redisList" :key="c.id" :value="c.id">
-              {{ c.name }} — {{ c.host }}:{{ c.port }} / db{{ c.database || 0 }}
-            </option>
-          </select>
+          <div style="width: 250px; flex-shrink: 0"><DropSelect v-model="connId" :options="connOptions" @change="connect" /></div>
           <span class="status-pill" :class="{ connected: connected, connecting: connecting }">
             <span class="dot" :class="connected ? 'ok' : connecting ? 'warn' : ''"></span>
             {{ connected ? '已连接' : connecting ? '连接中…' : '未连接' }}

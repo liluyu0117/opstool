@@ -461,3 +461,15 @@ html[data-theme="dark"] .cal-page .wk-req{background:rgba(139,92,246,0.18);color
 html[data-theme="dark"] .cal-page .wk-req.none{background:rgba(148,163,184,0.14);color:#94a3b8}
 html[data-theme="dark"] .cal-page .work-chip{background:rgba(14,165,233,0.16);color:#7dd3fc;border-color:rgba(14,165,233,0.34)}
 html[data-theme="dark"] .cal-page .wk-hours{background:rgba(14,165,233,0.16);color:#7dd3fc}
+
+/* 自定义下拉选择（DropSelect 风格） */
+.cal-page .form-row .ds-root{width:100%;min-width:0}
+.cal-page .form-row .ds-trigger{height:32px;padding:0 9px;border-radius:7px;background:var(--panel-3);font-size:12.5px}
+.cal-page .form-row .ds-trigger:hover:not(:disabled){background:var(--panel)}
+.cal-page .form-row .ds-trigger.open,.cal-page .form-row .ds-trigger:focus-visible{background:var(--panel)}
+.cal-page .form-2 .ds-root{width:100%}
+.cal-page .vd-status-select{width:auto;flex-shrink:0}
+.cal-page .vd-status-select .ds-trigger{height:29px;padding:0 9px;min-width:128px;border-radius:7px;background:var(--panel);font-size:12px}
+.cal-page .vd-actions{gap:6px}
+html[data-theme="dark"] .cal-page .form-row .ds-trigger{background:var(--panel-3)}
+html[data-theme="dark"] .cal-page .form-row .ds-trigger:hover:not(:disabled),html[data-theme="dark"] .cal-page .form-row .ds-trigger.open,html[data-theme="dark"] .cal-page .form-row .ds-trigger:focus-visible{background:var(--panel)}

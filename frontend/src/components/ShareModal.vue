@@ -1,5 +1,6 @@
 <script setup>
 import { reactive, ref, computed } from 'vue'
+import DropSelect from './DropSelect.vue'
 import { api } from '../api.js'
 import { store, findConn, closeModal } from '../store.js'
 import { toast, copyText } from '../ui.js'
@@ -7,6 +8,17 @@ import { toast, copyText } from '../ui.js'
 const props = defineProps({ connId: String })
 const conn = computed(() => findConn(props.connId))
 const form = reactive({ perm: 'use', expireDays: '7', includePassword: false, note: '' })
+const EXPIRE_OPTIONS = [
+  { label: '7 天', value: '7' },
+  { label: '24 小时', value: '1' },
+  { label: '30 天', value: '30' },
+  { label: '永久', value: '0' }
+]
+const PERM_OPTIONS = [
+  { label: '可使用（不显示密码）', value: 'use' },
+  { label: '只读查看配置', value: 'readonly' },
+  { label: '可编辑', value: 'edit' }
+]
 const created = ref(null)
 const busy = ref(false)
 
@@ -41,17 +53,11 @@ async function create() {
           <div class="form-grid">
             <div class="field">
               <label>有效期</label>
-              <select v-model="form.expireDays" class="input">
-                <option value="7">7 天</option><option value="1">24 小时</option><option value="30">30 天</option><option value="0">永久</option>
-              </select>
+              <DropSelect v-model="form.expireDays" :options="EXPIRE_OPTIONS" />
             </div>
             <div class="field">
               <label>权限</label>
-              <select v-model="form.perm" class="input">
-                <option value="use">可使用（不显示密码）</option>
-                <option value="readonly">只读查看配置</option>
-                <option value="edit">可编辑</option>
-              </select>
+              <DropSelect v-model="form.perm" :options="PERM_OPTIONS" />
             </div>
             <div class="field span2">
               <label>包含凭据</label>

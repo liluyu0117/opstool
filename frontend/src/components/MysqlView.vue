@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import DropSelect from './DropSelect.vue'
 import { EditorView, keymap } from '@codemirror/view'
 import { basicSetup } from 'codemirror'
 import { sql, MySQL } from '@codemirror/lang-sql'
@@ -30,6 +31,7 @@ let editorView = null
 
 const mysqlList = computed(() => conns.value.filter((c) => c.type === 'MYSQL'))
 const activeConn = computed(() => mysqlList.value.find((c) => c.id === connId.value))
+const connOptions = computed(() => mysqlList.value.map((c) => ({ label: `${c.name} — ${c.host}:${c.port}`, value: c.id })))
 
 function initEditor() {
   if (!editorHost.value || editorView) return
@@ -223,11 +225,7 @@ onBeforeUnmount(() => {
     <template v-else>
       <div class="toolbar">
         <div class="toolbar-left">
-          <select class="input" v-model="connId" @change="onConnChange" style="width: 250px">
-            <option v-for="c in mysqlList" :key="c.id" :value="c.id">
-              {{ c.name }} — {{ c.host }}:{{ c.port }}
-            </option>
-          </select>
+          <div style="width: 250px; flex-shrink: 0"><DropSelect v-model="connId" :options="connOptions" @change="onConnChange" /></div>
           <span class="status-pill" :class="{ connected: connected, connecting: connecting }">
             <span class="dot" :class="connected ? 'ok' : connecting ? 'warn' : ''"></span>
             {{ connected ? '已连接' : connecting ? '连接中…' : '未连接' }}

@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import DropSelect from './DropSelect.vue'
 import { api } from '../api.js'
 import { toast, fmtSize, fmtTime, askText, askConfirm } from '../ui.js'
 
@@ -19,6 +20,7 @@ const uploadName = ref('')
 const fileInput = ref(null)
 
 const sshList = computed(() => conns.value.filter((c) => c.type === 'SSH'))
+const sshOptions = computed(() => sshList.value.map((c) => ({ label: `${c.name} — ${c.username}@${c.host}:${c.port}`, value: c.id })))
 
 function join(dir, name) {
   if (!dir) return '/' + name
@@ -168,11 +170,7 @@ onMounted(async () => {
     <template v-else>
       <div class="toolbar">
         <div class="toolbar-left">
-          <select class="input" v-model="connId" @change="onConnChange" style="width: 260px">
-            <option v-for="c in sshList" :key="c.id" :value="c.id">
-              {{ c.name }} — {{ c.username }}@{{ c.host }}:{{ c.port }}
-            </option>
-          </select>
+          <div style="width: 260px; flex-shrink: 0"><DropSelect v-model="connId" :options="sshOptions" @change="onConnChange" /></div>
           <span v-if="busy" class="status-pill connecting">上传中 · {{ uploadName }}</span>
         </div>
         <div class="toolbar-right">

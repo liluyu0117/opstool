@@ -453,6 +453,41 @@
   .ctx-item.danger{color:#b91c1c}
   .ctx-item.danger:hover:not(:disabled){background:rgba(220,38,38,0.12);color:#b91c1c}
   .ctx-sep{height:1px;margin:5px 6px;background:var(--border-soft)}
+
+  /* 自定义下拉选择（DropSelect 风格） */
+  .ds-root{position:relative;width:100%;min-width:0}
+  .ds-trigger{display:flex;align-items:center;gap:8px;width:100%;height:34px;padding:0 10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-3);color:var(--text);font-size:13px;text-align:left;outline:none;transition:border-color .14s,box-shadow .14s,background .14s;white-space:nowrap;cursor:pointer}
+  .ds-trigger:hover:not(:disabled){border-color:#c5ccd6;background:#fff}
+  .ds-trigger:focus-visible,.ds-trigger.open{border-color:rgba(32,187,54,0.55);box-shadow:0 0 0 3px rgba(32,187,54,0.10);background:#fff}
+  .ds-trigger:disabled{opacity:.55;cursor:not-allowed}
+  .ds-trigger.mono{font-family:var(--mono);font-size:12.5px}
+  .ds-trigger.sm{height:26px;padding:0 7px;font-size:12px;border-radius:5px}
+  .ds-trigger.xs{height:24px;padding:0 6px;font-size:11px;border-radius:5px}
+  .ds-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.2}
+  .ds-label.placeholder{color:var(--text-faint)}
+  .ds-arrow{flex-shrink:0;color:var(--text-faint);transition:transform .16s}
+  .ds-trigger.open .ds-arrow{transform:rotate(180deg)}
+  .ds-panel{position:fixed;z-index:720;min-width:180px;max-width:min(460px,92vw);padding:6px;border:1px solid var(--border);border-radius:12px;background:var(--panel);box-shadow:0 16px 44px rgba(15,23,42,0.22);display:flex;flex-direction:column;animation:ctx-in .1s ease-out;overflow:hidden}
+  .ds-search{padding:0 0 7px;margin-bottom:4px;border-bottom:1px solid var(--border-soft);flex-shrink:0}
+  .ds-search-input{width:100%;height:30px;padding:0 9px;border:1px solid var(--border);border-radius:8px;background:var(--panel-3);font-size:12px;outline:none;color:var(--text)}
+  .ds-search-input:focus{border-color:rgba(32,187,54,0.55);box-shadow:0 0 0 2px rgba(32,187,54,0.10);background:var(--panel)}
+  .ds-list{overflow:auto;display:flex;flex-direction:column;gap:1px;padding-right:2px;overscroll-behavior:contain}
+  .ds-group-label{padding:6px 8px 4px;font-size:10.5px;font-weight:650;color:var(--text-faint);letter-spacing:.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0}
+  .ds-group-label:not(:first-child){margin-top:5px;padding-top:8px;border-top:1px solid var(--border-soft)}
+  .ds-item{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border:none;border-radius:7px;background:transparent;color:var(--text);font-size:12.5px;text-align:left;white-space:nowrap;flex-shrink:0;line-height:1.35;cursor:pointer;transition:background .1s,color .1s}
+  .ds-item:hover:not(.disabled),.ds-item.active:not(.disabled){background:rgba(32,187,54,0.10)}
+  .ds-item.selected{color:#15803d;font-weight:650}
+  .ds-item.disabled{opacity:.4;cursor:not-allowed}
+  .ds-item-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .ds-check{flex-shrink:0;color:#15803d}
+  .ds-empty{padding:14px 8px;text-align:center;color:var(--text-faint);font-size:12px}
+  .form-row .ds-root{width:100%;min-width:0}
+  .form-row .ds-trigger{height:32px;padding:0 9px;border-radius:7px;background:var(--panel-3);font-size:12.5px}
+  .form-row .ds-trigger:hover:not(:disabled){background:var(--panel)}
+  .form-row .ds-trigger.open,.form-row .ds-trigger:focus-visible{background:var(--panel);border-color:rgba(32,187,54,0.55);box-shadow:0 0 0 3px rgba(32,187,54,0.1)}
+  .form-2 .ds-root{width:100%}
+  .vd-status-select{width:auto;flex-shrink:0}
+  .vd-status-select .ds-trigger{height:29px;padding:0 9px;min-width:128px;border-radius:7px;background:var(--panel);font-size:12px}
 </style>
 </head>
 <body>
@@ -714,6 +749,185 @@
   let dpeCur = null
   let dpeOutside = null
   let dpeKey = null
+  /* ---------- 自定义下拉选择（统一 DropSelect 风格） ---------- */
+  const cselDefs = {}
+  let cselPop = null
+  let cselId = null
+  let cselOutside = null
+  let cselKey = null
+  let cselWin = null
+  let cselQuery = ''
+  function cselNorm(options) {
+    return (options || []).map((o) => {
+      if (o == null) return { label: '', value: '', disabled: false, group: '' }
+      if (typeof o !== 'object') return { label: String(o), value: String(o), disabled: false, group: '' }
+      return {
+        label: o.label == null ? String(o.value == null ? '' : o.value) : String(o.label),
+        value: o.value == null ? '' : o.value,
+        disabled: !!o.disabled,
+        group: o.group ? String(o.group) : ''
+      }
+    })
+  }
+  function cselLabel(options, value) {
+    const hit = cselNorm(options).find((o) => o.value === value)
+    return hit ? hit.label : (value === '' || value == null ? '' : String(value))
+  }
+  function selectFieldHtml(id, options, value, opts) {
+    const o = opts || {}
+    cselDefs[id] = { options: cselNorm(options), searchable: !!o.searchable, placeholder: o.placeholder || '请选择' }
+    const label = cselLabel(options, value)
+    const ph = !label
+    return '<div class="ds-root ' + (o.className || '') + '">' +
+      '<input type="hidden" id="' + id + '" value="' + escapeHtml(String(value == null ? '' : value)) + '" />' +
+      '<button type="button" class="ds-trigger' + (o.sm ? ' sm' : '') + '" data-csel="' + id + '" title="' + escapeHtml(label || o.placeholder || '请选择') + '">' +
+      '<span class="ds-label' + (ph ? ' placeholder' : '') + '">' + escapeHtml(label || o.placeholder || '请选择') + '</span>' +
+      '<svg class="ds-arrow" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6" /></svg>' +
+      '</button></div>'
+  }
+  function timeFieldHtml(val) {
+    const out = [{ label: '全天（不设置时间）', value: '' }]
+    for (let h = 0; h < 24; h++) {
+      for (let m = 0; m < 60; m += 30) {
+        const v = String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0')
+        out.push({ label: v, value: v })
+      }
+    }
+    if (val && !out.some((o) => o.value === val)) out.push({ label: val, value: val })
+    return selectFieldHtml('mTime', out, val || '', { searchable: true, placeholder: '全天' })
+  }
+  function closeCustomSelect() {
+    if (cselPop) {
+      try { cselPop.remove() } catch (e) { /* ignore */ }
+      cselPop = null
+    }
+    cselId = null
+    cselQuery = ''
+    if (cselOutside) { document.removeEventListener('mousedown', cselOutside, true); cselOutside = null }
+    if (cselKey) { document.removeEventListener('keydown', cselKey, true); cselKey = null }
+    if (cselWin) { window.removeEventListener('resize', cselWin); window.removeEventListener('scroll', cselWin, true); cselWin = null }
+  }
+  function bindCustomSelect(id) {
+    const btn = document.querySelector('[data-csel="' + id + '"]')
+    if (!btn) return
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation()
+      if (cselId === id && cselPop) closeCustomSelect()
+      else openCustomSelect(id, btn)
+    })
+  }
+  function openCustomSelect(id, btn) {
+    closeCustomSelect()
+    const def = cselDefs[id]
+    if (!def) return
+    cselId = id
+    cselQuery = ''
+    const panel = document.createElement('div')
+    panel.className = 'ds-panel'
+    panel.addEventListener('click', (ev) => ev.stopPropagation())
+    document.body.appendChild(panel)
+    cselPop = panel
+    renderCselPanel(btn)
+    const r = btn.getBoundingClientRect()
+    const w = Math.min(Math.max(r.width, 200), Math.min(460, window.innerWidth - 16))
+    let left = r.left
+    if (left + w > window.innerWidth - 8) left = window.innerWidth - w - 8
+    if (left < 8) left = 8
+    const h = panel.offsetHeight || 280
+    let top = r.bottom + 6
+    if (top + h > window.innerHeight - 8 && r.top - 6 - h > 8) top = r.top - 6 - h
+    else if (top + h > window.innerHeight - 8) top = Math.max(8, window.innerHeight - h - 8)
+    panel.style.left = left + 'px'
+    panel.style.top = top + 'px'
+    panel.style.width = w + 'px'
+    if (def.searchable) {
+      const inp = panel.querySelector('.ds-search-input')
+      if (inp) setTimeout(() => inp.focus(), 0)
+    }
+    cselOutside = (ev) => {
+      if (panel && !panel.contains(ev.target) && ev.target !== btn && !btn.contains(ev.target)) closeCustomSelect()
+    }
+    cselKey = (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); closeCustomSelect() } }
+    cselWin = () => closeCustomSelect()
+    window.addEventListener('resize', cselWin)
+    window.addEventListener('scroll', cselWin, true)
+    setTimeout(() => {
+      if (!cselPop) return
+      document.addEventListener('mousedown', cselOutside, true)
+      document.addEventListener('keydown', cselKey, true)
+    }, 0)
+  }
+  function renderCselPanel(btn) {
+    if (!cselPop || !cselId) return
+    const def = cselDefs[cselId]
+    if (!def) return
+    const inp = document.getElementById(cselId)
+    const cur = inp ? inp.value : ''
+    const q = cselQuery.trim().toLowerCase()
+    const all = def.options
+    const list = q ? all.filter((o) => o.label.toLowerCase().includes(q) || (o.group && o.group.toLowerCase().includes(q))) : all
+    const showSearch = def.searchable || all.length > 10
+    let html = ''
+    if (showSearch) html += '<div class="ds-search"><input class="ds-search-input" placeholder="搜索…" value="' + escapeHtml(cselQuery) + '" spellcheck="false" /></div>'
+    html += '<div class="ds-list" style="max-height:280px">'
+    list.forEach((o, i) => {
+      const prev = i > 0 ? list[i - 1] : null
+      if (o.group && (!prev || prev.group !== o.group)) html += '<div class="ds-group-label">' + escapeHtml(o.group) + '</div>'
+      html += '<button type="button" class="ds-item' + (o.value === cur ? ' selected' : '') + (o.disabled ? ' disabled' : '') + '" data-csel-val="' + i + '" title="' + escapeHtml(o.label) + '"' + (o.disabled ? ' disabled' : '') + '><span class="ds-item-label">' + escapeHtml(o.label) + '</span>' + (o.value === cur ? '<svg class="ds-check" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5" /></svg>' : '') + '</button>'
+    })
+    if (!list.length) html += '<div class="ds-empty">无匹配项</div>'
+    html += '</div>'
+    cselPop.innerHTML = html
+    const search = cselPop.querySelector('.ds-search-input')
+    if (search) {
+      search.addEventListener('input', () => {
+        cselQuery = search.value
+        renderCselPanel(btn)
+        const again = cselPop && cselPop.querySelector('.ds-search-input')
+        if (again) {
+          again.focus()
+          try { again.setSelectionRange(again.value.length, again.value.length) } catch (e) { /* ignore */ }
+        }
+      })
+      search.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault()
+          const first = list.find((o) => !o.disabled)
+          if (first) pickCustomSelect(first.value)
+        } else if (ev.key === 'Escape') {
+          ev.preventDefault()
+          ev.stopPropagation()
+          closeCustomSelect()
+        }
+      })
+    }
+    cselPop.querySelectorAll('[data-csel-val]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const item = list[Number(b.dataset.cselVal)]
+        if (!item || item.disabled) return
+        pickCustomSelect(item.value)
+      })
+    })
+  }
+  function pickCustomSelect(val) {
+    const id = cselId
+    const def = def_for(id)
+    const inp = id ? document.getElementById(id) : null
+    if (inp) {
+      inp.value = val
+      try { inp.dispatchEvent(new Event('change', { bubbles: true })) } catch (e) { /* ignore */ }
+    }
+    const btn = id ? document.querySelector('[data-csel="' + id + '"]') : null
+    if (btn && def) {
+      const label = cselLabel(def.options, val)
+      const span = btn.querySelector('.ds-label')
+      if (span) { span.textContent = label || def.placeholder; span.classList.toggle('placeholder', !label) }
+      btn.title = label || def.placeholder
+    }
+    closeCustomSelect()
+  }
+  function def_for(id) { return cselDefs[id] || null }
+
   function dateFieldHtml(id, value) {
     return '<div class="dpe-field"><input type="text" readonly id="' + id + '" class="dpe-input" value="' + escapeHtml(value || '') + '" placeholder="选择日期" autocomplete="off" /><span class="dpe-ico">📅</span></div>'
   }
@@ -948,16 +1162,16 @@
     if (!entry) return null
     return { title: entry.req.title, version: entry.version ? entry.version.name : '需求池' }
   }
-  function reqOptionsHtml(selectedId) {
-    let html = '<option value="">不关联需求</option>'
+  function reqSelectOptions() {
+    const out = [{ label: '不关联需求', value: '' }]
     for (const v of state.versions) {
       if (!v.requirements.length) continue
-      html += '<optgroup label="' + escapeHtml(v.name + ' · ' + v.date) + '">' + v.requirements.map((r) => '<option value="' + r.id + '" ' + (r.id === selectedId ? 'selected' : '') + '>' + escapeHtml(r.title) + '</option>').join('') + '</optgroup>'
+      for (const r of v.requirements) out.push({ label: r.title, value: r.id, group: v.name + ' · ' + v.date })
     }
     if (state.backlog.length) {
-      html += '<optgroup label="需求池（未关联版本）">' + state.backlog.map((r) => '<option value="' + r.id + '" ' + (r.id === selectedId ? 'selected' : '') + '>' + escapeHtml(r.title) + '</option>').join('') + '</optgroup>'
+      for (const r of state.backlog) out.push({ label: r.title, value: r.id, group: '需求池（未关联版本）' })
     }
-    return html
+    return out
   }
   function workCardHtml(w) {
     const ri = reqInfo(w.reqId)
@@ -1315,7 +1529,7 @@
       '<div class="modal-head"><h3>' + (t ? '编辑待办' : '新建待办') + '</h3><button class="mini-nav" id="modalX" style="border:none;background:transparent;font-size:14px;color:var(--text-faint);padding:4px 6px">✕</button></div>' +
       '<div class="modal-body">' +
       '<div class="form-row"><label>标题</label><input id="mTitle" placeholder="例如：检查 MySQL 慢查询" value="' + escapeHtml(t ? t.title : '') + '" /></div>' +
-      '<div class="form-row"><label>日期</label><div class="form-2">' + dateFieldHtml('mDate', date) + '<input type="time" id="mTime" value="' + (t && t.time ? t.time : '') + '" /></div></div>' +
+      '<div class="form-row"><label>日期</label><div class="form-2">' + dateFieldHtml('mDate', date) + timeFieldHtml(t && t.time ? t.time : '') + '</div></div>' +
       '<div class="form-row"><label>分类</label><div class="prio-grp" id="mCats">' + CATS.map((c) => '<button type="button" data-cat="' + c.key + '" class="' + (c.key === formCat ? 'on' : '') + '" style="' + (c.key === formCat ? 'background:' + c.color + '1c;border-color:' + c.color + '88;color:' + c.color + ';font-weight:650' : '') + '">' + c.name + '</button>').join('') + '</div></div>' +
       '<div class="form-row"><label>优先级</label><div class="prio-grp" id="mPrio">' + Object.keys(PRIO).map((p) => '<button type="button" data-p="' + p + '" class="' + (p === formPrio ? 'on' : '') + '">' + PRIO[p] + '</button>').join('') + '</div></div>' +
       '<div class="form-row"><label>备注</label><textarea id="mNote" placeholder="补充说明、子步骤、链接…">' + escapeHtml(t ? t.note || '' : '') + '</textarea></div>' +
@@ -1331,6 +1545,7 @@
   }
   function bindModal() {
     bindDatePicker('mDate')
+    bindCustomSelect('mTime')
     const mask = $('#modalMask')
     mask.addEventListener('click', (e) => { if (e.target === mask) closeModal() })
     $('#modalX').onclick = closeModal
@@ -1366,7 +1581,7 @@
       if (e.key === 'Enter' && (e.target.id === 'mTitle' || e.target.id === 'mDate' || e.target.id === 'mTime')) saveModal()
     })
   }
-  function closeModal() { closeDatePicker(); $('#modalRoot').innerHTML = '' }
+  function closeModal() { closeDatePicker(); closeCustomSelect(); $('#modalRoot').innerHTML = '' }
   function saveModal() {
     const title = $('#mTitle').value.trim()
     if (!title) { toast('请输入待办标题'); $('#mTitle').focus(); return }
@@ -1500,7 +1715,7 @@
       const doing = v.requirements.filter((r) => r.status === 'doing').length
       right = '<section class="card ver-detail"><div class="vd-scroll">' +
         '<div class="vd-head"><div><div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap"><span class="vd-name">' + escapeHtml(v.name) + '</span><span class="ver-badge ' + st.cls + '">' + st.label + '</span></div><div class="vd-sub">发布日期 ' + v.date + ' · 负责人 ' + escapeHtml(v.owner || '—') + ' · 共 ' + total + ' 个需求</div></div>' +
-        '<div class="vd-actions"><select class="vd-status" id="vdStatus">' + Object.keys(VER_STATUS).map((k) => '<option value="' + k + '" ' + (k === v.status ? 'selected' : '') + '>状态：' + VER_STATUS[k].label + '</option>').join('') + '</select><button class="btn" id="editVerBtn">编辑版本</button><button class="btn-danger" id="delVerBtn" style="height:29px;padding:0 11px;font-size:12px">删除版本</button></div></div>' +
+        '<div class="vd-actions">' + selectFieldHtml('vdStatus', Object.keys(VER_STATUS).map((k) => ({ label: '状态：' + VER_STATUS[k].label, value: k })), v.status, { className: 'vd-status-select' }) + '<button class="btn" id="editVerBtn">编辑版本</button><button class="btn-danger" id="delVerBtn" style="height:29px;padding:0 11px;font-size:12px">删除版本</button></div></div>' +
         '<p class="vd-desc">' + escapeHtml(v.desc || '（暂无版本说明）') + '</p>' +
         '<div class="vd-stats"><div class="vd-stat"><span class="n">' + total + '</span><span class="l">需求总数</span></div><div class="vd-stat"><span class="n" style="color:#1d4ed8">' + doing + '</span><span class="l">开发中</span></div><div class="vd-stat"><span class="n" style="color:#15803d">' + done + '</span><span class="l">已完成</span></div><div class="vd-stat"><span class="n">' + (v.notes || '').split('\n').filter((x) => x.trim()).length + '</span><span class="l">上线注意事项行数</span></div></div>' +
         secHtml(filtered, { showVerTag: false }) +
@@ -1557,6 +1772,7 @@
       toast('版本状态已更新：' + (VER_STATUS[v.status] || {}).label)
       render()
     }
+    bindCustomSelect('vdStatus')
     const search = $('#vrSearch')
     if (search) {
       search.addEventListener('input', () => {
@@ -1700,7 +1916,7 @@
       '<div class="form-row"><label>需求标题</label><input id="rTitle" placeholder="如 日历待办视图" value="' + escapeHtml(r ? r.title : '') + '" /></div>' +
       '<div class="form-row"><label>需求内容</label><textarea id="rContent" style="height:96px" placeholder="这个需求具体要做什么、验收标准…">' + escapeHtml(r ? r.content || '' : '') + '</textarea></div>' +
       '<div class="form-row"><label>负责人</label><input id="rOwner" placeholder="负责人" value="' + escapeHtml(r ? r.owner || '' : '我') + '" /></div>' +
-      '<div class="form-row"><label>所属版本</label><select id="rVer">' + verOpts.map((o) => '<option value="' + o.id + '" ' + (o.id === curVerId ? 'selected' : '') + '>' + escapeHtml(o.label) + '</option>').join('') + '</select></div>' +
+      '<div class="form-row"><label>所属版本</label>' + selectFieldHtml('rVer', verOpts.map((o) => ({ label: o.label, value: o.id })), curVerId, { searchable: true }) + '</div>' +
       '<div class="form-row"><label>状态</label><div class="prio-grp" id="rStatusG">' + Object.keys(REQ_STATUS).map((k) => '<button type="button" data-s="' + k + '" class="' + (rstatus === k ? 'on' : '') + '">' + REQ_STATUS[k].label + '</button>').join('') + '</div></div>' +
       '<div class="form-row"><label>优先级</label><div class="prio-grp" id="rPrioG">' + Object.keys(REQ_PRIO).map((k) => '<button type="button" data-p="' + k + '" class="' + (rprio === k ? 'on' : '') + '">' + REQ_PRIO[k] + '</button>').join('') + '</div></div>' +
       '</div><div class="modal-foot"><span class="spacer"></span><button class="btn" id="mCancel">取消</button><button class="btn-primary" id="mSave">' + (r ? '保存修改' : '创建需求') + '</button></div></div></div>'
@@ -1723,6 +1939,7 @@
     mask.addEventListener('click', (e) => { if (e.target === mask) closeModal() })
     $('#modalX').onclick = closeModal
     $('#mCancel').onclick = closeModal
+    bindCustomSelect('rVer')
     $('#mSave').onclick = () => {
       const title = $('#rTitle').value.trim()
       if (!title) { toast('请输入需求标题'); return }
@@ -1764,7 +1981,7 @@
       '<div class="modal-head"><h3>' + (w ? '编辑工作记录' : '记录工作内容') + '</h3><button id="modalX" style="border:none;background:transparent;font-size:14px;color:var(--text-faint);padding:4px 6px">✕</button></div>' +
       '<div class="modal-body">' +
       '<div class="form-row"><label>日期</label>' + dateFieldHtml('wDate', date) + '</div>' +
-      '<div class="form-row"><label>关联需求</label><select id="wReq">' + reqOptionsHtml(w ? w.reqId || '' : '') + '</select></div>' +
+      '<div class="form-row"><label>关联需求</label>' + selectFieldHtml('wReq', reqSelectOptions(), w ? w.reqId || '' : '', { searchable: true }) + '</div>' +
       '<div class="form-row"><label>工作内容</label><textarea id="wContent" style="height:92px" placeholder="今天做了什么，例如：开发日历工作记录功能，完成数据模型、接口与面板，联调了增删改查">' + escapeHtml(w ? w.content || '' : '') + '</textarea></div>' +
       '<div class="form-row"><label>工时（小时）</label><input type="number" id="wHours" min="0" step="0.5" value="' + escapeHtml(String(hours)) + '" placeholder="如 2.5" /></div>' +
       '<div class="form-row"><label>完成进度（%）</label><input type="number" id="wProgress" min="0" max="100" step="5" value="' + escapeHtml(String(progress)) + '" placeholder="可选，如 80" /></div>' +
@@ -1776,6 +1993,7 @@
     $('#modalX').onclick = closeModal
     $('#mCancel').onclick = closeModal
     bindDatePicker('wDate')
+    bindCustomSelect('wReq')
     if ($('#wDelete')) $('#wDelete').onclick = () => deleteWorklog(w.id)
     $('#mSave').onclick = () => {
       const content = $('#wContent').value.trim()

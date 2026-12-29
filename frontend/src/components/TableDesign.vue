@@ -216,6 +216,45 @@ function refCols(schema, table) {
   return key ? map[key] || [] : []
 }
 
+const FK_RULE_OPTIONS = FK_RULES.map((r) => ({ label: r || '（无）', value: r }))
+const GEN_TYPE_OPTIONS = [{ label: 'VIRTUAL', value: 'VIRTUAL' }, { label: 'STORED', value: 'STORED' }]
+const INDEX_TYPE_OPTIONS = [{ label: 'NORMAL', value: 'NORMAL' }, { label: 'UNIQUE', value: 'UNIQUE' }, { label: 'FULLTEXT', value: 'FULLTEXT' }, { label: 'SPATIAL', value: 'SPATIAL' }]
+const INDEX_METHOD_OPTIONS = [{ label: 'BTREE', value: 'BTREE' }, { label: 'HASH', value: 'HASH' }]
+const ORDER_OPTIONS = [{ label: 'ASC', value: 'ASC' }, { label: 'DESC', value: 'DESC' }]
+
+function indexColumnOptions(p) {
+  const out = []
+  if (p.column && !design.columns.some((c) => c.name === p.column)) out.push({ label: p.column + '（不存在）', value: p.column })
+  for (const c of design.columns) out.push({ label: c.name || '（未命名字段）', value: c.name })
+  return out
+}
+function fkColumnOptions(fk) {
+  const out = []
+  if (fk.columns.length > 1 && fk.columns[0]) out.push({ label: fk.columns.join(', ') + '（复合）', value: fk.columns[0] })
+  if (fk.columns[0] && !design.columns.some((c) => c.name === fk.columns[0])) out.push({ label: fk.columns[0] + '（不存在）', value: fk.columns[0] })
+  for (const c of design.columns) out.push({ label: c.name || '（未命名字段）', value: c.name })
+  return out
+}
+function fkSchemaOptions(fk) {
+  const out = (dbs.value || []).map((d) => ({ label: d, value: d }))
+  if (fk.refSchema && !(dbs.value || []).includes(fk.refSchema)) out.push({ label: fk.refSchema, value: fk.refSchema })
+  return out
+}
+function fkTableOptions(fk) {
+  const out = [{ label: '（未选择）', value: '' }]
+  if (fk.refTable && !refTables(fk.refSchema).includes(fk.refTable)) out.push({ label: fk.refTable, value: fk.refTable })
+  for (const tb of refTables(fk.refSchema)) out.push({ label: tb, value: tb })
+  return out
+}
+function fkRefColumnOptions(fk) {
+  const out = []
+  const cols = refCols(fk.refSchema, fk.refTable)
+  if (fk.refColumns.length > 1 && fk.refColumns[0]) out.push({ label: fk.refColumns.join(', ') + '（复合）', value: fk.refColumns[0] })
+  if (fk.refColumns[0] && !cols.includes(fk.refColumns[0])) out.push({ label: fk.refColumns[0], value: fk.refColumns[0] })
+  for (const c of cols) out.push({ label: c, value: c })
+  return out
+}
+
 async function loadDesign() {
   loading.value = true
   error.value = ''
@@ -818,10 +857,7 @@ onBeforeUnmount(() => {
                 <span>生成列</span>
               </label>
               <template v-if="curField.generated">
-                <select class="td-input" v-model="curField.genType" style="width: 96px">
-                  <option value="VIRTUAL">VIRTUAL</option>
-                  <option value="STORED">STORED</option>
-                </select>
+                <div style="width: 96px; flex-shrink: 0"><DropSelect size="sm" :model-value="curField.genType" :options="GEN_TYPE_OPTIONS" @update:model-value="(v) => (curField.genType = v)" /></div>
                 <input class="td-input mono" v-model="curField.genExpr" placeholder="表达式 AS ( … )" />
               </template>
             </div>
@@ -850,18 +886,10 @@ onBeforeUnmount(() => {
                 <td><input class="td-cell-input mono" v-model="ix.name" placeholder="索引名" /></td>
                 <td><span class="td-ix-cols" :title="ixColsText(ix)">{{ ixColsText(ix) }}</span></td>
                 <td>
-                  <select class="td-cell-select" v-model="ix.type">
-                    <option value="NORMAL">NORMAL</option>
-                    <option value="UNIQUE">UNIQUE</option>
-                    <option value="FULLTEXT">FULLTEXT</option>
-                    <option value="SPATIAL">SPATIAL</option>
-                  </select>
+                  <DropSelect size="sm" plain mono :model-value="ix.type" :options="INDEX_TYPE_OPTIONS" @update:model-value="(v) => (ix.type = v)" />
                 </td>
                 <td>
-                  <select class="td-cell-select" v-model="ix.method" :disabled="ix.type === 'FULLTEXT' || ix.type === 'SPATIAL'">
-                    <option value="BTREE">BTREE</option>
-                    <option value="HASH">HASH</option>
-                  </select>
+                  <DropSelect size="sm" plain mono :model-value="ix.method" :options="INDEX_METHOD_OPTIONS" :disabled="ix.type === 'FULLTEXT' || ix.type === 'SPATIAL'" @update:model-value="(v) => (ix.method = v)" />
                 </td>
                 <td><input class="td-cell-input" v-model="ix.comment" /></td>
               </tr>
@@ -876,15 +904,9 @@ onBeforeUnmount(() => {
           <div class="td-idx-col">
             <div class="td-col-title">字段（按索引顺序）</div>
             <div v-for="(p, pi) in curIndex.columns" :key="pi" class="td-idx-field-row">
-              <select v-if="!p.expr" class="td-input mono" v-model="p.column">
-                <option v-if="p.column && !design.columns.some((c) => c.name === p.column)" :value="p.column">{{ p.column }}（不存在）</option>
-                <option v-for="c in design.columns" :key="c.id" :value="c.name">{{ c.name }}</option>
-              </select>
+              <div v-if="!p.expr" style="flex: 1; min-width: 0"><DropSelect size="sm" mono :model-value="p.column" :options="indexColumnOptions(p)" placeholder="选择字段" @update:model-value="(v) => (p.column = v)" /></div>
               <input v-else class="td-input mono" v-model="p.column" placeholder="表达式" />
-              <select class="td-input" style="width: 76px" v-model="p.order">
-                <option value="ASC">ASC</option>
-                <option value="DESC">DESC</option>
-              </select>
+              <div style="width: 76px; flex-shrink: 0"><DropSelect size="sm" mono :model-value="p.order" :options="ORDER_OPTIONS" @update:model-value="(v) => (p.order = v)" /></div>
               <button class="btn btn-ghost btn-sm icon-only" title="移除该字段" @click="curIndex.columns.splice(pi, 1)"><Icon name="x" :size="12" /></button>
             </div>
             <button class="btn btn-sm" style="align-self: flex-start" @click="addIndexColumn(curIndex)">＋ 添加字段</button>
@@ -929,40 +951,22 @@ onBeforeUnmount(() => {
                 <td class="td-idx">{{ i + 1 }}</td>
                 <td><input class="td-cell-input mono" v-model="fk.name" placeholder="fk_name" /></td>
                 <td>
-                  <select class="td-cell-select mono" :value="fk.columns[0]" @change="setFkColumn(fk, $event.target.value)">
-                    <option v-if="fk.columns.length > 1" :value="fk.columns[0]">{{ fk.columns.join(', ') }}（复合）</option>
-                    <option v-for="c in design.columns" :key="c.id" :value="c.name">{{ c.name }}</option>
-                  </select>
+                  <DropSelect size="sm" plain mono :model-value="fk.columns[0]" :options="fkColumnOptions(fk)" placeholder="选择字段" @update:model-value="(v) => setFkColumn(fk, v)" />
                 </td>
                 <td>
-                  <select class="td-cell-select mono" :value="fk.refSchema" @change="setFkSchema(fk, $event.target.value)">
-                    <option v-for="d in dbs" :key="d" :value="d">{{ d }}</option>
-                    <option v-if="fk.refSchema && !dbs.includes(fk.refSchema)" :value="fk.refSchema">{{ fk.refSchema }}</option>
-                  </select>
+                  <DropSelect size="sm" plain mono :model-value="fk.refSchema" :options="fkSchemaOptions(fk)" placeholder="选择模式" @update:model-value="(v) => setFkSchema(fk, v)" />
                 </td>
                 <td>
-                  <select class="td-cell-select mono" :value="fk.refTable" @change="onFkTableChange(fk, $event.target.value)">
-                    <option value=""></option>
-                    <option v-if="fk.refTable && !refTables(fk.refSchema).includes(fk.refTable)" :value="fk.refTable">{{ fk.refTable }}</option>
-                    <option v-for="tb in refTables(fk.refSchema)" :key="tb" :value="tb">{{ tb }}</option>
-                  </select>
+                  <DropSelect size="sm" plain mono :model-value="fk.refTable" :options="fkTableOptions(fk)" placeholder="选择表" @update:model-value="(v) => onFkTableChange(fk, v)" />
                 </td>
                 <td>
-                  <select class="td-cell-select mono" :value="fk.refColumns[0]" @change="setFkRefColumn(fk, $event.target.value)">
-                    <option v-if="fk.refColumns.length > 1" :value="fk.refColumns[0]">{{ fk.refColumns.join(', ') }}（复合）</option>
-                    <option v-if="fk.refColumns[0] && !refCols(fk.refSchema, fk.refTable).includes(fk.refColumns[0])" :value="fk.refColumns[0]">{{ fk.refColumns[0] }}</option>
-                    <option v-for="c in refCols(fk.refSchema, fk.refTable)" :key="c" :value="c">{{ c }}</option>
-                  </select>
+                  <DropSelect size="sm" plain mono :model-value="fk.refColumns[0]" :options="fkRefColumnOptions(fk)" placeholder="选择字段" @update:model-value="(v) => setFkRefColumn(fk, v)" />
                 </td>
                 <td>
-                  <select class="td-cell-select" v-model="fk.onDelete">
-                    <option v-for="r in FK_RULES" :key="'d' + r" :value="r">{{ r || '（无）' }}</option>
-                  </select>
+                  <DropSelect size="sm" plain :model-value="fk.onDelete" :options="FK_RULE_OPTIONS" @update:model-value="(v) => (fk.onDelete = v)" />
                 </td>
                 <td>
-                  <select class="td-cell-select" v-model="fk.onUpdate">
-                    <option v-for="r in FK_RULES" :key="'u' + r" :value="r">{{ r || '（无）' }}</option>
-                  </select>
+                  <DropSelect size="sm" plain :model-value="fk.onUpdate" :options="FK_RULE_OPTIONS" @update:model-value="(v) => (fk.onUpdate = v)" />
                 </td>
               </tr>
               <tr v-if="!design.foreignKeys.length">

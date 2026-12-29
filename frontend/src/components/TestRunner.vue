@@ -48,6 +48,19 @@ const batchResult = ref(null)
 const editorTab = ref('assertions')
 const statusByKey = reactive({})
 
+const suiteOpen = ref(false)
+const suiteOptions = computed(() => {
+  const names = [...new Set(suites.value.map((x) => x.name).filter(Boolean))]
+  const cur = String(form.suite || '').trim()
+  const q = cur.toLowerCase()
+  const list = !q || names.includes(cur) ? names : names.filter((n) => n.toLowerCase().includes(q))
+  return list.slice(0, 10)
+})
+function pickSuite(name) {
+  form.suite = name
+  suiteOpen.value = false
+}
+
 const envVars = computed(() => envVarMap())
 const envCount = computed(() => Object.keys(envVars.value).length)
 const envOptions = computed(() => envNames.value.map((n) => ({ label: n, value: n })))
@@ -324,8 +337,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
     <section class="tr-main">
       <div class="tr-top">
         <input v-model="form.name" class="input tr-name" placeholder="用例名称，如 登录成功" />
-        <input v-model="form.suite" class="input tr-suite-input" placeholder="用例集（目录）" list="tr-suite-list" />
-        <datalist id="tr-suite-list"><option v-for="s in suites" :key="s.name" :value="s.name"></option></datalist>
+        <div class="tr-suite-combo" @focusout="suiteOpen = false">
+          <input v-model="form.suite" class="input tr-suite-input" placeholder="用例集（目录）" autocomplete="off" @focus="suiteOpen = true" @keydown.esc="suiteOpen = false" />
+          <div v-if="suiteOpen && suiteOptions.length" class="tr-suite-pop">
+            <button v-for="n in suiteOptions" :key="n" type="button" class="tr-suite-opt" @mousedown.prevent="pickSuite(n)">{{ n }}</button>
+          </div>
+        </div>
         <button class="btn btn-primary btn-sm" :disabled="running" title="运行当前用例（Ctrl+Enter）" @click="runCurrent">▶ {{ running ? '运行中…' : '运行' }}</button>
         <button class="btn btn-sm" title="保存用例（Ctrl+S）" @click="saveCase()">保存</button>
         <button v-if="form.id" class="btn btn-sm btn-danger" @click="removeCase()">删除</button>

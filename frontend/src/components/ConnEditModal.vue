@@ -1,5 +1,6 @@
 <script setup>
 import { reactive, computed, ref } from 'vue'
+import DropSelect from './DropSelect.vue'
 import { api } from '../api.js'
 import { store, findConn, closeModal, loadConnections } from '../store.js'
 import { toast, TYPE_META, defaultPort } from '../ui.js'
@@ -18,6 +19,10 @@ const form = reactive({
 })
 const saving = ref(false)
 const sshList = computed(() => store.connections.filter((c) => c.type === 'SSH' && c.id !== props.connId))
+const sshOptions = computed(() => [
+  { label: '不使用隧道，直连目标', value: '' },
+  ...sshList.value.map((s) => ({ label: `${s.name}（${s.username}@${s.host}:${s.port}）`, value: s.id }))
+])
 
 async function save() {
   if (!form.name.trim()) return toast('请填写连接名称', 'error')
@@ -64,10 +69,7 @@ async function save() {
           <div v-if="form.type === 'REDIS'" class="field"><label>DB 序号</label><input v-model="form.database" class="input mono" /></div>
           <div v-if="form.type !== 'SSH'" class="field" :class="{ span2: form.type === 'MYSQL' }">
             <label>SSH 跳板机 / 隧道（可选）</label>
-            <select v-model="form.sshTunnelId" class="input">
-              <option value="">不使用隧道，直连目标</option>
-              <option v-for="s in sshList" :key="s.id" :value="s.id">{{ s.name }}（{{ s.username }}@{{ s.host }}:{{ s.port }}）</option>
-            </select>
+            <DropSelect v-model="form.sshTunnelId" :options="sshOptions" />
           </div>
         </div>
       </div>
