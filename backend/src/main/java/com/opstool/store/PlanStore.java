@@ -20,7 +20,7 @@ import java.util.Map;
 /**
  * 日历待办 / 版本记录 / 需求 / 工作记录 的数据存储（{@code <dataDir>/plan.json}）。
  * 结构：{ todos: [...], versions: [{ ..., requirements: [...] }], backlog: [...], worklogs: [...] }。
- * 首次启动（文件不存在）时加载 {@code plan-default.json} 作为示例数据。
+ * 首次启动（文件不存在）时使用 {@code plan-default.json} 初始化空数据，不再写入示例数据。
  */
 @Component
 public class PlanStore {
