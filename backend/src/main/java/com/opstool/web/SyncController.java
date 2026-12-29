@@ -31,6 +31,11 @@ public class SyncController {
         return syncService.saveConfig(body);
     }
 
+    @GetMapping("/status")
+    public Map<String, Object> status() {
+        return syncService.statusView();
+    }
+
     @PostMapping("/test")
     public Map<String, Object> test(@RequestBody(required = false) Map<String, Object> body) {
         return syncService.test(body == null ? new LinkedHashMap<>() : body);

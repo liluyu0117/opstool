@@ -14,6 +14,7 @@ import com.opstool.util.ApiException;
 import com.opstool.util.CryptoUtil;
 import com.opstool.util.Errs;
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Service;
 
 import java.net.URI;
@@ -34,6 +35,10 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Cloud backup / restore through Nutstore (坚果云) WebDAV.
@@ -62,7 +67,16 @@ public class SyncService {
             .followRedirects(HttpClient.Redirect.NORMAL)
             .build();
 
+    private static final String[] SYNC_FILE_NAMES = {"notes.json", "sql_library.json", "connections.json", "plan.json"};
+    private static final long AUTO_DEBOUNCE_MS = 8000L;
+
     private Map<String, Object> cfg = defaultCfg();
+    private final Object davLock = new Object();
+    private final AtomicBoolean autoRunning = new AtomicBoolean(false);
+    private volatile ScheduledExecutorService autoExec;
+    private volatile long lastAutoAttemptAt = 0L;
+    private volatile String observedLocalStamp = "";
+    private volatile long dirtySince = 0L;
 
     public SyncService(NotesStore notesStore, SqlLibraryStore sqlStore, ConnectionStore connStore, PlanStore planStore, MysqlService mysqlService) {
         this.notesStore = notesStore;
@@ -80,6 +94,11 @@ public class SyncService {
         m.put("remoteDir", DEFAULT_DIR);
         m.put("lastSyncAt", 0L);
         m.put("lastRestoreAt", 0L);
+        m.put("autoSync", true);
+        m.put("autoSyncIntervalMin", 5);
+        m.put("autoLastSyncAt", 0L);
+        m.put("autoLastStatus", "");
+        m.put("autoLastMessage", "");
         return m;
     }
 
@@ -99,6 +118,11 @@ public class SyncService {
             }
         } catch (Exception e) {
             cfg = defaultCfg();
+        }
+        try {
+            startAutoSync();
+        } catch (Exception ignore) {
+            // scheduler is best-effort
         }
     }
 
@@ -140,6 +164,26 @@ public class SyncService {
         out.put("remoteDir", str(cfg.get("remoteDir")));
         out.put("lastSyncAt", num(cfg.get("lastSyncAt")));
         out.put("lastRestoreAt", num(cfg.get("lastRestoreAt")));
+        out.put("autoSync", asBool(cfg.get("autoSync")));
+        out.put("autoSyncIntervalMin", intervalMin(cfg.get("autoSyncIntervalMin")));
+        out.put("autoLastSyncAt", num(cfg.get("autoLastSyncAt")));
+        out.put("autoLastStatus", str(cfg.get("autoLastStatus")));
+        out.put("autoLastMessage", str(cfg.get("autoLastMessage")));
+        out.put("autoRunning", autoRunning.get());
+        return out;
+    }
+
+    public synchronized Map<String, Object> statusView() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("configured", isConfigured());
+        out.put("autoSync", asBool(cfg.get("autoSync")));
+        out.put("autoSyncIntervalMin", intervalMin(cfg.get("autoSyncIntervalMin")));
+        out.put("autoRunning", autoRunning.get());
+        out.put("autoLastSyncAt", num(cfg.get("autoLastSyncAt")));
+        out.put("autoLastStatus", str(cfg.get("autoLastStatus")));
+        out.put("autoLastMessage", str(cfg.get("autoLastMessage")));
+        out.put("lastSyncAt", num(cfg.get("lastSyncAt")));
+        out.put("lastRestoreAt", num(cfg.get("lastRestoreAt")));
         return out;
     }
 
@@ -166,7 +210,15 @@ public class SyncService {
         }
         String rd = str(body.get("remoteDir")).trim().replaceAll("^/+", "").replaceAll("/+$", "");
         cfg.put("remoteDir", rd.isEmpty() ? DEFAULT_DIR : rd);
+        if (body.containsKey("autoSync")) {
+            cfg.put("autoSync", asBool(body.get("autoSync")));
+        }
+        if (body.containsKey("autoSyncIntervalMin")) {
+            cfg.put("autoSyncIntervalMin", intervalMin(body.get("autoSyncIntervalMin")));
+        }
         persistCfg();
+        lastAutoAttemptAt = 0L;
+        dirtySince = 0L;
         return configView();
     }
 
@@ -377,6 +429,12 @@ public class SyncService {
     }
 
     public Map<String, Object> push() {
+        synchronized (davLock) {
+            return doPush();
+        }
+    }
+
+    private Map<String, Object> doPush() {
         DavCtx c = ctx();
         long now = System.currentTimeMillis();
         String notesJson;
@@ -441,6 +499,12 @@ public class SyncService {
 
     /** 恢复前预览：下载云盘备份并与本地对比（不写入本地）。 */
     public Map<String, Object> preview() {
+        synchronized (davLock) {
+            return doPreview();
+        }
+    }
+
+    private Map<String, Object> doPreview() {
         DavCtx c = ctx();
         String manifestTxt = null;
         String notesTxt = null;
@@ -646,6 +710,12 @@ public class SyncService {
     }
 
     public Map<String, Object> restore() {
+        synchronized (davLock) {
+            return doRestore();
+        }
+    }
+
+    private Map<String, Object> doRestore() {
         DavCtx c = ctx();
         String manifestTxt = null;
         String notesTxt = null;
@@ -751,9 +821,13 @@ public class SyncService {
     }
 
     private String backupLocal() {
+        return backupLocal("restore");
+    }
+
+    private String backupLocal(String prefix) {
         try {
             String ts = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
-            Path bdir = dir.resolve("backups").resolve("restore-" + ts);
+            Path bdir = dir.resolve("backups").resolve(prefix + "-" + ts);
             Files.createDirectories(bdir);
             for (String name : new String[]{"notes.json", "sql_library.json", "connections.json", "connection_groups.json", "sql_audit.json", "plan.json", "secret.key", "sync.json"}) {
                 Path src = dir.resolve(name);
@@ -765,5 +839,366 @@ public class SyncService {
         } catch (Exception e) {
             throw new ApiException("恢复前备份本地数据失败: " + e.getMessage());
         }
+    }
+
+    private Map<String, byte[]> captureLocalFiles() {
+        Map<String, byte[]> out = new LinkedHashMap<>();
+        for (String name : new String[]{"notes.json", "sql_library.json", "connections.json", "connection_groups.json", "sql_audit.json", "plan.json", "secret.key", "sync.json"}) {
+            Path src = dir.resolve(name);
+            try {
+                if (Files.exists(src)) {
+                    out.put(name, Files.readAllBytes(src));
+                }
+            } catch (Exception ignore) {
+                // best-effort backup capture
+            }
+        }
+        return out;
+    }
+
+    private void writeBackup(String prefix, Map<String, byte[]> files) {
+        try {
+            String ts = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+            Path bdir = dir.resolve("backups").resolve(prefix + "-" + ts);
+            if (Files.exists(bdir)) {
+                ts = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"));
+                bdir = dir.resolve("backups").resolve(prefix + "-" + ts);
+            }
+            Files.createDirectories(bdir);
+            for (Map.Entry<String, byte[]> e : files.entrySet()) {
+                Files.write(bdir.resolve(e.getKey()), e.getValue());
+            }
+        } catch (Exception ignore) {
+            // backup failure should not block auto sync
+        }
+    }
+
+    private void pruneAutoMergeBackups() {
+        try {
+            Path backups = dir.resolve("backups");
+            if (!Files.isDirectory(backups)) {
+                return;
+            }
+            List<Path> dirs = new ArrayList<>();
+            try (var walk = Files.list(backups)) {
+                walk.filter(x -> Files.isDirectory(x) && x.getFileName().toString().startsWith("auto-merge-")).forEach(dirs::add);
+            }
+            dirs.sort((a, b) -> a.getFileName().toString().compareTo(b.getFileName().toString()));
+            while (dirs.size() > 7) {
+                deleteTree(dirs.remove(0));
+            }
+        } catch (Exception ignore) {
+            // pruning is best-effort
+        }
+    }
+
+    private static void deleteTree(Path p) {
+        try (var walk = Files.walk(p)) {
+            walk.sorted((a, b) -> b.compareTo(a)).forEach(x -> {
+                try {
+                    Files.deleteIfExists(x);
+                } catch (Exception ignore) {
+                    // ignore
+                }
+            });
+        } catch (Exception ignore) {
+            // ignore
+        }
+    }
+
+    // ==================== auto sync ====================
+
+    private static boolean asBool(Object o) {
+        if (o instanceof Boolean b) {
+            return b;
+        }
+        String v = str(o).trim();
+        return "true".equalsIgnoreCase(v) || "1".equals(v) || "yes".equalsIgnoreCase(v);
+    }
+
+    private static int intervalMin(Object o) {
+        int n;
+        try {
+            n = Integer.parseInt(str(o).trim());
+        } catch (Exception e) {
+            n = 5;
+        }
+        return Math.max(1, Math.min(120, n));
+    }
+
+    private boolean isConfigured() {
+        return !str(cfg.get("url")).trim().isEmpty()
+                && !str(cfg.get("username")).trim().isEmpty()
+                && !str(cfg.get("passwordEnc")).trim().isEmpty();
+    }
+
+    private String localStamp() {
+        StringBuilder sb = new StringBuilder();
+        for (String name : new String[]{"notes.json", "sql_library.json", "connections.json", "connection_groups.json", "plan.json"}) {
+            Path f = dir.resolve(name);
+            try {
+                if (Files.exists(f)) {
+                    sb.append(name).append(':').append(Files.getLastModifiedTime(f).toMillis()).append(':').append(Files.size(f)).append(';');
+                } else {
+                    sb.append(name).append(":-;");
+                }
+            } catch (Exception e) {
+                sb.append(name).append(":?;");
+            }
+        }
+        return sb.toString();
+    }
+
+    private void startAutoSync() {
+        if (autoExec != null) {
+            return;
+        }
+        observedLocalStamp = localStamp();
+        dirtySince = 0L;
+        autoExec = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "opstool-auto-sync");
+            t.setDaemon(true);
+            return t;
+        });
+        autoExec.scheduleWithFixedDelay(this::autoSyncTick, 4, 4, TimeUnit.SECONDS);
+    }
+
+    @PreDestroy
+    public void stopAutoSync() {
+        ScheduledExecutorService ex = autoExec;
+        autoExec = null;
+        if (ex != null) {
+            ex.shutdownNow();
+        }
+    }
+
+    private void autoSyncTick() {
+        try {
+            boolean enabled;
+            boolean configured;
+            int interval;
+            synchronized (this) {
+                enabled = asBool(cfg.get("autoSync"));
+                configured = isConfigured();
+                interval = intervalMin(cfg.get("autoSyncIntervalMin"));
+            }
+            String stamp = localStamp();
+            long now = System.currentTimeMillis();
+            if (!stamp.equals(observedLocalStamp)) {
+                observedLocalStamp = stamp;
+                dirtySince = now;
+            }
+            if (!enabled || !configured) {
+                dirtySince = 0L;
+                return;
+            }
+            long intervalMs = interval * 60_000L;
+            boolean due = lastAutoAttemptAt <= 0
+                    || (now - lastAutoAttemptAt) >= intervalMs
+                    || (dirtySince > 0 && (now - dirtySince) >= AUTO_DEBOUNCE_MS);
+            if (!due || !autoRunning.compareAndSet(false, true)) {
+                return;
+            }
+            lastAutoAttemptAt = now;
+            try {
+                synchronized (davLock) {
+                    doAutoSync();
+                }
+            } catch (Exception e) {
+                String msg = e.getMessage() == null || e.getMessage().isBlank() ? e.toString() : e.getMessage();
+                synchronized (this) {
+                    cfg.put("autoLastSyncAt", System.currentTimeMillis());
+                    cfg.put("autoLastStatus", "error");
+                    cfg.put("autoLastMessage", msg);
+                    try {
+                        persistCfg();
+                    } catch (Exception ignore) {
+                        // ignore
+                    }
+                }
+            } finally {
+                autoRunning.set(false);
+            }
+        } catch (Throwable ignore) {
+            // scheduler must survive all errors
+        }
+    }
+
+    private Map<String, String> localSnapshots() throws Exception {
+        Map<String, String> m = new LinkedHashMap<>();
+        m.put("notes.json", mapper.writeValueAsString(notesStore.tree()));
+        m.put("sql_library.json", mapper.writeValueAsString(sqlStore.listAll()));
+        m.put("connections.json", mapper.writeValueAsString(connStore.snapshotForSync()));
+        m.put("plan.json", mapper.writeValueAsString(planStore.get()));
+        return m;
+    }
+
+    private boolean jsonSame(String a, String b) {
+        if (a == null && b == null) {
+            return true;
+        }
+        if (a == null || b == null) {
+            return false;
+        }
+        try {
+            return mapper.readTree(a).equals(mapper.readTree(b));
+        } catch (Exception e) {
+            return a.equals(b);
+        }
+    }
+
+    private static int intOf(Object o) {
+        try {
+            return Integer.parseInt(str(o).trim());
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /**
+     * Auto sync cycle: download remote -> merge remote (per-store merge rules) -> upload only differing files.
+     * Merges never delete local-only records; cloud newer records win by timestamp, matching manual restore semantics.
+     */
+    private void doAutoSync() throws Exception {
+        DavCtx c = ctx();
+        Map<String, String> remote = new LinkedHashMap<>();
+        remote.put("manifest.json", getFile(c, "manifest.json"));
+        remote.put("notes.json", getFile(c, "notes.json"));
+        remote.put("sql_library.json", getFile(c, "sql_library.json"));
+        remote.put("connections.json", getFile(c, "connections.json"));
+        remote.put("plan.json", getFile(c, "plan.json"));
+        boolean remoteAny = remote.get("notes.json") != null || remote.get("sql_library.json") != null
+                || remote.get("connections.json") != null || remote.get("plan.json") != null;
+
+        Map<String, String> preLocal = localSnapshots();
+        boolean remoteDiffers = false;
+        if (remoteAny) {
+            for (String name : SYNC_FILE_NAMES) {
+                if (remote.get(name) != null && !jsonSame(preLocal.get(name), remote.get(name))) {
+                    remoteDiffers = true;
+                    break;
+                }
+            }
+        }
+        Map<String, byte[]> preMergeBackup = null;
+        if (remoteDiffers) {
+            preMergeBackup = captureLocalFiles();
+        }
+
+        boolean mergedChanged = false;
+        int mergedCount = 0;
+        if (remote.get("notes.json") != null) {
+            try {
+                List<NoteNode> remoteNotes = mapper.readValue(remote.get("notes.json"), new TypeReference<List<NoteNode>>() {});
+                Map<String, Object> rep = notesStore.mergeFromRemote(remoteNotes);
+                int n = intOf(rep.get("added")) + intOf(rep.get("updated"));
+                if (n > 0) {
+                    mergedChanged = true;
+                    mergedCount += n;
+                }
+            } catch (Exception e) {
+                throw new ApiException("自动同步：云笔记数据解析失败: " + e.getMessage());
+            }
+        }
+        if (remote.get("sql_library.json") != null) {
+            try {
+                Map<String, Object> remoteSql = mapper.readValue(remote.get("sql_library.json"), new TypeReference<Map<String, Object>>() {});
+                Map<String, Object> rep = sqlStore.mergeFromRemote(remoteSql);
+                int n = intOf(rep.get("added")) + intOf(rep.get("updated"));
+                if (n > 0) {
+                    mergedChanged = true;
+                    mergedCount += n;
+                }
+            } catch (Exception e) {
+                throw new ApiException("自动同步：SQL 库数据解析失败: " + e.getMessage());
+            }
+        }
+        if (remote.get("connections.json") != null) {
+            try {
+                Map<String, Object> remoteConn = mapper.readValue(remote.get("connections.json"), new TypeReference<Map<String, Object>>() {});
+                Map<String, Object> rep = connStore.mergeFromRemote(remoteConn);
+                int n = intOf(rep.get("added")) + intOf(rep.get("updated")) + intOf(rep.get("groupsAdded")) + intOf(rep.get("groupsUpdated"));
+                if (n > 0) {
+                    mergedChanged = true;
+                    mergedCount += n;
+                    for (ConnectionConfig cc : connStore.list()) {
+                        try {
+                            mysqlService.evictConnection(cc.id);
+                        } catch (Exception ignore) {
+                            // pool eviction is best-effort
+                        }
+                    }
+                }
+            } catch (ApiException e) {
+                throw new ApiException("自动同步：连接信息合并失败: " + e.getMessage());
+            }
+        }
+        if (remote.get("plan.json") != null) {
+            try {
+                Map<String, Object> remotePlan = mapper.readValue(remote.get("plan.json"), new TypeReference<Map<String, Object>>() {});
+                Map<String, Object> rep = planStore.mergeFromRemote(remotePlan);
+                int n = intOf(rep.get("updated"));
+                if (n > 0) {
+                    mergedChanged = true;
+                    mergedCount += n;
+                }
+            } catch (Exception e) {
+                throw new ApiException("自动同步：日历/版本数据解析失败: " + e.getMessage());
+            }
+        }
+
+        if (mergedChanged && preMergeBackup != null) {
+            writeBackup("auto-merge", preMergeBackup);
+            pruneAutoMergeBackups();
+        }
+
+        Map<String, String> local = localSnapshots();
+        String syncStamp = localStamp();
+        List<String> uploads = new ArrayList<>();
+        for (String name : SYNC_FILE_NAMES) {
+            if (!jsonSame(local.get(name), remote.get(name))) {
+                uploads.add(name);
+            }
+        }
+        boolean needManifest = !uploads.isEmpty() || remote.get("manifest.json") == null;
+        long now = System.currentTimeMillis();
+        if (needManifest) {
+            ensureRemoteDir(c);
+            for (String name : uploads) {
+                putFile(c, name, local.get(name));
+            }
+            Map<String, Object> manifest = new LinkedHashMap<>();
+            manifest.put("app", "OpsTool");
+            manifest.put("version", "0.4.1");
+            manifest.put("syncedAt", now);
+            manifest.put("remoteDir", c.remoteDir);
+            manifest.put("files", List.of(SYNC_FILE_NAMES));
+            manifest.put("auto", true);
+            putFile(c, "manifest.json", mapper.writeValueAsString(manifest));
+        }
+
+        String msg;
+        if (!uploads.isEmpty() && mergedChanged) {
+            msg = "已合并云端更新（" + mergedCount + " 项）并上传 " + uploads.size() + " 个文件";
+        } else if (!uploads.isEmpty()) {
+            msg = "已自动上传 " + uploads.size() + " 个文件";
+        } else if (mergedChanged) {
+            msg = "已合并云端更新（" + mergedCount + " 项），云端已是最新";
+        } else {
+            msg = "云端已是最新";
+        }
+        synchronized (this) {
+            cfg.put("lastSyncAt", now);
+            if (mergedChanged) {
+                cfg.put("lastRestoreAt", now);
+            }
+            cfg.put("autoLastSyncAt", now);
+            cfg.put("autoLastStatus", "ok");
+            cfg.put("autoLastMessage", msg);
+            persistCfg();
+        }
+        String endStamp = localStamp();
+        observedLocalStamp = endStamp;
+        dirtySince = endStamp.equals(syncStamp) ? 0L : System.currentTimeMillis();
     }
 }

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { api } from '../api.js'
 import { store, openModal, loadConnections } from '../store.js'
 import { toast, askConfirm, fmtTime, copyText } from '../ui.js'
@@ -159,7 +159,15 @@ function exportAll() {
 }
 
 // ---------- 坚果云 WebDAV 云盘同步 ----------
-const sync = ref({ url: 'https://dav.jianguoyun.com/dav/', username: '', password: '', remoteDir: 'OpsTool', hasPassword: false, lastSyncAt: 0, lastRestoreAt: 0 })
+const sync = ref({ url: 'https://dav.jianguoyun.com/dav/', username: '', password: '', remoteDir: 'OpsTool', hasPassword: false, lastSyncAt: 0, lastRestoreAt: 0, autoSync: true, autoSyncIntervalMin: 5, autoRunning: false, autoLastSyncAt: 0, autoLastStatus: '', autoLastMessage: '' })
+const AUTO_INTERVAL_OPTIONS = [
+  { label: '1 分钟', value: '1' },
+  { label: '5 分钟', value: '5' },
+  { label: '15 分钟', value: '15' },
+  { label: '30 分钟', value: '30' },
+  { label: '60 分钟', value: '60' }
+]
+let syncStatusTimer = null
 const syncBusy = ref('')
 const syncResult = ref(null)
 const REPORT_LABELS = { notes: '云笔记', sqlLibrary: 'SQL 库', connections: '连接信息', plan: '日历待办 / 版本 / 工作记录' }
@@ -172,8 +180,32 @@ async function loadSyncConfig() {
     toast(e.message, 'error', 5000)
   }
 }
+const autoStatusText = computed(() => {
+  if (!sync.value.autoSync) return '已关闭'
+  if (sync.value.autoRunning) return '正在自动同步…'
+  if (sync.value.autoLastStatus === 'error') return '上次自动同步失败：' + (sync.value.autoLastMessage || '未知错误')
+  if (sync.value.autoLastSyncAt) return '上次自动同步 ' + fmtTime(sync.value.autoLastSyncAt) + (sync.value.autoLastMessage ? ' · ' + sync.value.autoLastMessage : '')
+  return '已开启，等待首次自动同步'
+})
+async function loadSyncStatus() {
+  try {
+    const s = await api.get('/api/sync/status')
+    if (!s) return
+    sync.value.autoSync = !!s.autoSync
+    sync.value.autoSyncIntervalMin = s.autoSyncIntervalMin || 5
+    sync.value.autoRunning = !!s.autoRunning
+    sync.value.autoLastSyncAt = s.autoLastSyncAt || 0
+    sync.value.autoLastStatus = s.autoLastStatus || ''
+    sync.value.autoLastMessage = s.autoLastMessage || ''
+    sync.value.lastSyncAt = s.lastSyncAt || 0
+    sync.value.lastRestoreAt = s.lastRestoreAt || 0
+  } catch (e) { /* ignore polling errors */ }
+}
 onMounted(async () => {
   loadSyncConfig()
+  loadSyncStatus()
+  if (syncStatusTimer) clearInterval(syncStatusTimer)
+  syncStatusTimer = setInterval(loadSyncStatus, 8000)
   loadBackups()
   try {
     const p = await api.get('/api/system/paths')
@@ -204,8 +236,19 @@ onMounted(async () => {
   }
 })
 
+onBeforeUnmount(() => {
+  if (syncStatusTimer) { clearInterval(syncStatusTimer); syncStatusTimer = null }
+})
+
 function syncPayload() {
-  return { url: sync.value.url, username: sync.value.username, password: sync.value.password || '', remoteDir: sync.value.remoteDir }
+  return {
+    url: sync.value.url,
+    username: sync.value.username,
+    password: sync.value.password || '',
+    remoteDir: sync.value.remoteDir,
+    autoSync: !!sync.value.autoSync,
+    autoSyncIntervalMin: Number(sync.value.autoSyncIntervalMin) || 5
+  }
 }
 
 async function saveSync(silent = false) {
@@ -217,6 +260,29 @@ async function saveSync(silent = false) {
   } catch (e) {
     toast(e.message, 'error', 5000)
     return false
+  }
+}
+
+async function toggleAutoSync() {
+  if (syncBusy.value) return
+  const next = !sync.value.autoSync
+  sync.value.autoSync = next
+  const ok = await saveSync(true)
+  if (!ok) {
+    sync.value.autoSync = !next
+    return
+  }
+  toast(next ? '已开启自动同步' : '已关闭自动同步', next ? 'success' : 'info')
+  loadSyncStatus()
+}
+
+async function setAutoInterval(v) {
+  if (syncBusy.value) return
+  sync.value.autoSyncIntervalMin = Number(v) || 5
+  const ok = await saveSync(true)
+  if (ok) {
+    toast(`自动同步间隔已设为 ${sync.value.autoSyncIntervalMin} 分钟`, 'success')
+    loadSyncStatus()
   }
 }
 
@@ -394,12 +460,23 @@ function reportRows(report) {
         </div>
         <div class="set-card">
           <h4>云盘同步（坚果云 WebDAV）</h4>
-          <div class="set-desc">通过坚果云 WebDAV 将 <b>云笔记 / SQL 库 / 连接信息 / 日历待办 / 版本记录 / 工作记录</b> 备份到云端（坚果云 → 账户信息 → 安全选项 → 第三方应用管理 → 添加应用，获取「应用密码」，不是登录密码）。恢复采用「合并」策略：按记录更新时间取较新的一份，本地独有数据不会删除，冲突保留本地并列出；日历待办 / 版本记录 / 工作记录按整份数据更新时间取较新的一份。恢复前自动把当前本地数据备份到数据目录下的 <code>backups</code>。</div>
+          <div class="set-desc">通过坚果云 WebDAV 将 <b>云笔记 / SQL 库 / 连接信息 / 日历待办 / 版本记录 / 工作记录</b> 备份到云端（坚果云 → 账户信息 → 安全选项 → 第三方应用管理 → 添加应用，获取「应用密码」，不是登录密码）。恢复采用「合并」策略：按记录更新时间取较新的一份，本地独有数据不会删除，冲突保留本地并列出；日历待办 / 版本记录 / 工作记录按整份数据更新时间取较新的一份。恢复前自动把当前本地数据备份到数据目录下的 <code>backups</code>。<br/><b>自动同步</b>开启后：本地数据修改约 8 秒后自动上传；应用启动时以及每个同步间隔会自动检查云端，如云端有新改动会先按合并规则合并，再上传本地与云端不一致的文件（自动合并前也会备份到 <code>backups/auto-merge-日期</code>，只保留最近 7 份）。</div>
           <div class="sync-form">
             <div class="sync-row"><label>WebDAV 地址</label><input class="input" v-model.trim="sync.url" placeholder="https://dav.jianguoyun.com/dav/" /></div>
             <div class="sync-row"><label>账号</label><input class="input" v-model.trim="sync.username" placeholder="坚果云登录邮箱" /></div>
             <div class="sync-row"><label>应用密码</label><input class="input" type="password" v-model="sync.password" autocomplete="new-password" :placeholder="sync.hasPassword ? '已保存（留空表示不修改）' : '坚果云第三方应用密码'" /></div>
             <div class="sync-row"><label>远程目录</label><input class="input" v-model.trim="sync.remoteDir" placeholder="OpsTool" /></div>
+            <div class="sync-row">
+              <label>自动同步</label>
+              <div class="sync-auto-row">
+                <button type="button" class="toggle" :class="{ on: sync.autoSync }" :disabled="!!syncBusy" @click="toggleAutoSync">{{ sync.autoSync ? '已开启' : '已关闭' }}</button>
+                <span class="hint">本地修改后自动上传；启动及定时间隔自动合并云端更新</span>
+              </div>
+            </div>
+            <div class="sync-row">
+              <label>同步间隔</label>
+              <div style="width: 130px"><DropSelect :model-value="String(sync.autoSyncIntervalMin || 5)" :options="AUTO_INTERVAL_OPTIONS" :disabled="!sync.autoSync || !!syncBusy" @update:model-value="setAutoInterval" /></div>
+            </div>
           </div>
           <div class="sync-actions">
             <button class="btn btn-sm" :disabled="!!syncBusy" @click="saveSync()">保存配置</button>
@@ -410,6 +487,7 @@ function reportRows(report) {
           </div>
           <div class="set-row"><span class="sk">上次同步到云盘</span><span class="sv mono">{{ sync.lastSyncAt ? fmtTime(sync.lastSyncAt) : '从未同步' }}</span></div>
           <div class="set-row"><span class="sk">上次从云盘恢复</span><span class="sv mono">{{ sync.lastRestoreAt ? fmtTime(sync.lastRestoreAt) : '从未恢复' }}</span></div>
+          <div class="set-row"><span class="sk">自动同步状态</span><span class="sv" :style="sync.autoSync && sync.autoLastStatus === 'error' ? 'color:#b91c1c' : ''">{{ autoStatusText }}</span></div>
 
           <div v-if="syncResult" class="sync-result" :class="{ fail: syncResult.type === 'error' }">
             <template v-if="syncResult.type === 'push'">
