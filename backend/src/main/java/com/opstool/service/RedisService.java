@@ -36,6 +36,7 @@ public class RedisService {
 
     private final ConnectionStore store;
     private final SshService sshService;
+    private final java.util.concurrent.ConcurrentHashMap<String, Boolean> clusterModeCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     public RedisService(ConnectionStore store, SshService sshService) {
         this.store = store;
@@ -44,6 +45,22 @@ public class RedisService {
 
     private static final ProtocolCommand JSON_GET = () -> SafeEncoder.encode("JSON.GET");
     private static final ProtocolCommand JSON_SET = () -> SafeEncoder.encode("JSON.SET");
+
+    private static String redisErr(Throwable e) {
+        String msg = Errs.message(e);
+        String hint = Errs.networkHint(e);
+        if (hint != null) {
+            return hint + (msg == null || msg.isBlank() ? "" : "（" + msg + "）");
+        }
+        String low = msg == null ? "" : msg.toLowerCase();
+        if (low.contains("wrongpass") || low.contains("invalid password") || low.contains("invalid username") || low.contains("noauth")) {
+            return "Redis 认证失败，请检查密码或用户名" + (msg == null || msg.isBlank() ? "" : "（" + msg + "）");
+        }
+        if (low.contains("clusterdown")) {
+            return "Redis 集群状态异常，请稍后重试（" + msg + "）";
+        }
+        return msg;
+    }
 
     private static String normalizeType(String t) {
         if (t == null) {
@@ -123,8 +140,63 @@ public class RedisService {
         return out;
     }
 
-    private static boolean isCluster(ConnectionConfig c) {
-        return seedsOf(c).size() > 1;
+    private boolean isCluster(ConnectionConfig c) {
+        List<HostAndPort> seeds = seedsOf(c);
+        if (seeds.size() > 1) {
+            return true;
+        }
+        HostAndPort seed = seeds.get(0);
+        String key = (c.id == null ? "" : c.id) + "|" + seed.getHost() + ":" + seed.getPort() + "|" + c.host + "|" + c.port + "|" + c.database + "|" + c.updatedAt;
+        Boolean cached = clusterModeCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        Boolean probed = probeClusterMode(c, seed);
+        if (probed != null) {
+            clusterModeCache.put(key, probed);
+            return probed;
+        }
+        return false;
+    }
+
+    /** Probe a single seed: Huawei DCS / cloud cluster endpoints often publish one hostname (or one IP:port) that is actually a cluster node. */
+    private Boolean probeClusterMode(ConnectionConfig c, HostAndPort seed) {
+        try (Jedis j = new Jedis(seed, baseConfig(c).database(0).build())) {
+            String info = "";
+            try {
+                info = j.info("server");
+            } catch (Exception ignore) {
+                // fall through to CLUSTER INFO
+            }
+            if (info != null) {
+                String low = info.toLowerCase();
+                if (low.contains("redis_mode:cluster")) {
+                    return true;
+                }
+                if (low.contains("redis_mode:standalone")) {
+                    return false;
+                }
+            }
+            try {
+                String cinfo = j.info("cluster");
+                if (cinfo != null && cinfo.contains("cluster_enabled:1")) {
+                    return true;
+                }
+            } catch (Exception ignore) {
+                // try raw CLUSTER INFO below
+            }
+            try {
+                String raw = rawToString(j.sendCommand(CMD_CLUSTER, "INFO"));
+                if (raw != null && raw.contains("cluster_enabled:1")) {
+                    return true;
+                }
+            } catch (Exception ignore) {
+                // fall through
+            }
+            return false;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private DefaultJedisClientConfig.Builder baseConfig(ConnectionConfig c) {
@@ -147,9 +219,9 @@ public class RedisService {
 
     private UnifiedJedis open(ConnectionConfig c, Integer dbOverride) throws Exception {
         List<HostAndPort> seeds = seedsOf(c);
-        if (seeds.size() > 1) {
-            // Redis Cluster: multiple seed nodes in host, e.g. "10.0.0.1:6379,10.0.0.2:6379,10.0.0.3:6379"
-            return new JedisCluster(new HashSet<>(seeds), baseConfig(c).build(), 3);
+        if (isCluster(c)) {
+            // Redis Cluster: multiple seeds, or a single cloud cluster endpoint / hostname that resolves to cluster nodes
+            return new JedisCluster(new HashSet<>(seeds), baseConfig(c).database(0).build(), 3);
         }
         int db = 0;
         if (dbOverride != null && dbOverride >= 0) {
@@ -172,7 +244,26 @@ public class RedisService {
     private List<HostAndPort> clusterMasters(ConnectionConfig c, UnifiedJedis j) {
         List<HostAndPort> out = new ArrayList<>();
         try {
-            String txt = rawToString(j.sendCommand(CMD_CLUSTER, "NODES"));
+            String txt = null;
+            if (j != null) {
+                try {
+                    txt = rawToString(j.sendCommand(CMD_CLUSTER, "NODES"));
+                } catch (Exception ignore) {
+                    txt = null;
+                }
+            }
+            if (txt == null || txt.isBlank()) {
+                for (HostAndPort seed : seedsOf(c)) {
+                    try (Jedis sj = new Jedis(seed, baseConfig(c).database(0).build())) {
+                        txt = rawToString(sj.sendCommand(CMD_CLUSTER, "NODES"));
+                        if (txt != null && !txt.isBlank()) {
+                            break;
+                        }
+                    } catch (Exception ignore) {
+                        // try next seed
+                    }
+                }
+            }
             if (txt != null) {
                 for (String line : txt.split("\\r?\\n")) {
                     String[] p = line.trim().split("\\s+");
@@ -233,7 +324,7 @@ public class RedisService {
         } catch (ApiException e) {
             throw e;
         } catch (Exception e) {
-            throw new ApiException("Redis 连接失败: " + Errs.message(e));
+            throw new ApiException("Redis 连接失败: " + redisErr(e));
         }
     }
 
@@ -330,7 +421,7 @@ public class RedisService {
         } catch (ApiException e) {
             throw e;
         } catch (Exception e) {
-            throw new ApiException("获取 Redis 信息失败: " + Errs.message(e));
+            throw new ApiException("获取 Redis 信息失败: " + redisErr(e));
         }
     }
 
@@ -403,7 +494,7 @@ public class RedisService {
         } catch (ApiException e) {
             throw e;
         } catch (Exception e) {
-            throw new ApiException("SCAN 失败: " + Errs.message(e));
+            throw new ApiException("SCAN 失败: " + redisErr(e));
         }
     }
 
@@ -417,7 +508,7 @@ public class RedisService {
         } catch (ApiException e) {
             throw e;
         } catch (Exception e) {
-            throw new ApiException("连接 Redis 集群失败: " + Errs.message(e), Errs.message(e));
+            throw new ApiException("连接 Redis 集群失败: " + redisErr(e), redisErr(e));
         }
         int nodeIdx = 0;
         String nodeCur = "0";
@@ -476,7 +567,7 @@ public class RedisService {
                 }
             } catch (Exception e) {
                 // skip a broken master but still return keys gathered from others
-                lastErr = Errs.message(e);
+                lastErr = redisErr(e);
                 nodeIdx++;
                 nodeCur = "0";
             }
@@ -593,7 +684,7 @@ public class RedisService {
         } catch (ApiException e) {
             throw e;
         } catch (Exception e) {
-            throw new ApiException(Errs.message(e));
+            throw new ApiException(redisErr(e));
         }
     }
 
@@ -608,7 +699,7 @@ public class RedisService {
         } catch (ApiException e) {
             throw e;
         } catch (Exception e) {
-            throw new ApiException("保存失败: " + Errs.message(e));
+            throw new ApiException("保存失败: " + redisErr(e));
         }
     }
 
@@ -623,7 +714,7 @@ public class RedisService {
         } catch (ApiException e) {
             throw e;
         } catch (Exception e) {
-            throw new ApiException("删除失败: " + Errs.message(e));
+            throw new ApiException("删除失败: " + redisErr(e));
         }
     }
 
@@ -648,7 +739,7 @@ public class RedisService {
         } catch (ApiException e) {
             throw e;
         } catch (Exception e) {
-            throw new ApiException("重命名 Key 失败: " + Errs.message(e));
+            throw new ApiException("重命名 Key 失败: " + redisErr(e));
         }
     }
 
@@ -677,7 +768,7 @@ public class RedisService {
         } catch (ApiException e) {
             throw e;
         } catch (Exception e) {
-            throw new ApiException("设置 TTL 失败: " + Errs.message(e));
+            throw new ApiException("设置 TTL 失败: " + redisErr(e));
         }
     }
 
@@ -734,7 +825,7 @@ public class RedisService {
         } catch (ApiException e) {
             throw e;
         } catch (Exception e) {
-            throw new ApiException("新建 Key 失败: " + Errs.message(e));
+            throw new ApiException("新建 Key 失败: " + redisErr(e));
         }
     }
 
@@ -760,7 +851,7 @@ public class RedisService {
         } catch (ApiException e) {
             throw e;
         } catch (Exception e) {
-            throw new ApiException("保存 Hash 失败: " + Errs.message(e));
+            throw new ApiException("保存 Hash 失败: " + redisErr(e));
         }
     }
 
@@ -790,7 +881,7 @@ public class RedisService {
         } catch (ApiException e) {
             throw e;
         } catch (Exception e) {
-            throw new ApiException("修改 List 失败: " + Errs.message(e));
+            throw new ApiException("修改 List 失败: " + redisErr(e));
         }
     }
 
@@ -814,7 +905,7 @@ public class RedisService {
         } catch (ApiException e) {
             throw e;
         } catch (Exception e) {
-            throw new ApiException("保存 Set 失败: " + Errs.message(e));
+            throw new ApiException("保存 Set 失败: " + redisErr(e));
         }
     }
 
@@ -839,7 +930,7 @@ public class RedisService {
         } catch (ApiException e) {
             throw e;
         } catch (Exception e) {
-            throw new ApiException("保存 JSON 失败: " + Errs.message(e));
+            throw new ApiException("保存 JSON 失败: " + redisErr(e));
         }
     }
 
@@ -865,7 +956,7 @@ public class RedisService {
         } catch (ApiException e) {
             throw e;
         } catch (Exception e) {
-            throw new ApiException("新增 Stream 记录失败: " + Errs.message(e));
+            throw new ApiException("新增 Stream 记录失败: " + redisErr(e));
         }
     }
 
@@ -890,7 +981,7 @@ public class RedisService {
         } catch (ApiException e) {
             throw e;
         } catch (Exception e) {
-            throw new ApiException("删除 Stream 记录失败: " + Errs.message(e));
+            throw new ApiException("删除 Stream 记录失败: " + redisErr(e));
         }
     }
 
@@ -922,7 +1013,7 @@ public class RedisService {
         } catch (ApiException e) {
             throw e;
         } catch (Exception e) {
-            throw new ApiException("保存 ZSet 失败: " + Errs.message(e));
+            throw new ApiException("保存 ZSet 失败: " + redisErr(e));
         }
     }
 
@@ -1152,7 +1243,7 @@ public class RedisService {
             } catch (Exception e) {
                 Map<String, Object> f = new LinkedHashMap<>();
                 f.put("key", key);
-                f.put("error", Errs.message(e));
+                f.put("error", redisErr(e));
                 failed.add(f);
             }
         }
@@ -1192,7 +1283,7 @@ public class RedisService {
             out.put("elapsedMs", System.currentTimeMillis() - start);
             return out;
         } catch (Exception e) {
-            String raw = Errs.message(e);
+            String raw = redisErr(e);
             String hint = Errs.networkHint(e);
             out.put("ok", false);
             out.put("error", hint != null ? hint + "（" + raw + "）" : raw);

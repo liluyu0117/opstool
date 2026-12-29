@@ -27,12 +27,62 @@ public class SshService {
         this.store = store;
     }
 
+    /**
+     * Normalizes a host field that may include the port (e.g. "host:6379", "host1:6379,host2:6379"
+     * or "[::1]:6379"). Returns {host, port}.
+     */
+    public static String[] splitHostPort(String rawHost, int fallbackPort) {
+        String host = rawHost == null ? "" : rawHost.trim();
+        int port = fallbackPort;
+        // Multiple seeds are handled by callers; for a tunnel target use the first seed.
+        int sep = host.indexOf(',');
+        if (sep > 0) {
+            host = host.substring(0, sep).trim();
+        }
+        if (host.startsWith("[")) {
+            int rb = host.indexOf(']');
+            if (rb > 0) {
+                String rest = host.substring(rb + 1).trim();
+                String h = host.substring(1, rb).trim();
+                if (rest.startsWith(":")) {
+                    try {
+                        port = Integer.parseInt(rest.substring(1).trim());
+                    } catch (Exception ignore) {
+                        // keep fallback port
+                    }
+                }
+                host = h;
+            }
+        } else {
+            int i = host.lastIndexOf(':');
+            if (i > 0 && host.indexOf(':') == i) {
+                String tail = host.substring(i + 1).trim();
+                if (tail.matches("\\d+")) {
+                    try {
+                        port = Integer.parseInt(tail);
+                        host = host.substring(0, i).trim();
+                    } catch (Exception ignore) {
+                        // keep original host/port
+                    }
+                }
+            }
+        }
+        return new String[]{host, String.valueOf(port)};
+    }
+
     public Session openSession(ConnectionConfig c) throws Exception {
         if (!"SSH".equals(c.type)) {
             throw new ApiException("不是 SSH 连接");
         }
+        String[] hp = splitHostPort(c.host, c.port);
+        int sshPort;
+        try {
+            sshPort = Integer.parseInt(hp[1]);
+        } catch (Exception e) {
+            sshPort = c.port;
+        }
         JSch jsch = new JSch();
-        Session session = jsch.getSession(c.username == null ? "" : c.username, c.host, c.port);
+        Session session = jsch.getSession(c.username == null ? "" : c.username, hp[0], sshPort);
         String pwd = store.password(c);
         if (pwd != null && !pwd.isEmpty()) {
             session.setPassword(pwd);
@@ -49,9 +99,17 @@ public class SshService {
      * @return {host, port}
      */
     public Object[] endpoint(ConnectionConfig target) throws Exception {
+        String[] hp = splitHostPort(target.host, target.port);
+        String targetHost = hp[0];
+        int targetPort;
+        try {
+            targetPort = Integer.parseInt(hp[1]);
+        } catch (Exception e) {
+            targetPort = target.port;
+        }
         String tunnelId = target.sshTunnelId;
         if (tunnelId == null || tunnelId.isEmpty()) {
-            return new Object[]{target.host, target.port};
+            return new Object[]{targetHost, targetPort};
         }
         ConnectionConfig jump = store.get(tunnelId);
         if (jump == null) {
@@ -74,7 +132,7 @@ public class SshService {
                 try (ServerSocket ss = new ServerSocket(0)) {
                     freePort = ss.getLocalPort();
                 }
-                int bound = session.setPortForwardingL(freePort, target.host, target.port);
+                int bound = session.setPortForwardingL(freePort, targetHost, targetPort);
                 Tunnel t = new Tunnel(target.id, jump.id, session, bound);
                 tunnels.put(target.id, t);
                 return new Object[]{"127.0.0.1", bound};
@@ -82,7 +140,7 @@ public class SshService {
                 if (session != null) {
                     session.disconnect();
                 }
-                throw new ApiException("SSH 隧道建立失败 (" + jump.name + " -> " + target.host + ":" + target.port + "): " + Errs.message(e));
+                throw new ApiException("SSH 隧道建立失败 (" + jump.name + " -> " + targetHost + ":" + targetPort + "): " + Errs.message(e));
             }
         }
     }
