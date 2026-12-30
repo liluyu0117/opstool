@@ -44,7 +44,10 @@ jobs:
           - os: windows-latest
             platform: win
             arch: x64
-            artifact_glob: desktop/release/OpsTool-Setup-*-win-*.exe
+            artifact_glob: |
+              desktop/release/OpsTool-Setup-*-win-*.exe
+              desktop/release/OpsTool-Setup-*-win-*.exe.blockmap
+              desktop/release/latest.yml
           - os: macos-15-intel
             platform: mac
             arch: x64

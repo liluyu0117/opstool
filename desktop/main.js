@@ -21,6 +21,19 @@ try {
   autoUpdater = null
 }
 let updateStatus = { state: 'idle', message: '尚未检查更新', version: '', percent: 0 }
+function friendlyUpdateError(err) {
+  const raw = String((err && err.message) || err || '')
+  if (/latest(-mac)?\.ya?ml/i.test(raw) && /404|Cannot find/i.test(raw)) {
+    return '未找到当前版本的更新清单文件（latest.yml），该版本发布时可能未上传自动更新元数据，请前往 GitHub Releases 手动下载最新安装包或稍后重试'
+  }
+  if (/HttpError:\s*404|status code 404/i.test(raw)) {
+    return '未找到更新资源（404），请确认最新版本已完整发布，或前往 GitHub Releases 手动下载安装包'
+  }
+  if (/ENOTFOUND|ETIMEDOUT|ECONN|EAI_AGAIN|network|socket hang up/i.test(raw)) {
+    return '网络连接失败，无法检查更新，请检查网络或代理后重试'
+  }
+  return raw.length > 240 ? raw.slice(0, 240) + '…' : raw
+}
 function sendUpdateStatus(patch) {
   updateStatus = { ...updateStatus, ...patch }
   try {
@@ -37,7 +50,7 @@ if (autoUpdater) {
   autoUpdater.on('update-not-available', () => sendUpdateStatus({ state: 'none', message: '当前已是最新版本' }))
   autoUpdater.on('download-progress', (p) => sendUpdateStatus({ state: 'downloading', message: '正在下载更新…', percent: Math.round((p && p.percent) || 0) }))
   autoUpdater.on('update-downloaded', (info) => sendUpdateStatus({ state: 'downloaded', message: '更新已下载，重启后安装 v' + (info && info.version), version: (info && info.version) || '', percent: 100 }))
-  autoUpdater.on('error', (err) => sendUpdateStatus({ state: 'error', message: String((err && err.message) || err) }))
+  autoUpdater.on('error', (err) => sendUpdateStatus({ state: 'error', message: friendlyUpdateError(err) }))
 }
 
 function resourcesDir() {
@@ -279,8 +292,9 @@ ipcMain.handle('opstool:update-check', async () => {
     await autoUpdater.checkForUpdates()
     return { ok: true, status: updateStatus }
   } catch (e) {
-    sendUpdateStatus({ state: 'error', message: String((e && e.message) || e) })
-    return { ok: false, message: String((e && e.message) || e), status: updateStatus }
+    const msg = friendlyUpdateError(e)
+    sendUpdateStatus({ state: 'error', message: msg })
+    return { ok: false, message: msg, status: updateStatus }
   }
 })
 ipcMain.handle('opstool:update-download', async () => {
@@ -289,8 +303,9 @@ ipcMain.handle('opstool:update-download', async () => {
     await autoUpdater.downloadUpdate()
     return { ok: true }
   } catch (e) {
-    sendUpdateStatus({ state: 'error', message: String((e && e.message) || e) })
-    return { ok: false, message: String((e && e.message) || e) }
+    const msg = friendlyUpdateError(e)
+    sendUpdateStatus({ state: 'error', message: msg })
+    return { ok: false, message: msg }
   }
 })
 ipcMain.handle('opstool:update-install', async () => {
