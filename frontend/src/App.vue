@@ -1,5 +1,5 @@
 <script setup>
-import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, nextTick, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, reactive, ref, nextTick, watch } from 'vue'
 import { store, go, closeModal, closeCtx, handleCtxItem, loadConnections, openModal, ctxMenuHeight, openCtx } from './store.js'
 import { ui, toast, answerAsk } from './ui.js'
 import { applyTheme, settings, updateSettings } from './settings.js'
@@ -20,7 +20,9 @@ import DockerModal from './components/DockerModal.vue'
 import NoteModal from './components/NoteModal.vue'
 
 const views = { home: HomeView, dev: DevView, ops: OpsView, test: TestView, tools: ToolsView, calendar: CalendarView, settings: SettingsView }
-const currentView = computed(() => views[store.page] || HomeView)
+// Keep visited top-level pages mounted (hidden with v-show) so switching tabs never loses page state.
+const visited = reactive({ [store.page]: true })
+watch(() => store.page, (p) => { if (p) visited[p] = true })
 const navs = [
   { key: 'home', label: '首页' },
   { key: 'dev', label: '开发' },
@@ -156,11 +158,10 @@ onBeforeUnmount(() => {
     </header>
 
     <main>
-      <!-- 开发页保持挂载：切换顶部 tab 时保留打开的连接、工作台页签、库表树展开与查询结果等状态 -->
-      <KeepAlive>
-        <DevView v-if="store.page === 'dev'" />
-      </KeepAlive>
-      <component v-if="store.page !== 'dev'" :is="currentView" :key="store.page" />
+      <!-- 所有已访问的顶部页面保持挂载：切换 tab 时保留各自页面的打开状态、筛选、编辑内容、弹窗与工作台信息 -->
+      <template v-for="n in navs" :key="n.key">
+        <component :is="views[n.key]" v-if="visited[n.key]" v-show="store.page === n.key" />
+      </template>
     </main>
 
     <NewConnWizard v-if="store.modal?.type === 'conn-wizard'" />

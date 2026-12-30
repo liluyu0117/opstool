@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { api } from '../api.js'
+import { store } from '../store.js'
 import { toast, copyText, fmtSize, askConfirm } from '../ui.js'
 import ApiRequestPanel from '../components/ApiRequestPanel.vue'
 import TestRunner from '../components/TestRunner.vue'
@@ -380,7 +381,7 @@ onMounted(async () => {
   await loadStatus()
   await loadRequests()
   timer = setInterval(() => {
-    if (activeTab.value !== 'capture') return
+    if (store.page !== 'test' || activeTab.value !== 'capture') return
     loadStatus(true)
     loadRequests(true)
   }, 900)
