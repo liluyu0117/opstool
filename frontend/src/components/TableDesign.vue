@@ -4,6 +4,7 @@ import { api } from '../api.js'
 import { toast, copyText } from '../ui.js'
 import Icon from './Icon.vue'
 import DropSelect from './DropSelect.vue'
+import { highlightSql } from '../sqlHighlight.js'
 
 const props = defineProps({
   connId: { type: String, required: true },
@@ -1076,7 +1077,7 @@ onBeforeUnmount(() => {
           </div>
           <div v-if="sqlError" class="err-box">{{ sqlError }}</div>
           <div v-else-if="sqlLoading" class="result-empty">生成中…</div>
-          <pre v-else class="td-sql-pre">{{ sqlPreview || '-- 没有需要执行的变更' }}</pre>
+          <pre v-else class="td-sql-pre sql-code-hl"><code v-html="highlightSql(sqlPreview || '-- 没有需要执行的变更')"></code></pre>
         </div>
       </template>
     </div>

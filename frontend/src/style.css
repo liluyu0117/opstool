@@ -2232,3 +2232,21 @@ html[data-theme="dark"] .opt-item.selected{color:#4ade80;background:rgba(34,197,
 /* ---------- Docker 容器日志 / 运维服务器搜索 ---------- */
 .docker-logs-pre{flex:1;min-height:260px;max-height:56vh;overflow:auto;margin:0;padding:10px 12px;border:1px solid var(--border-soft);border-radius:8px;background:#0b1018;color:#dbe6f5;font-family:var(--mono);font-size:11.5px;line-height:1.55;white-space:pre-wrap;word-break:break-word}
 .ops-srv-search{max-width:360px;padding:0 0 2px}
+/* ---------- SQL / DDL 代码彩色渲染 ---------- */
+.sql-code-hl{display:block;color:#1f2937;tab-size:2}
+.sql-code-hl code{font-family:inherit;font-size:inherit;line-height:inherit;color:inherit;white-space:inherit}
+.ddl.sql-code-hl{background:#f8fafc;border:1px solid var(--border-soft);border-radius:10px;padding:12px 14px;color:#1f2937}
+.td-sql-pre.sql-code-hl{white-space:pre-wrap}
+.tok-ident{color:#7c3aed}
+.tok-type{color:#0e7490;font-weight:600}
+.tok-fn{color:#c026d3}
+.tok-op{color:#64748b}
+html[data-theme="dark"] .ddl.sql-code-hl{background:#0f1520;border-color:var(--border-soft);color:#dbe6f5}
+html[data-theme="dark"] .tok-kw{color:#7aa2ff}
+html[data-theme="dark"] .tok-str{color:#7ee787}
+html[data-theme="dark"] .tok-num{color:#fbbf24}
+html[data-theme="dark"] .tok-comment{color:#6b7785}
+html[data-theme="dark"] .tok-ident{color:#c4b5fd}
+html[data-theme="dark"] .tok-type{color:#67e8f9}
+html[data-theme="dark"] .tok-fn{color:#f0abfc}
+html[data-theme="dark"] .tok-op{color:#94a3b8}

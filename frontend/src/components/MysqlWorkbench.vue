@@ -11,6 +11,7 @@ import OptionPicker from './OptionPicker.vue'
 import PanelResizer from './PanelResizer.vue'
 import { usePanelWidth } from '../resize.js'
 import { sqlLib, loadSqlLib, createScript, findScript, saveScript } from '../sqlLib.js'
+import { highlightSql } from '../sqlHighlight.js'
 import { downloadText as downloadTextFile, downloadBlob, buildCsv, buildTsv, buildJson, buildInsertSql as buildExportInsertSql, buildXlsx, guessTableName, safeFileName, fileStamp } from '../exporters.js'
 
 const props = defineProps({ conn: Object })
@@ -370,23 +371,6 @@ function acceptAc(i) {
 
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]))
-}
-
-function highlightSql(sql) {
-  const re = /(--[^\n]*)|('(?:[^'\\]|\\.)*')|(\b\d+(?:\.\d+)?\b)|(\b(?:SELECT|FROM|WHERE|GROUP\s+BY|ORDER\s+BY|LIMIT|LEFT\s+JOIN|INNER\s+JOIN|JOIN|ON|AND|OR|AS|DESC|ASC|INSERT|INTO|VALUES|UPDATE|SET|DELETE|CREATE|TABLE|PRIMARY|KEY|NOT|NULL|COUNT|SUM|DATE_FORMAT|BY|SHOW|DATABASES|TABLES|DESCRIBE|EXPLAIN)\b)/gi
-  let out = ''
-  let last = 0
-  let m
-  while ((m = re.exec(sql)) !== null) {
-    out += esc(sql.slice(last, m.index))
-    if (m[1]) out += `<span class="tok-comment">${esc(m[1])}</span>`
-    else if (m[2]) out += `<span class="tok-str">${esc(m[2])}</span>`
-    else if (m[3]) out += `<span class="tok-num">${esc(m[3])}</span>`
-    else if (m[4]) out += `<span class="tok-kw">${esc(m[4])}</span>`
-    last = m.index + m[0].length
-  }
-  out += esc(sql.slice(last))
-  return out
 }
 
 const highlighted = computed(() => {
@@ -4006,7 +3990,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <div v-else class="grid-scroll" style="padding: 12px">
-            <pre class="ddl">{{ activeTable.meta?.ddl || '加载中…' }}</pre>
+            <pre class="ddl sql-code-hl"><code v-html="highlightSql(activeTable.meta?.ddl || '加载中…')"></code></pre>
             <div style="display: flex; gap: 8px; margin-top: 10px">
               <button class="btn btn-sm icon-only" title="复制 DDL" @click="copyText(activeTable.meta?.ddl || '', 'DDL')"><Icon name="copy" /></button>
               <button class="btn btn-sm icon-only" title="用设计器编辑结构" @click="openDesigner(activeTable.db, activeTable.table)"><Icon name="design" /></button>
