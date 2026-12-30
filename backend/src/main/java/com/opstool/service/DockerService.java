@@ -8,6 +8,7 @@ import com.opstool.util.ApiException;
 import com.opstool.util.Errs;
 import org.springframework.stereotype.Service;
 
+import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -16,6 +17,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -198,6 +200,58 @@ public class DockerService {
             }
         }
         return out;
+    }
+
+    public Map<String, Object> containerLogs(DockerConnectionConfig c, String containerId, int tail) {
+        validateId(containerId);
+        int n = Math.max(1, Math.min(2000, tail <= 0 ? 300 : tail));
+        try {
+            URI uri = URI.create(base(c) + "/containers/" + containerId + "/logs?stdout=1&stderr=1&timestamps=0&tail=" + n);
+            HttpRequest req = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(20)).GET().build();
+            HttpResponse<byte[]> resp = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
+            int code = resp.statusCode();
+            if (code >= 400) {
+                String body = resp.body() == null ? "" : new String(resp.body(), StandardCharsets.UTF_8);
+                if (body.length() > 200) {
+                    body = body.substring(0, 200);
+                }
+                throw new ApiException("Docker API 错误 (" + code + "): " + body);
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", true);
+            out.put("containerId", containerId);
+            out.put("logs", demuxDockerLogs(resp.body()));
+            return out;
+        } catch (ApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ApiException("读取容器日志失败: " + Errs.message(e));
+        }
+    }
+
+    /** Docker logs endpoint returns an 8-byte multiplexed frame header per chunk; strip it when present. */
+    private static String demuxDockerLogs(byte[] data) {
+        if (data == null || data.length == 0) {
+            return "";
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        int i = 0;
+        boolean framed = true;
+        while (i + 8 <= data.length) {
+            int stream = data[i] & 0xff;
+            int size = ((data[i + 4] & 0xff) << 24) | ((data[i + 5] & 0xff) << 16)
+                    | ((data[i + 6] & 0xff) << 8) | (data[i + 7] & 0xff);
+            if (stream > 2 || size < 0 || i + 8 + size > data.length) {
+                framed = false;
+                break;
+            }
+            out.write(data, i + 8, size);
+            i += 8 + size;
+        }
+        if (!framed || i != data.length) {
+            return new String(data, StandardCharsets.UTF_8);
+        }
+        return new String(out.toByteArray(), StandardCharsets.UTF_8);
     }
 
     public void containerAction(DockerConnectionConfig c, String containerId, String action) {

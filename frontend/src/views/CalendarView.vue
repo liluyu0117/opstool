@@ -3,7 +3,7 @@ import { onMounted, onBeforeUnmount, watch } from 'vue'
 import { api } from '../api.js'
 import { toast as toastApp, askConfirm } from '../ui.js'
 import { settings, resolveTheme } from '../settings.js'
-import { openCtx } from '../store.js'
+import { openCtx, store } from '../store.js'
 import Vditor from 'vditor'
 import 'vditor/dist/index.css'
 import '../calendar.css'
@@ -118,7 +118,31 @@ function initCalendarPage() {
     docListeners.push([type, fn, opts])
   }
   let persistTimer = null
+  const CAL_UI_KEY = 'ops_cal_ui_v1'
+  function readCalUi() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(CAL_UI_KEY) || 'null')
+      return raw && typeof raw === 'object' ? raw : null
+    } catch (e) { return null }
+  }
+  function saveCalUi() {
+    try {
+      localStorage.setItem(CAL_UI_KEY, JSON.stringify({
+        view: state.view,
+        page: state.page,
+        selected: state.selected,
+        filter: state.filter,
+        search: state.search,
+        activeCats: Array.from(state.activeCats || []),
+        versionId: state.versionId,
+        reqView: state.reqView,
+        reqPrioFilter: state.reqPrioFilter,
+        reqSearch: state.reqSearch
+      }))
+    } catch (e) { /* ignore */ }
+  }
   function saveNow() {
+    saveCalUi()
     try {
       api.put('/api/plan', { todos: state.todos, versions: state.versions, backlog: state.backlog, worklogs: state.worklogs }).catch((e) => {
         toastApp('保存失败：' + ((e && e.message) || e), 'error', 4000)
@@ -1575,6 +1599,63 @@ function initCalendarPage() {
     openCtx(ev, items)
   }
 
+  function handlePending() {
+    const p = store.calendarPending
+    if (!p) return
+    store.calendarPending = null
+    const goDate = (ds) => {
+      if (ds && /^\d{4}-\d{2}-\d{2}$/.test(ds)) {
+        state.selected = ds
+        const d = parseYmd(ds)
+        state.cursor = new Date(d.getFullYear(), d.getMonth(), 1)
+      }
+    }
+    if (p.action === 'new-todo') {
+      state.page = 'todo'
+      goDate(p.date)
+      render()
+      openModal(null, p.date || state.selected)
+      return
+    }
+    if (p.action === 'new-work') {
+      state.page = 'todo'
+      state.dpTab = 'work'
+      goDate(p.date)
+      render()
+      openWorkModal(null, p.date || state.selected)
+      return
+    }
+    if (p.action === 'new-version') {
+      state.page = 'vr'
+      goDate(p.date)
+      render()
+      openVersionModal(null, p.date || state.selected)
+      return
+    }
+    if (p.reqId) {
+      state.page = 'vr'
+      if (p.versionId) state.versionId = p.versionId
+      state.reqSearch = p.reqTitle || ''
+      state.reqPrioFilter = 'all'
+      state.reqView = 'board'
+      render()
+      return
+    }
+    if (p.versionId) {
+      state.page = 'vr'
+      state.versionId = p.versionId
+      state.reqSearch = ''
+      state.reqPrioFilter = 'all'
+      render()
+      return
+    }
+    if (p.date) {
+      state.page = 'todo'
+      goDate(p.date)
+      render()
+    }
+  }
+
   function bindGlobal() {
     onDoc('click', (e) => {
       const wDel = e.target.closest('[data-work-del]')
@@ -1717,33 +1798,90 @@ function initCalendarPage() {
       render()
     })
     onDoc('keydown', (e) => {
-      if (e.key === 'Escape') closeModal()
+      if (e.key === 'Escape') { closeModal(); return }
+      if (store.page !== 'calendar' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
+      const tgt = e.target
+      const tag = tgt && tgt.tagName ? tgt.tagName.toLowerCase() : ''
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || (tgt && tgt.isContentEditable)) return
+      if (document.querySelector('.cal-page .modal-mask')) return
+      const k = String(e.key || '').toLowerCase()
+      if (k === 'n') {
+        e.preventDefault()
+        state.page = 'todo'
+        render()
+        openModal(null, state.selected)
+      } else if (k === 'w') {
+        e.preventDefault()
+        state.page = 'todo'
+        state.dpTab = 'work'
+        render()
+        openWorkModal(null, state.selected)
+      } else if (k === 'v') {
+        e.preventDefault()
+        state.page = 'vr'
+        render()
+        openVersionModal(null, state.selected)
+      } else if (k === 't') {
+        e.preventDefault()
+        state.selected = state.today
+        const d = parseYmd(state.today)
+        state.cursor = new Date(d.getFullYear(), d.getMonth(), 1)
+        render()
+        toast('已回到今天')
+      }
     })
   }
 
   bindGlobal()
   ;(async () => {
+    const savedUi = readCalUi()
     try {
       const res = await api.get('/api/plan')
       if (res && Array.isArray(res.todos)) state.todos = res.todos
       if (res && Array.isArray(res.versions)) state.versions = res.versions
       if (res && Array.isArray(res.backlog)) state.backlog = res.backlog
       if (res && Array.isArray(res.worklogs)) state.worklogs = res.worklogs
+      if (savedUi) {
+        if (['month', 'week', 'day'].includes(savedUi.view)) state.view = savedUi.view
+        if (savedUi.selected && /^\d{4}-\d{2}-\d{2}$/.test(savedUi.selected)) {
+          state.selected = savedUi.selected
+          const sd = parseYmd(state.selected)
+          state.cursor = new Date(sd.getFullYear(), sd.getMonth(), 1)
+        }
+        if (savedUi.page === 'vr' || savedUi.page === 'todo') state.page = savedUi.page
+        if (['all', 'today', 'week', 'important', 'done'].includes(savedUi.filter)) state.filter = savedUi.filter
+        if (typeof savedUi.search === 'string') state.search = savedUi.search
+        if (Array.isArray(savedUi.activeCats) && savedUi.activeCats.length) {
+          const cats = savedUi.activeCats.filter((k) => CATS.some((c) => c.key === k))
+          if (cats.length) state.activeCats = new Set(cats)
+        }
+        if (savedUi.versionId && (savedUi.versionId === 'all' || savedUi.versionId === 'backlog' || state.versions.some((v) => v.id === savedUi.versionId))) {
+          state.versionId = savedUi.versionId
+        }
+        if (['board', 'list'].includes(savedUi.reqView)) state.reqView = savedUi.reqView
+        if (['all', 'urgent', 'important', 'normal'].includes(savedUi.reqPrioFilter)) state.reqPrioFilter = savedUi.reqPrioFilter
+        if (typeof savedUi.reqSearch === 'string') state.reqSearch = savedUi.reqSearch
+      }
       if (state.versionId !== 'all' && state.versionId !== 'backlog' && !state.versions.some((v) => v.id === state.versionId)) {
         state.versionId = state.versions.length ? state.versions[0].id : 'all'
       }
-      state.reqSearch = ''
-      state.reqPrioFilter = 'all'
+      if (!savedUi) {
+        state.reqSearch = ''
+        state.reqPrioFilter = 'all'
+      }
     } catch (e) {
       toastApp('加载日历/版本数据失败：' + ((e && e.message) || e), 'error', 4000)
     }
     state.loaded = true
+    if (store.calendarPending) handlePending()
     render()
   })()
 
   return {
     applyTheme: applyNotesVdTheme,
+    handlePending,
     destroy() {
+      saveCalUi()
       closeDatePicker()
       closeCustomSelect()
       destroyNotesVditor()
@@ -1758,6 +1896,7 @@ function initCalendarPage() {
 let instance = null
 onMounted(() => { instance = initCalendarPage() })
 watch(() => settings.theme, () => { if (instance) instance.applyTheme() })
+watch(() => store.calendarPending, (p) => { if (p && instance) instance.handlePending() })
 onBeforeUnmount(() => { if (instance) { instance.destroy(); instance = null } })
 </script>
 

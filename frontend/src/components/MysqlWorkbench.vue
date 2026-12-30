@@ -7,6 +7,7 @@ import Icon from './Icon.vue'
 import TableDesign from './TableDesign.vue'
 import DropSelect from './DropSelect.vue'
 import DateTimePicker from './DateTimePicker.vue'
+import OptionPicker from './OptionPicker.vue'
 import PanelResizer from './PanelResizer.vue'
 import { usePanelWidth } from '../resize.js'
 import { sqlLib, loadSqlLib, createScript, findScript, saveScript } from '../sqlLib.js'
@@ -1181,6 +1182,7 @@ function clearHistory() {
 // ---------- table tabs ----------
 async function openTable(db, table) {
   if (db) selectedDb.value = db
+  rememberRecentTable(db, table)
   const key = 't:' + db + '.' + table
   let tab = tabs.value.find((t) => t.key === key)
   if (!tab) {
@@ -1190,7 +1192,8 @@ async function openTable(db, table) {
       page: 1, size: 100, total: 0, orderBy: '', orderDir: 'asc', filter: '',
       showFilter: false, filters: [], sorts: [], appliedFilters: [], appliedSorts: [],
       primaryKeys: [], editable: false, editableReason: '', edits: {}, deleted: {}, newRows: [], saving: false, editing: null,
-      selectedRows: {}, selAnchor: null, selCell: null, cellSel: null, cellAnchor: null, colSel: null, colAnchor: null, dragging: false
+      selectedRows: {}, selAnchor: null, selCell: null, cellSel: null, cellAnchor: null, colSel: null, colAnchor: null, dragging: false,
+      undoStack: [], redoStack: [], _editCaptured: false
     })
     // IMPORTANT: after push, fetch the reactive proxy from tabs.value so async mutations trigger re-renders
     tab = tabs.value[tabs.value.length - 1]
@@ -1598,12 +1601,82 @@ function cellEditValue(tab, ri, ci) {
   return v === null || v === undefined ? '' : v
 }
 
+const newRowPicker = reactive({ key: '', ci: -1 })
+function toggleNewRowPicker(key, ci) {
+  if (newRowPicker.key === key && newRowPicker.ci === ci) {
+    newRowPicker.key = ''
+    newRowPicker.ci = -1
+  } else {
+    newRowPicker.key = key
+    newRowPicker.ci = ci
+  }
+}
+function closeNewRowPicker() {
+  newRowPicker.key = ''
+  newRowPicker.ci = -1
+}
+
 function temporalKind(type) {
   const t = String(type || '').toLowerCase().split('(')[0].trim()
   if (t === 'date') return 'date'
   if (t === 'datetime' || t === 'timestamp') return 'datetime'
   if (t === 'time') return 'time'
   return ''
+}
+
+function enumKind(type) {
+  const t = String(type || '').trim().toLowerCase()
+  if (t.startsWith('enum(')) return 'enum'
+  if (t.startsWith('set(')) return 'set'
+  return ''
+}
+function parseEnumValues(type) {
+  const txt = String(type || '').trim()
+  const m = txt.match(/^(?:enum|set)\((.*)\)$/i)
+  if (!m) return []
+  const out = []
+  const re = /'((?:[^']|'')*)'/g
+  let x
+  while ((x = re.exec(m[1]))) out.push(x[1].replace(/''/g, "'"))
+  return out
+}
+function snapshotTabEdit(tab) {
+  return {
+    edits: { ...(tab.edits || {}) },
+    deleted: { ...(tab.deleted || {}) },
+    newRows: JSON.parse(JSON.stringify(tab.newRows || []))
+  }
+}
+function pushUndo(tab) {
+  if (!tab) return
+  if (!Array.isArray(tab.undoStack)) tab.undoStack = []
+  if (!Array.isArray(tab.redoStack)) tab.redoStack = []
+  tab.undoStack.push(snapshotTabEdit(tab))
+  if (tab.undoStack.length > 50) tab.undoStack.shift()
+  tab.redoStack = []
+}
+function applyTabEditSnapshot(tab, s) {
+  tab.edits = { ...(s.edits || {}) }
+  tab.deleted = { ...(s.deleted || {}) }
+  tab.newRows = (s.newRows || []).map((r) => ({ key: r.key, values: reactive({ ...(r.values || {}) }) }))
+  tab.editing = null
+  tab._editCaptured = false
+}
+function undoGridEdit(tab) {
+  if (!tab || !Array.isArray(tab.undoStack) || !tab.undoStack.length) return false
+  if (!Array.isArray(tab.redoStack)) tab.redoStack = []
+  tab.redoStack.push(snapshotTabEdit(tab))
+  applyTabEditSnapshot(tab, tab.undoStack.pop())
+  toast('已撤销上一步编辑', 'info', 1500)
+  return true
+}
+function redoGridEdit(tab) {
+  if (!tab || !Array.isArray(tab.redoStack) || !tab.redoStack.length) return false
+  if (!Array.isArray(tab.undoStack)) tab.undoStack = []
+  tab.undoStack.push(snapshotTabEdit(tab))
+  applyTabEditSnapshot(tab, tab.redoStack.pop())
+  toast('已重做编辑', 'info', 1500)
+  return true
 }
 
 function onCellInputBlur(tab, ri, ci, ev) {
@@ -1622,6 +1695,10 @@ function onCellInputBlur(tab, ri, ci, ev) {
 
 function onCellEdit(tab, ri, ci, value) {
   if (!tab.editable) return
+  if (!tab._editCaptured) {
+    tab._editCaptured = true
+    pushUndo(tab)
+  }
   const k = ri + ':' + ci
   const orig = tab.data.rows[ri][ci]
   if ((orig === null || orig === undefined ? '' : String(orig)) === value) delete tab.edits[k]
@@ -1631,6 +1708,7 @@ function onCellEdit(tab, ri, ci, value) {
 function startEdit(tab, ri, ci) {
   if (!tab.editable || tab.deleted[ri]) return
   tab.editing = ri + ':' + ci
+  tab._editCaptured = false
   nextTick(() => {
     const el = document.querySelector('.cell-input.editing')
     if (el) { el.focus(); el.select() }
@@ -1639,11 +1717,13 @@ function startEdit(tab, ri, ci) {
 
 function finishEdit(tab) {
   tab.editing = null
+  tab._editCaptured = false
 }
 
 function cancelEdit(tab, ri, ci) {
   delete tab.edits[ri + ':' + ci]
   tab.editing = null
+  tab._editCaptured = false
 }
 
 // ---------- table grid: row selection, cell & row operations ----------
@@ -2077,11 +2157,26 @@ function onCellInputKeydown(tab, ri, ci, ev) {
 }
 
 function onWinKeydown(e) {
+  if (store.page !== 'dev' || store.devConn !== connId) return
+  const mod = e.ctrlKey || e.metaKey
+  if (mod && !e.altKey && !e.shiftKey) {
+    const lk = String(e.key || '').toLowerCase()
+    if (lk === 't') {
+      e.preventDefault()
+      newQuery(currentDbForObjects())
+      return
+    }
+    if (lk === 'w') {
+      e.preventDefault()
+      if (activeKey.value) closeTab(activeKey.value)
+      return
+    }
+  }
   const t = activeTable.value
   if (!t) return
   const tag = e.target && e.target.tagName
   const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
-  if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
+  if (mod && (e.key === 's' || e.key === 'S')) {
     e.preventDefault()
     if (!t.saving && hasChanges(t)) applyChanges(t)
     return
@@ -2118,6 +2213,21 @@ function onGridKeydown(tab, ev) {
       pasteSelection(tab)
       return
     }
+    if (k === 'z') {
+      ev.preventDefault()
+      undoGridEdit(tab)
+      return
+    }
+    if (k === 'y') {
+      ev.preventDefault()
+      redoGridEdit(tab)
+      return
+    }
+  }
+  if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && !ev.altKey && String(ev.key || '').toLowerCase() === 'z') {
+    ev.preventDefault()
+    redoGridEdit(tab)
+    return
   }
   const rows = tab.data.rows.length
   const cols = tab.data.columns.length
@@ -2170,6 +2280,7 @@ function effectiveRowValue(tab, ri, ci) {
 
 function setCellValue(tab, ri, ci, val) {
   if (!tab || !tab.editable || tab.deleted[ri]) return
+  pushUndo(tab)
   const k = ri + ':' + ci
   const orig = tab.data.rows[ri][ci]
   const a = orig === null || orig === undefined ? null : String(orig)
@@ -2182,6 +2293,7 @@ function deleteSelectedRows(tab) {
   if (!tab || !tab.editable) return
   const idxs = selectedIdx(tab)
   if (!idxs.length) return
+  pushUndo(tab)
   idxs.forEach((i) => { tab.deleted[i] = true })
   toast(`已标记删除 ${idxs.length} 行，点击「保存更改」提交`, 'info')
 }
@@ -2425,6 +2537,7 @@ function addRow(tab) {
     focusFirstEmptyNewCell()
     return
   }
+  pushUndo(tab)
   tab.newRows.push({ key: 'nr-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6), values: reactive({}) })
   focusFirstEmptyNewCell()
 }
@@ -2437,6 +2550,7 @@ function deleteRows(tab) {
     return
   }
   if ((tab.newRows || []).length) {
+    pushUndo(tab)
     tab.newRows.pop()
     toast('已移除新增行', 'info')
     return
@@ -2985,7 +3099,6 @@ function sqlContextMenu(ev) {
     } },
     { label: hasSel ? '解释选中的 SQL' : '解释 SQL', icon: '?', action: () => explainQuery(hasSel ? sel : null) },
     { label: '保存到 SQL 库…', icon: '★', action: () => saveSqlToLibrary() },
-    { label: '创建片段…', icon: '✂', action: () => toast('创建代码片段（后续版本支持）') },
     { sep: true },
     { label: '剪切', icon: '✁', action: () => editorCmd('cut') },
     { label: '复制', icon: '⧉', action: () => editorCmd('copy') },
@@ -2994,12 +3107,8 @@ function sqlContextMenu(ev) {
     { label: '全选', icon: '▭', action: () => editorCmd('selectAll') },
     { sep: true },
     { label: '美化 SQL', icon: '✦', action: () => formatQuery() },
-    { label: '美化 SQL 选项…', icon: '⚙', action: () => toast('美化 SQL 选项（后续版本支持）') },
     { label: '简化 SQL', icon: '≋', action: () => simplifyQuery() },
     { sep: true },
-    { label: '询问 AI…', icon: '✧', action: () => toast('询问 AI（后续版本支持）') },
-    { label: '更换 AI 助手（助手 1）', icon: '⇄', action: () => toast('切换 AI 助手（后续版本支持）') },
-    { label: 'AI 处理', icon: '✦', action: () => toast('AI 处理选中 SQL（后续版本支持）') },
     { label: '选择当前查询', icon: '▣', action: () => editorCmd('selectAll') }
   ])
 }
@@ -3048,6 +3157,163 @@ watch(() => [activeQuery.value?.connId, activeQuery.value?.db], ([cid, db]) => {
 }, { immediate: true })
 watch(activeKey, () => closeAc())
 
+const tabDragKey = ref('')
+function onTabDragStart(ev, tab) {
+  tabDragKey.value = tab.key
+  try {
+    ev.dataTransfer.effectAllowed = 'move'
+    ev.dataTransfer.setData('text/plain', tab.key)
+  } catch (e) { /* ignore */ }
+}
+function onTabDragOver(ev) {
+  ev.preventDefault()
+  try { ev.dataTransfer.dropEffect = 'move' } catch (e) { /* ignore */ }
+}
+function onTabDrop(ev, target) {
+  const key = tabDragKey.value
+  tabDragKey.value = ''
+  if (!key || key === target.key) return
+  const from = tabs.value.findIndex((x) => x.key === key)
+  const to = tabs.value.findIndex((x) => x.key === target.key)
+  if (from < 0 || to < 0) return
+  const moved = tabs.value.splice(from, 1)[0]
+  tabs.value.splice(to, 0, moved)
+  scheduleSaveWbTabs()
+}
+function renameTab(tab) {
+  askText('重命名页签', tab.title || '', '页签名称').then((name) => {
+    if (name == null) return
+    const t = String(name).trim()
+    if (!t) return
+    tab.title = t
+    scheduleSaveWbTabs()
+  }).catch(() => {})
+}
+
+const WB_TABS_KEY = 'ops_mysql_tabs_' + connId
+const RECENT_TABLE_KEY = 'ops_mysql_recent_tables_' + connId
+let tabsSaveTimer = null
+function saveWbTabs() {
+  try {
+    const data = []
+    for (const t of tabs.value) {
+      if (t.kind === 'query') {
+        data.push({ kind: 'query', key: t.key, title: t.title, db: t.db || '', sql: t.sql || '', saved: !!t.saved, savedId: t.savedId || null, libId: t.libId || null })
+      } else if (t.kind === 'dbobj') {
+        data.push({ kind: 'dbobj', key: t.key, title: t.title, db: t.db || '', subTab: t.subTab || 'tables' })
+      } else if (t.kind === 'table') {
+        data.push({
+          kind: 'table', key: t.key, title: t.title, db: t.db, table: t.table, subTab: t.subTab || 'data',
+          page: t.page || 1, size: t.size || 100, orderBy: t.orderBy || '', orderDir: t.orderDir || 'asc',
+          filter: t.filter || '', appliedFilters: t.appliedFilters || [], appliedSorts: t.appliedSorts || []
+        })
+      }
+    }
+    localStorage.setItem(WB_TABS_KEY, JSON.stringify({ tabs: data, activeKey: activeKey.value || '', querySeq: querySeq.value || 1 }))
+  } catch (e) { /* ignore */ }
+}
+function scheduleSaveWbTabs() {
+  if (tabsSaveTimer) clearTimeout(tabsSaveTimer)
+  tabsSaveTimer = setTimeout(saveWbTabs, 280)
+}
+function readWbTabsState() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(WB_TABS_KEY) || 'null')
+    return raw && typeof raw === 'object' && Array.isArray(raw.tabs) ? raw : null
+  } catch (e) { return null }
+}
+function restoreWbTabsState(st) {
+  if (!st || !Array.isArray(st.tabs) || tabs.value.length) return
+  for (const t of st.tabs) {
+    if (!t) continue
+    if (t.kind === 'query') {
+      const tab = newQuery(t.db || '', t.sql || '', t.title || null)
+      tab.title = t.title || tab.title
+      tab.saved = !!t.saved
+      tab.savedId = t.savedId || null
+      tab.libId = t.libId || null
+      tab.resultTab = 'result'
+    } else if (t.kind === 'dbobj' && t.db) {
+      openDbObjects(t.db, t.subTab || 'tables')
+    } else if (t.kind === 'table' && t.db && t.table) {
+      const key = 't:' + t.db + '.' + t.table
+      if (tabs.value.some((x) => x.key === key)) continue
+      tabs.value.push({
+        key, kind: 'table', title: t.title || ('表 · ' + t.table), db: t.db, table: t.table, subTab: t.subTab || 'data',
+        data: null, meta: null, loading: false, error: '', errorDetail: '', metaError: '', metaErrorDetail: '', showErrDetail: false,
+        page: t.page || 1, size: t.size || 100, total: 0, orderBy: t.orderBy || '', orderDir: t.orderDir || 'asc', filter: t.filter || '',
+        showFilter: false, filters: [], sorts: [], appliedFilters: Array.isArray(t.appliedFilters) ? t.appliedFilters : [],
+        appliedSorts: Array.isArray(t.appliedSorts) ? t.appliedSorts : [], primaryKeys: [], editable: false, editableReason: '',
+        edits: {}, deleted: {}, newRows: [], saving: false, editing: null, selectedRows: {}, selAnchor: null, selCell: null,
+        cellSel: null, cellAnchor: null, colSel: null, colAnchor: null, dragging: false, undoStack: [], redoStack: [], _editCaptured: false
+      })
+      const tab = tabs.value[tabs.value.length - 1]
+      loadTableMeta(tab)
+      loadTableData(tab)
+    }
+  }
+  if (st.querySeq) querySeq.value = Math.max(querySeq.value, Number(st.querySeq) || 1)
+  if (st.activeKey && tabs.value.some((x) => x.key === st.activeKey)) activeKey.value = st.activeKey
+}
+const recentTables = ref([])
+function readRecentTables() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(RECENT_TABLE_KEY) || '[]')
+    return Array.isArray(arr) ? arr.filter((x) => x && x.db && x.table).slice(0, 8) : []
+  } catch (e) { return [] }
+}
+function rememberRecentTable(db, table) {
+  if (!db || !table) return
+  const arr = [{ db, table }, ...recentTables.value.filter((x) => !(x.db === db && x.table === table))].slice(0, 8)
+  recentTables.value = arr
+  try { localStorage.setItem(RECENT_TABLE_KEY, JSON.stringify(arr)) } catch (e) { /* ignore */ }
+}
+
+const treeQuery = ref('')
+const treeSearchActive = computed(() => !!treeQuery.value.trim())
+const treeSearchResults = computed(() => {
+  const q = treeQuery.value.trim().toLowerCase()
+  if (!q) return []
+  const out = []
+  for (const db of dbs.value) {
+    const obj = objects[db]
+    const dbHit = db.toLowerCase().includes(q)
+    const tables = (obj?.tables || []).filter((t) => t.name.toLowerCase().includes(q) || String(t.comment || '').toLowerCase().includes(q))
+    const views = (obj?.views || []).filter((v) => v.name.toLowerCase().includes(q) || String(v.comment || '').toLowerCase().includes(q))
+    if (tables.length || views.length || dbHit) out.push({ db, dbHit, tables: tables.slice(0, 60), views: views.slice(0, 40), loading: !!dbLoading[db] })
+  }
+  return out.slice(0, 20)
+})
+let treeSearchTimer = null
+watch(treeQuery, (q) => {
+  if (treeSearchTimer) clearTimeout(treeSearchTimer)
+  if (!q || !q.trim()) return
+  treeSearchTimer = setTimeout(() => {
+    for (const db of dbs.value) ensureObjects(db)
+  }, 160)
+})
+function openFirstTreeSearch() {
+  const q = treeQuery.value.trim().toLowerCase()
+  if (!q) return
+  for (const g of treeSearchResults.value) {
+    if (g.tables.length) { openTable(g.db, g.tables[0].name); return }
+    if (g.views.length) { openTable(g.db, g.views[0].name); return }
+  }
+}
+const historyQ = ref('')
+const historyFiltered = computed(() => {
+  const q = historyQ.value.trim().toLowerCase()
+  if (!q) return history.value
+  return history.value.filter((h) => String((h.sql || '') + ' ' + (h.db || '')).toLowerCase().includes(q))
+})
+watch(
+  () => [
+    tabs.value.map((t) => [t.key, t.kind, t.title, t.db || '', t.table || '', t.subTab || '', t.sql || '', t.page || 0, t.size || 0, t.filter || '', t.orderBy || '', t.orderDir || ''].join('|')).join('||'),
+    activeKey.value
+  ],
+  scheduleSaveWbTabs
+)
+
 const WB_TREE_KEY = 'ops_mysql_tree_' + connId
 function readWbTreeState() {
   try {
@@ -3082,6 +3348,7 @@ watch(
 
 onMounted(async () => {
   try { savedQueries.value = JSON.parse(localStorage.getItem('ops_saved_queries_' + connId) || '[]') } catch (e) { savedQueries.value = [] }
+  recentTables.value = readRecentTables()
   loadHistory()
   window.addEventListener('mouseup', endRowDrag)
   window.addEventListener('keydown', onWinKeydown)
@@ -3098,6 +3365,8 @@ onMounted(async () => {
   }
   // do not open any database on connect: the workspace stays blank until the user opens one
   await loadDbs()
+  const tabsState = readWbTabsState()
+  if (tabsState) restoreWbTabsState(tabsState)
   if (treeState) {
     if (selectedDb.value && dbs.value.length && !dbs.value.includes(selectedDb.value)) selectedDb.value = ''
     for (const db of Array.from(expandedDbs)) ensureObjects(db)
@@ -3110,6 +3379,11 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   saveWbTreeState()
+  if (tabsSaveTimer) {
+    clearTimeout(tabsSaveTimer)
+    tabsSaveTimer = null
+  }
+  saveWbTabs()
   window.removeEventListener('mouseup', endRowDrag)
   window.removeEventListener('keydown', onWinKeydown)
   if (queryEditorDrag) onQuerySplitterUp()
@@ -3145,7 +3419,29 @@ onBeforeUnmount(() => {
         <span class="flex1"></span>
         <button class="btn btn-ghost btn-sm icon-only" title="新建表" @click="openNewTable"><Icon name="tablePlus" /></button>
       </div>
+      <div class="lp-search obj-search">
+        <input v-model="treeQuery" class="input" placeholder="搜索表 / 视图 / 库名（回车快速打开）" data-global-search @keydown.enter.prevent="openFirstTreeSearch()" />
+      </div>
       <div class="db-tree" @contextmenu.self.prevent="treeCtx($event)">
+        <div v-if="treeSearchActive" class="obj-search-results">
+          <div v-if="!treeSearchResults.length" class="lp-empty" style="padding: 10px 8px">{{ dbsLoading || Object.keys(dbLoading).some((k) => dbLoading[k]) ? '正在加载表信息…' : '没有匹配的表 / 视图 / 数据库' }}</div>
+          <div v-for="g in treeSearchResults" :key="'s-' + g.db" class="obj-search-group">
+            <div class="obj-search-db" @click="openDbObjects(g.db, 'tables')">🗄 {{ g.db }} <span v-if="g.loading" class="spin" style="width:10px;height:10px;border-width:1.5px"></span></div>
+            <button v-for="t in g.tables" :key="'st-' + g.db + '.' + t.name" type="button" class="obj-item obj-search-item" :title="(t.comment ? t.comment + ' · ' : '') + g.db + '.' + t.name" @click="openTable(g.db, t.name)">
+              <span>▦</span><span class="tname">{{ t.name }}</span><span class="sub-type">{{ g.db }}</span>
+            </button>
+            <button v-for="v in g.views" :key="'sv-' + g.db + '.' + v.name" type="button" class="obj-item obj-search-item" :title="'视图 · ' + g.db + '.' + v.name" @click="openTable(g.db, v.name)">
+              <span>◫</span><span class="tname">{{ v.name }}</span><span class="sub-type">{{ g.db }}</span>
+            </button>
+          </div>
+        </div>
+        <div v-if="!treeSearchActive && recentTables.length" class="obj-recent">
+          <div class="obj-recent-title">最近表</div>
+          <button v-for="rt in recentTables" :key="'rt-' + rt.db + '.' + rt.table" type="button" class="obj-shortcut" :title="rt.db + '.' + rt.table" @click="openTable(rt.db, rt.table)">
+            <span>▦</span><span class="tname">{{ rt.table }}</span><span class="sub-type">{{ rt.db }}</span>
+          </button>
+        </div>
+        <template v-if="!treeSearchActive">
         <div v-for="db in dbs" :key="db" class="db-node">
           <button class="db-node-head" :class="{ sel: treeSel === 'db:' + db }" title="单击选中，双击打开数据库；点击箭头展开/收起" @click="selectTreeNode('db:' + db, db)" @dblclick="dblOpenDb(db)" @contextmenu.stop="dbCtx($event, db)">
             <span class="cat-caret" @click.stop="toggleDb(db)">{{ expandedDbs.has(db) ? '▾' : '▸' }}</span>
@@ -3236,13 +3532,26 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div v-else-if="!dbs.length" class="lp-empty" style="padding: 8px">没有数据库，右键可新建数据库</div>
+        </template>
       </div>
     </aside>
     <PanelResizer v-model="objW" :min="200" :max="560" :default-width="272" />
 
     <section class="wb-content">
       <div class="wb-tabs">
-        <button v-for="t in tabs" :key="t.key" class="wb-tab" :class="{ active: activeKey === t.key }" @click="activeKey = t.key">
+        <button
+          v-for="t in tabs"
+          :key="t.key"
+          class="wb-tab"
+          :class="{ active: activeKey === t.key, dragging: tabDragKey === t.key }"
+          draggable="true"
+          @click="activeKey = t.key"
+          @dblclick="renameTab(t)"
+          @dragstart="onTabDragStart($event, t)"
+          @dragover.prevent="onTabDragOver($event, t)"
+          @drop.prevent="onTabDrop($event, t)"
+          @dragend="tabDragKey = ''"
+        >
           {{ t.title }} <span class="tab-x" @click.stop="closeTab(t.key)">×</span>
         </button>
         <button class="wb-tab wb-tab-add" title="新建查询" @click="newQuery(currentDbForObjects())">＋</button>
@@ -3252,10 +3561,7 @@ onBeforeUnmount(() => {
       <template v-if="activeQuery">
         <div class="query-pane" ref="queryPaneRef">
           <div class="query-toolbar">
-            <button class="qt-btn icon-only" title="查询创建工具" @click="toast('查询创建工具（后续版本支持）')"><Icon name="queryTool" /></button>
             <button class="qt-btn icon-only" title="美化 SQL" @click="formatQuery"><Icon name="wand" /></button>
-            <button class="qt-btn icon-only" title="代码段" @click="toast('代码段（后续版本支持）')"><Icon name="code" /></button>
-            <button class="qt-btn icon-only" title="询问 AI" @click="toast('询问 AI（后续版本支持）')"><Icon name="ai" /></button>
             <span class="qt-sep"></span>
             <button class="qt-btn primary icon-only" :disabled="activeQuery.loading" :title="activeQuery.loading ? '执行中…' : '运行（F5 / Ctrl+Enter）'" @click="runQuery()"><Icon name="play" /></button>
             <button class="qt-btn icon-only" title="停止" @click="toast('当前为同步执行，执行完成后自动停止')"><Icon name="stop" /></button>
@@ -3567,6 +3873,15 @@ onBeforeUnmount(() => {
                         @update:model-value="(val) => onCellEdit(activeTable, ri, ci, val)"
                         @close="finishEdit(activeTable)"
                       />
+                      <OptionPicker
+                        v-if="enumKind(activeTable.data.columns[ci] && activeTable.data.columns[ci].type)"
+                        :options="parseEnumValues(activeTable.data.columns[ci] && activeTable.data.columns[ci].type)"
+                        :multiple="enumKind(activeTable.data.columns[ci] && activeTable.data.columns[ci].type) === 'set'"
+                        :title="activeTable.data.columns[ci].label"
+                        :model-value="String(cellEditValue(activeTable, ri, ci) == null ? '' : cellEditValue(activeTable, ri, ci))"
+                        @update:model-value="(val) => onCellEdit(activeTable, ri, ci, val)"
+                        @close="finishEdit(activeTable)"
+                      />
                     </template>
                     <template v-else>
                       <span v-if="activeTable.edits[ri + ':' + ci] !== undefined">
@@ -3581,7 +3896,28 @@ onBeforeUnmount(() => {
                 <tr v-for="(nr, ni) in activeTable.newRows" :key="nr.key" class="row-new">
                   <td class="row-idx"><button class="row-x" title="移除新增行" @click="activeTable.newRows.splice(ni, 1)">×</button></td>
                   <td v-for="(c, ci) in activeTable.data.columns" :key="ci">
-                    <input class="cell-input" :value="nr.values[c.label] ?? ''" :placeholder="c.label" @input="nr.values[c.label] = $event.target.value" />
+                    <div class="nr-cell">
+                      <input :id="'nr-' + nr.key + '-' + ci" class="cell-input" :value="nr.values[c.label] ?? ''" :placeholder="c.label" @input="nr.values[c.label] = $event.target.value" />
+                      <button v-if="temporalKind(c.type) || enumKind(c.type)" type="button" class="nr-pick-btn" title="选择值" @mousedown.prevent @click="toggleNewRowPicker(nr.key, ci)">▾</button>
+                    </div>
+                    <DateTimePicker
+                      v-if="newRowPicker.key === nr.key && newRowPicker.ci === ci && temporalKind(c.type)"
+                      :anchor-id="'nr-' + nr.key + '-' + ci"
+                      :model-value="String(nr.values[c.label] ?? '')"
+                      :type="temporalKind(c.type)"
+                      @update:model-value="(val) => (nr.values[c.label] = val)"
+                      @close="closeNewRowPicker()"
+                    />
+                    <OptionPicker
+                      v-if="newRowPicker.key === nr.key && newRowPicker.ci === ci && enumKind(c.type)"
+                      :anchor-id="'nr-' + nr.key + '-' + ci"
+                      :options="parseEnumValues(c.type)"
+                      :multiple="enumKind(c.type) === 'set'"
+                      :title="c.label"
+                      :model-value="String(nr.values[c.label] ?? '')"
+                      @update:model-value="(val) => (nr.values[c.label] = val)"
+                      @close="closeNewRowPicker()"
+                    />
                   </td>
                 </tr>
                 <tr v-if="!activeTable.data.rows.length && !activeTable.newRows.length">
@@ -3603,7 +3939,9 @@ onBeforeUnmount(() => {
                 <span class="foot-act-wrap" v-tip="'删除行 (Ctrl+Del)'"><button class="btn btn-sm icon-only foot-act" :disabled="!activeTable.editable || (!selectedIdx(activeTable).length && !activeTable.newRows.length)" aria-label="删除行" @click="deleteRows(activeTable)"><Icon name="trash" :size="15" /></button></span>
                 <span class="foot-sep"></span>
                 <span class="foot-act-wrap" v-tip="activeTable.saving ? '正在保存…' : '保存数据 (Ctrl+S)'"><button class="btn btn-sm icon-only foot-act foot-save" :disabled="!hasChanges(activeTable) || activeTable.saving" aria-label="保存数据" @click="applyChanges(activeTable)"><Icon name="check" :size="15" /></button></span>
-                <span class="foot-act-wrap" v-tip="'撤销更改 (Esc)'"><button class="btn btn-sm icon-only foot-act" :disabled="!hasChanges(activeTable) || activeTable.saving" aria-label="撤销更改" @click="discardChanges(activeTable)"><Icon name="undo" :size="15" /></button></span>
+                <span class="foot-act-wrap" v-tip="'撤销上一步编辑 (Ctrl+Z)'"><button class="btn btn-sm icon-only foot-act" :disabled="!(activeTable.undoStack && activeTable.undoStack.length)" aria-label="撤销上一步" @click="undoGridEdit(activeTable)">↶</button></span>
+                <span class="foot-act-wrap" v-tip="'重做 (Ctrl+Y)'"><button class="btn btn-sm icon-only foot-act" :disabled="!(activeTable.redoStack && activeTable.redoStack.length)" aria-label="重做" @click="redoGridEdit(activeTable)">↷</button></span>
+                <span class="foot-act-wrap" v-tip="'撤销全部更改 (Esc)'"><button class="btn btn-sm icon-only foot-act" :disabled="!hasChanges(activeTable) || activeTable.saving" aria-label="撤销全部更改" @click="discardChanges(activeTable)"><Icon name="undo" :size="15" /></button></span>
               </div>
               <span class="foot-stats" :title="'第 ' + activeTable.page + ' / ' + Math.max(1, Math.ceil(activeTable.total / activeTable.size)) + ' 页 · 每页 ' + activeTable.size + ' 条'">
               共 {{ activeTable.total }} 条 · {{ activeTable.page }}/{{ Math.max(1, Math.ceil(activeTable.total / activeTable.size)) }} 页<template v-if="hasChanges(activeTable)"> · 待保存更改</template><template v-if="activeTable.newRows.length"> · 新增 {{ activeTable.newRows.length }} 行</template><template v-if="selectedIdx(activeTable).length && !(pickedCellCount(activeTable) > 1 || activeTable.colSel)"> · 选中 {{ selectedIdx(activeTable).length }} 行</template><template v-if="pickedCellCount(activeTable) > 1 || (activeTable.colSel && activeTable.data)"> · 已选 {{ pickedCellCount(activeTable) }} 个单元格</template><template v-if="activeTable.loading"> · 正在获取数据…</template>
@@ -3947,8 +4285,11 @@ onBeforeUnmount(() => {
         <button class="btn btn-ghost btn-sm" @click="historyOpen = false">✕</button>
       </div>
       <div class="modal-body" style="max-height: 60vh; overflow: auto; gap: 8px">
-        <div v-if="!history.length" class="hint" style="padding: 10px 0">还没有执行过查询</div>
-        <div v-for="h in history" :key="h.id" class="share-item">
+        <div class="lp-search" style="margin:0 0 2px">
+          <input v-model="historyQ" class="input" placeholder="搜索 SQL / 数据库" data-global-search />
+        </div>
+        <div v-if="!historyFiltered.length" class="hint" style="padding: 10px 0">{{ history.length ? '没有匹配的查询记录' : '还没有执行过查询' }}</div>
+        <div v-for="h in historyFiltered" :key="h.id" class="share-item">
           <div class="share-main" style="min-width: 0">
             <div class="name">
               <span class="badge" :class="h.ok ? 'badge-emerald' : 'badge-red'">{{ h.ok ? '成功' : '失败' }}</span>

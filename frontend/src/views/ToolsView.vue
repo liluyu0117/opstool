@@ -1,6 +1,7 @@
 <script setup>
-import { computed, ref, onMounted } from 'vue'
+import { computed, ref, onMounted, watch } from 'vue'
 import { store } from '../store.js'
+import { toast } from '../ui.js'
 import DevTools from '../components/DevTools.vue'
 import ConvertTools from '../components/ConvertTools.vue'
 import EncryptTools from '../components/EncryptTools.vue'
@@ -9,8 +10,11 @@ import OfficeTools from '../components/OfficeTools.vue'
 import NotesPanel from '../components/NotesPanel.vue'
 import PanelResizer from '../components/PanelResizer.vue'
 import { usePanelWidth } from '../resize.js'
+import { CATS as TOOL_CATS_REG, DEV_TOOLS as DEV_TOOLS_REG, ALL_TOOLS } from '../toolRegistry.js'
 
 const toolsW = usePanelWidth('tools-side', 212, 160, 420)
+const CATS = TOOL_CATS_REG
+const DEV_TOOLS = DEV_TOOLS_REG
 
 // The toolbox sidebar can be folded into a slim icon rail in ANY category (including 云笔记).
 // It only collapses when the user clicks «; the choice is remembered across reloads.
@@ -31,72 +35,6 @@ function expandRail() {
   railCollapsed.value = false
   persistRail()
 }
-
-const DEV_TOOLS = [
-  { key: 'json', icon: '{}', name: 'JSON 解析', desc: '格式化、压缩、转义与校验 JSON' },
-  { key: 'git', icon: '⑂', name: 'Git 备忘录', desc: '常用 Git 命令速查，点击即可复制' },
-  { key: 'regex-note', icon: '*', name: '正则备忘录', desc: '元字符、量词、断言与常用示例速查' },
-  { key: 'regex-test', icon: '⌕', name: '正则测试', desc: '实时匹配、高亮结果并查看分组' },
-  { key: 'url-timing', icon: '⇥', name: 'URL 请求计时分析', desc: '测量请求响应与内容下载耗时' },
-  { key: 'file-info', icon: '▤', name: '文件信息', desc: '查看文件大小、类型并计算 SHA-256' },
-  { key: 'port-kill', icon: '⏻', name: '端口查杀', desc: '查询端口占用进程并按确认结束进程' },
-  { key: 'chmod', icon: '⚙', name: 'Chmod 计算器', desc: 'rwx 勾选与数字 / 符号权限实时互转' },
-  { key: 'cron', icon: '◷', name: 'Cron 表达式解析器', desc: '解析 5 位 Cron 表达式并推算下次执行时间' },
-  { key: 'diff', icon: '±', name: '差异对比', desc: '两段文本逐行对比，高亮新增与删除' },
-  { key: 'ws', icon: '⇄', name: 'WebSocket / SSE 连接', desc: '连接地址、收发消息并查看连接日志（演示）' }
-]
-
-const CATS = [
-  { key: 'dev', label: '开发', icon: '⌨', tools: DEV_TOOLS },
-  {
-    key: 'convert',
-    label: '转换器',
-    icon: '⇄',
-    tools: [
-      { key: 'ts', icon: '◷', name: '时间戳 ↔ 日期', desc: 'Unix 秒 / 毫秒时间戳与本机时间、ISO、UTC 互转' },
-      { key: 'base64', icon: 'B64', name: 'Base64 编解码', desc: 'UTF-8 文本 Base64 编码与解码' },
-      { key: 'url', icon: '%', name: 'URL 编解码', desc: 'encodeURIComponent / encodeURI 编码与解码' },
-      { key: 'radix', icon: '#', name: '进制转换', desc: '二 / 八 / 十 / 十六进制互转，支持大整数' },
-      { key: 'json-yaml', icon: '⇄', name: 'JSON ↔ YAML', desc: 'JSON 与 YAML 配置文件互转' },
-      { key: 'naming', icon: 'Aa', name: '命名风格转换', desc: 'camelCase / snake_case / kebab-case 等风格互转' }
-    ]
-  },
-  {
-    key: 'encrypt',
-    label: '加密',
-    icon: '🔐',
-    tools: [
-      { key: 'hash', icon: '#', name: 'Hash 计算', desc: 'MD5 / SHA-1 / SHA-256 / SHA-512 哈希计算' },
-      { key: 'aes', icon: '🔒', name: 'AES 加解密', desc: 'AES-GCM / AES-CBC 文本加解密（本地 WebCrypto）' },
-      { key: 'jwt', icon: 'JWT', name: 'JWT 解析', desc: '解码 Header / Payload 并检查过期时间' },
-      { key: 'password', icon: '🔑', name: '随机密码 / 密钥', desc: '可配置长度与字符集的随机密码生成' },
-      { key: 'rsa', icon: 'RSA', name: 'RSA 密钥对生成', desc: '本地生成 RSA 2048 / 4096 公私钥 PEM' }
-    ]
-  },
-  {
-    key: 'web',
-    label: 'Web',
-    icon: '🌐',
-    tools: [
-      { key: 'http-status', icon: 'HTTP', name: 'HTTP 状态码查询', desc: '常用 HTTP 状态码含义与使用场景' },
-      { key: 'url-parse', icon: '⌕', name: 'URL 解析', desc: '拆分协议、主机、路径、查询参数与锚点' },
-      { key: 'ua', icon: 'UA', name: 'User-Agent 解析', desc: '识别浏览器、渲染引擎、系统与设备类型' },
-      { key: 'mime', icon: 'MIME', name: 'MIME 类型查询', desc: '按扩展名查询 Content-Type' },
-      { key: 'cookie', icon: '🍪', name: 'Cookie 格式化', desc: '解析 Cookie 键值、属性并规范化输出' }
-    ]
-  },
-  {
-    key: 'office',
-    label: '日常办公',
-    icon: '📋',
-    tools: [
-      { key: 'word-count', icon: '123', name: '字数统计', desc: '字符、中英文词数、行数、段落与字节数统计' },
-      { key: 'todo', icon: '✓', name: '待办 / 便签', desc: '本地保存的轻量待办清单' },
-      { key: 'pomodoro', icon: '🍅', name: '番茄钟', desc: '专注 25 分钟 / 休息 5 分钟倒计时' },
-      { key: 'calculator', icon: '±', name: '计算器', desc: '支持括号、幂与常用函数的表达式计算' }
-    ]
-  }
-]
 
 const currentCat = computed(() => CATS.find((c) => c.key === store.toolCat) || CATS[0])
 const currentTool = computed(() => {
@@ -138,13 +76,73 @@ function setCat(k) {
   if (i >= 0) collapsedCats.value.splice(i, 1)
   ensureToolForCat(k)
 }
+const toolSearch = ref('')
+const FAV_KEY = 'ops_tool_fav_v1'
+const RECENT_KEY = 'ops_tool_recent_v1'
+function readList(key) {
+  try {
+    const arr = JSON.parse(localStorage.getItem(key) || '[]')
+    return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string') : []
+  } catch (e) { return [] }
+}
+const favIds = ref(readList(FAV_KEY))
+const recentIds = ref(readList(RECENT_KEY))
+const ALL_SEARCH = computed(() => [
+  { id: 'notes:notes', catKey: 'notes', key: 'notes', icon: '📝', name: '云笔记', catLabel: '云笔记', desc: 'Markdown / 文档 / 协同表格' },
+  ...ALL_TOOLS.map((t) => ({ id: t.catKey + ':' + t.key, catKey: t.catKey, key: t.key, icon: t.icon, name: t.name, catLabel: t.catLabel, desc: t.desc }))
+])
+const currentId = computed(() => store.toolCat === 'notes' ? 'notes:notes' : (store.toolCat + ':' + store.toolKey))
+const isCurrentFav = computed(() => favIds.value.includes(currentId.value))
+function persistFav() { try { localStorage.setItem(FAV_KEY, JSON.stringify(favIds.value)) } catch (e) { /* ignore */ } }
+function persistRecent() { try { localStorage.setItem(RECENT_KEY, JSON.stringify(recentIds.value)) } catch (e) { /* ignore */ } }
+function toggleFav(id) {
+  const i = favIds.value.indexOf(id)
+  if (i >= 0) favIds.value.splice(i, 1)
+  else favIds.value.push(id)
+  persistFav()
+  toast(i >= 0 ? '已取消收藏' : '已收藏工具', 'success', 1500)
+}
+function rememberTool(id) {
+  if (!id) return
+  const arr = [id, ...recentIds.value.filter((x) => x !== id)].slice(0, 6)
+  recentIds.value = arr
+  persistRecent()
+}
+function openById(id) {
+  const it = ALL_SEARCH.value.find((x) => x.id === id)
+  if (!it) return
+  toolSearch.value = ''
+  if (it.catKey === 'notes') setCat('notes')
+  else openTool(it.key, it.catKey)
+}
+const searchResults = computed(() => {
+  const tokens = toolSearch.value.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (!tokens.length) return []
+  return ALL_SEARCH.value.filter((t) => {
+    const hay = (t.name + ' ' + t.desc + ' ' + t.catLabel).toLowerCase()
+    return tokens.every((tk) => hay.includes(tk))
+  })
+})
+const favItems = computed(() => favIds.value.map((id) => ALL_SEARCH.value.find((x) => x.id === id)).filter(Boolean))
+const recentItems = computed(() => recentIds.value.map((id) => ALL_SEARCH.value.find((x) => x.id === id)).filter(Boolean))
+
 function openTool(k, catKey) {
   store.toolCat = catKey
   store.toolKey = k
+  rememberTool(catKey + ':' + k)
+  if (catKey !== 'notes') {
+    const i = collapsedCats.value.indexOf(catKey)
+    if (i >= 0) collapsedCats.value.splice(i, 1)
+  }
 }
+
+watch(() => [store.toolCat, store.toolKey], () => {
+  if (store.toolCat) rememberTool(store.toolCat === 'notes' ? 'notes:notes' : (store.toolCat + ':' + store.toolKey))
+})
 
 onMounted(() => {
   if (store.toolCat && store.toolCat !== 'notes') ensureToolForCat(store.toolCat)
+  rememberTool(currentId.value)
 })
 </script>
 
@@ -162,30 +160,58 @@ onMounted(() => {
           <div class="lp-title">工具箱</div>
           <button class="btn btn-ghost btn-sm icon-only" title="收起工具箱为图标栏，给右侧内容腾出更多空间" @click="collapseRail">«</button>
         </div>
+        <div class="lp-search">
+          <input v-model="toolSearch" class="input" placeholder="搜索工具名称 / 说明" data-global-search />
+        </div>
         <div class="lp-scroll tools-tree">
-          <div class="tool-cat-block">
-            <button class="tool-cat" :class="{ active: store.toolCat === 'notes' }" @click="setCat('notes')">
-              <span class="cat-caret"></span><span class="tool-cat-ico">📝</span><span class="tool-cat-name">云笔记</span>
+          <template v-if="toolSearch.trim()">
+            <div class="tool-section-title">搜索结果 <span>{{ searchResults.length }}</span></div>
+            <button v-for="t in searchResults" :key="t.id" class="tool-search-item" :class="{ active: currentId === t.id }" @click="openById(t.id)">
+              <span class="tool-ico">{{ t.icon }}</span>
+              <span class="tool-search-main"><span class="tool-item-name">{{ t.name }}</span><span class="tool-search-cat">{{ t.catLabel }} · {{ t.desc }}</span></span>
+              <span class="tool-fav-btn" :class="{ on: favIds.includes(t.id) }" title="收藏 / 取消收藏" @click.stop="toggleFav(t.id)">{{ favIds.includes(t.id) ? '★' : '☆' }}</span>
             </button>
-          </div>
-          <div class="tool-sep"></div>
-          <div v-for="c in CATS" :key="c.key" class="tool-cat-block">
-            <button
-              class="tool-cat"
-              :class="{ active: store.toolCat === c.key }"
-              :title="store.toolCat === c.key ? (isCatCollapsed(c.key) ? '点击展开 ' + c.label + ' 工具列表' : '点击折叠 ' + c.label + ' 工具列表') : c.label"
-              @click="toggleCat(c.key)"
-            >
-              <span class="cat-caret">{{ store.toolCat === c.key ? (isCatCollapsed(c.key) ? '▸' : '▾') : '▸' }}</span>
-              <span class="tool-cat-ico">{{ c.icon }}</span>
-              <span class="tool-cat-name">{{ c.label }}</span>
-            </button>
-            <div v-if="store.toolCat === c.key && !isCatCollapsed(c.key)" class="tool-cat-list">
-              <button v-for="t in c.tools" :key="t.key" class="tool-item" :class="{ active: store.toolKey === t.key }" @click="openTool(t.key, c.key)">
+            <div v-if="!searchResults.length" class="lp-empty">没有匹配的工具</div>
+          </template>
+          <template v-else>
+            <template v-if="favItems.length">
+              <div class="tool-section-title">收藏 <span>{{ favItems.length }}</span></div>
+              <button v-for="t in favItems" :key="'fav-' + t.id" class="tool-item" :class="{ active: currentId === t.id }" title="右键取消收藏" @click="openById(t.id)" @contextmenu.prevent="toggleFav(t.id)">
+                <span class="tool-ico">{{ t.icon }}</span><span class="tool-item-name">{{ t.name }}</span><span class="tool-fav-mark">★</span>
+              </button>
+              <div class="tool-sep"></div>
+            </template>
+            <template v-if="recentItems.length">
+              <div class="tool-section-title">最近使用</div>
+              <button v-for="t in recentItems" :key="'rec-' + t.id" class="tool-item" :class="{ active: currentId === t.id }" @click="openById(t.id)">
                 <span class="tool-ico">{{ t.icon }}</span><span class="tool-item-name">{{ t.name }}</span>
               </button>
+              <div class="tool-sep"></div>
+            </template>
+            <div class="tool-cat-block">
+              <button class="tool-cat" :class="{ active: store.toolCat === 'notes' }" @click="setCat('notes')">
+                <span class="cat-caret"></span><span class="tool-cat-ico">📝</span><span class="tool-cat-name">云笔记</span>
+              </button>
             </div>
-          </div>
+            <div class="tool-sep"></div>
+            <div v-for="c in CATS" :key="c.key" class="tool-cat-block">
+              <button
+                class="tool-cat"
+                :class="{ active: store.toolCat === c.key }"
+                :title="store.toolCat === c.key ? (isCatCollapsed(c.key) ? '点击展开 ' + c.label + ' 工具列表' : '点击折叠 ' + c.label + ' 工具列表') : c.label"
+                @click="toggleCat(c.key)"
+              >
+                <span class="cat-caret">{{ store.toolCat === c.key ? (isCatCollapsed(c.key) ? '▸' : '▾') : '▸' }}</span>
+                <span class="tool-cat-ico">{{ c.icon }}</span>
+                <span class="tool-cat-name">{{ c.label }}</span>
+              </button>
+              <div v-if="store.toolCat === c.key && !isCatCollapsed(c.key)" class="tool-cat-list">
+                <button v-for="t in c.tools" :key="t.key" class="tool-item" :class="{ active: store.toolKey === t.key }" @click="openTool(t.key, c.key)">
+                  <span class="tool-ico">{{ t.icon }}</span><span class="tool-item-name">{{ t.name }}</span>
+                </button>
+              </div>
+            </div>
+          </template>
         </div>
         <div class="lp-foot">工具全部在本地运行 · 不依赖外部服务</div>
         </template>
@@ -197,7 +223,8 @@ onMounted(() => {
       <section v-else class="main-panel tool-main">
         <div class="tool-head">
           <div class="tool-ic">{{ currentTool.icon }}</div>
-          <div><h2>{{ currentTool.name }}</h2><p>{{ currentTool.desc }}</p></div>
+          <div style="min-width:0"><h2>{{ currentTool.name }}</h2><p>{{ currentTool.desc }}</p></div>
+          <button class="tool-head-fav" :class="{ on: isCurrentFav }" :title="isCurrentFav ? '取消收藏' : '收藏当前工具'" @click="toggleFav(currentId)">{{ isCurrentFav ? '★ 已收藏' : '☆ 收藏' }}</button>
         </div>
         <div class="tool-body" :class="{ 'tool-body-fill': store.toolCat === 'dev' && currentTool.key === 'json' }">
           <DevTools v-if="store.toolCat === 'dev'" :tool="currentTool.key" />

@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.ArrayList;
@@ -87,6 +88,13 @@ public class DockerController {
     @GetMapping("/connections/{id}/networks")
     public List<Map<String, Object>> networks(@PathVariable String id) {
         return dockerService.networks(require(id));
+    }
+
+    @GetMapping("/connections/{id}/containers/{cid}/logs")
+    public Map<String, Object> containerLogs(@PathVariable String id,
+                                             @PathVariable String cid,
+                                             @RequestParam(defaultValue = "300") int tail) {
+        return dockerService.containerLogs(require(id), cid, tail);
     }
 
     @PostMapping("/connections/{id}/containers/{cid}/{action}")

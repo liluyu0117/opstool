@@ -3,7 +3,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
-  type: { type: String, default: 'date' }
+  type: { type: String, default: 'date' },
+  anchorId: { type: String, default: '' }
 })
 const emit = defineEmits(['update:modelValue', 'close'])
 
@@ -139,8 +140,11 @@ function clearValue() {
 }
 
 function place() {
-  const anchors = Array.from(document.querySelectorAll('.cell-input.editing'))
-  const anchor = anchors.find((a) => a.getClientRects().length > 0) || anchors[0]
+  let anchor = props.anchorId ? document.getElementById(props.anchorId) : null
+  if (!anchor) {
+    const anchors = Array.from(document.querySelectorAll('.cell-input.editing'))
+    anchor = anchors.find((a) => a.getClientRects().length > 0) || anchors[0]
+  }
   const el = panel.value
   if (!anchor || !el) return
   const r = anchor.getBoundingClientRect()

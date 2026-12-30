@@ -435,8 +435,15 @@ function reportRows(report) {
           <h4>快捷键</h4>
           <div class="set-row"><span class="sk"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span><span class="sv">API 请求：发送当前请求；SQL 编辑器：执行查询</span></div>
           <div class="set-row"><span class="sk"><kbd>Ctrl</kbd> + <kbd>S</kbd></span><span class="sv">API 请求：保存当前接口；SQL 编辑器：保存</span></div>
+          <div class="set-row"><span class="sk"><kbd>Ctrl</kbd> + <kbd>K</kbd></span><span class="sv">全局命令面板：搜索页面 / 连接 / 笔记 / SQL 库 / API 接口 / 日历 / 工具 / 快捷操作</span></div>
           <div class="set-row"><span class="sk"><kbd>Ctrl</kbd> + <kbd>F</kbd></span><span class="sv">当前页面查找（高亮匹配，Enter 下一个，Shift+Enter 上一个，所有页面通用）</span></div>
-          <div class="set-row"><span class="sk"><kbd>Esc</kbd></span><span class="sv">关闭弹窗 / 右键菜单</span></div>
+          <div class="set-row"><span class="sk"><kbd>/</kbd></span><span class="sv">聚焦当前页面搜索框</span></div>
+          <div class="set-row"><span class="sk"><kbd>Alt</kbd> + <kbd>1..7</kbd></span><span class="sv">快速切换顶部页面（首页 / 开发 / 运维 / 测试 / 工具箱 / 日历 / 设置）</span></div>
+          <div class="set-row"><span class="sk"><kbd>Ctrl</kbd> + <kbd>1/2/3</kbd></span><span class="sv">开发页切换左侧：连接 / SQL 库 / 审计</span></div>
+          <div class="set-row"><span class="sk"><kbd>Ctrl</kbd> + <kbd>T</kbd> / <kbd>Ctrl</kbd> + <kbd>W</kbd></span><span class="sv">新建 / 关闭当前查询页签或 API 请求页签</span></div>
+          <div class="set-row"><span class="sk"><kbd>Alt</kbd> + <kbd>T</kbd></span><span class="sv">快速切换浅色 / 深色主题</span></div>
+          <div class="set-row"><span class="sk"><kbd>?</kbd></span><span class="sv">打开快捷键与操作帮助</span></div>
+          <div class="set-row"><span class="sk"><kbd>Esc</kbd></span><span class="sv">关闭查找 / 弹窗 / 右键菜单</span></div>
         </div>
       </template>
 

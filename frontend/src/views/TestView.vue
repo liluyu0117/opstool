@@ -39,9 +39,10 @@ const hostFilter = ref('全部')
 const methodFilter = ref('全部')
 const detailSearch = ref('')
 const replayPayload = ref(null)
-const activeTab = ref('capture')
+const activeTab = ref(['capture', 'api', 'test'].includes(store.testTab) ? store.testTab : 'capture')
 function switchTab(t) {
   activeTab.value = t
+  store.testTab = t
   if (t === 'capture') {
     loadStatus(true)
     loadRequests(true)
@@ -98,6 +99,15 @@ const filtered = computed(() => {
     return true
   })
 })
+const hasCapFilters = computed(() => !!(q.value.trim() || proto.value !== '全部' || typeFilter.value !== 'all' || statusFilter.value !== '全部' || hostFilter.value !== '全部' || methodFilter.value !== '全部'))
+function clearCapFilters() {
+  q.value = ''
+  proto.value = '全部'
+  typeFilter.value = 'all'
+  statusFilter.value = '全部'
+  hostFilter.value = '全部'
+  methodFilter.value = '全部'
+}
 const hostFilterOpts = computed(() => {
   const set = new Set()
   for (const r of records.value) if (r.host) set.add(r.host)
@@ -179,6 +189,7 @@ function replayDetail() {
     auth: { type: 'none', token: '', username: '', password: '', apiKeyName: '', apiKeyValue: '', apiKeyIn: 'header' }
   }
   activeTab.value = 'api'
+  store.testTab = 'api'
   toast('已回放到 API 请求，可修改后发送', 'success')
 }
 
@@ -450,6 +461,7 @@ onBeforeUnmount(() => {
           <div class="cap-filter-title">
             <span>请求列表 <span class="count">{{ filtered.length }}</span></span>
             <input v-model="q" class="input cap-search" placeholder="搜索网址、主机、方法…" />
+            <button v-if="hasCapFilters" class="btn btn-ghost btn-sm cap-clear-btn" title="清空搜索与全部筛选条件" @click="clearCapFilters">清空筛选</button>
           </div>
           <div class="cap-chips">
             <button v-for="p in protoOpts" :key="p" class="cap-chip" :class="{ on: proto === p }" @click="proto = p">{{ p }}</button>

@@ -16,6 +16,26 @@ const filter = ref('')
 const loading = ref(false)
 const data = reactive({ containers: [], images: [], volumes: [], networks: [] })
 
+const logsModal = reactive({ open: false, name: '', loading: false, text: '', error: '' })
+async function openLogs(c) {
+  logsModal.open = true
+  logsModal.name = c.name || c.id
+  logsModal.loading = true
+  logsModal.text = ''
+  logsModal.error = ''
+  try {
+    const res = await api.get(`/api/docker/connections/${connected.value}/containers/${c.id}/logs?tail=300`)
+    logsModal.text = (res && res.logs) || '(暂无日志)'
+  } catch (e) {
+    logsModal.error = e.message || '读取日志失败'
+  } finally {
+    logsModal.loading = false
+  }
+}
+function copyLogs() {
+  copyText(logsModal.text || '', '容器日志')
+}
+
 const filteredConns = computed(() => {
   const q = search.value.trim().toLowerCase()
   return conns.value.filter((d) => !q || (d.name + ' ' + d.endpoint).toLowerCase().includes(q))
@@ -236,7 +256,7 @@ watch(() => store.dockerVersion, loadConns)
                     <td>
                       <div class="row-actions">
                         <button class="btn btn-ghost btn-sm" @click="toggleContainer(c)">{{ c.state === 'running' ? '停止' : '启动' }}</button>
-                        <button class="btn btn-ghost btn-sm" @click="toast('查看容器日志后续版本支持')">日志</button>
+                        <button class="btn btn-ghost btn-sm" @click="openLogs(c)">日志</button>
                       </div>
                     </td>
                   </tr>
@@ -295,5 +315,23 @@ watch(() => store.dockerVersion, loadConns)
         </div>
       </template>
     </section>
+    <div v-if="logsModal.open" class="modal-mask" @click.self="logsModal.open = false">
+      <div class="modal" style="width: min(920px, 92vw)">
+        <div class="modal-head">
+          <h3>容器日志 · {{ logsModal.name }} <span class="hint" style="font-weight:400">最近 300 行</span></h3>
+          <button class="btn btn-ghost btn-sm" @click="logsModal.open = false">✕</button>
+        </div>
+        <div class="modal-body" style="gap:8px">
+          <div v-if="logsModal.error" class="err-banner">{{ logsModal.error }}</div>
+          <div v-else-if="logsModal.loading" class="loading-box"><span class="spin lg"></span><span>正在读取容器日志…</span></div>
+          <pre v-else class="docker-logs-pre">{{ logsModal.text }}</pre>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-sm" :disabled="!logsModal.text" @click="copyLogs">复制日志</button>
+          <span class="spacer"></span>
+          <button class="btn btn-primary" @click="logsModal.open = false">关闭</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>

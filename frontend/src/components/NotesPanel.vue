@@ -402,8 +402,6 @@ onBeforeUnmount(() => {
       <div v-else-if="selected.type === 'sheet'" class="sheet-wrap">
         <div class="sheet-toolbar">
           <button class="sheet-tabbtn on">开始</button>
-          <button class="sheet-tabbtn" @click="toast('公式（后续版本支持）')">公式</button>
-          <button class="sheet-tabbtn" @click="toast('视图（后续版本支持）')">视图</button>
           <span class="hint">协同表格 · 点击单元格直接编辑，自动保存</span>
         </div>
         <div class="sheet-formula">

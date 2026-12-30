@@ -13,7 +13,13 @@ const filesW = usePanelWidth('ops-files-list', 300, 220, 600)
 
 const fileConnId = ref('')
 
+const serverQ = ref('')
 const sshList = computed(() => store.connections.filter((c) => c.type === 'SSH'))
+const filteredSsh = computed(() => {
+  const q = serverQ.value.trim().toLowerCase()
+  if (!q) return sshList.value
+  return sshList.value.filter((c) => (c.name + ' ' + c.host + ' ' + c.port + ' ' + (c.username || '')).toLowerCase().includes(q))
+})
 const onlineCount = computed(() => sshList.value.filter((c) => store.status[c.id] === 'ok' || store.opsTerminalConn === c.id).length)
 const termConn = computed(() => (store.opsTerminalConn ? findConn(store.opsTerminalConn) : null))
 const tunnelConns = computed(() => store.connections.filter((c) => c.sshTunnelId))
@@ -99,8 +105,11 @@ onMounted(async () => {
           </div>
           <button class="btn btn-primary btn-sm" @click="openModal({ type: 'conn-wizard' })">＋ 新建连接</button>
         </div>
+        <div v-if="sshList.length" class="lp-search ops-srv-search">
+          <input v-model="serverQ" class="input" placeholder="搜索服务器名称 / 主机 / 用户名" data-global-search />
+        </div>
         <div class="srv-list">
-          <div v-for="c in sshList" :key="c.id" class="srv-card" @contextmenu="serverCtx($event, c)">
+          <div v-for="c in filteredSsh" :key="c.id" class="srv-card" @contextmenu="serverCtx($event, c)">
             <div class="srv-main">
               <div class="srv-name"><span class="dot" :class="{ ok: store.status[c.id] === 'ok' || store.opsTerminalConn === c.id }"></span> {{ c.name }} <span class="badge badge-cyan">SSH</span></div>
               <div class="srv-sub">{{ c.username }}@{{ c.host }}:{{ c.port }}</div>
@@ -115,6 +124,7 @@ onMounted(async () => {
               <button class="btn btn-ghost btn-sm danger" @click="removeConn(c)">删除</button>
             </div>
           </div>
+          <div v-if="sshList.length && !filteredSsh.length" class="lp-empty" style="padding:18px">没有匹配的服务器</div>
           <div v-if="!sshList.length" class="ws-empty">
             <div class="we-icon">🖥️</div>
             <h3>还没有 SSH 连接</h3>

@@ -40,8 +40,41 @@ const detailLoadedAt = ref(0)
 const newKey = ref(null)
 const cliInput = ref('')
 const cliLog = ref([])
-const cliHist = ref([])
+const REDIS_UI_KEY = 'ops_redis_ui_' + props.conn.id
+const REDIS_HIST_KEY = 'ops_redis_cli_hist_' + props.conn.id
+function readRedisUi() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(REDIS_UI_KEY) || 'null')
+    return raw && typeof raw === 'object' ? raw : null
+  } catch (e) { return null }
+}
+function readRedisHist() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(REDIS_HIST_KEY) || '[]')
+    return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string').slice(-200) : []
+  } catch (e) { return [] }
+}
+const cliHist = ref(readRedisHist())
 const cliHistIdx = ref(-1)
+let redisUiSaveTimer = null
+function saveRedisUi() {
+  try {
+    localStorage.setItem(REDIS_UI_KEY, JSON.stringify({
+      dbIndex: dbIndex.value,
+      pattern: pattern.value,
+      selectedKey: selectedKey.value,
+      activeRTab: activeRTab.value
+    }))
+  } catch (e) { /* ignore */ }
+}
+function saveRedisHist() {
+  try { localStorage.setItem(REDIS_HIST_KEY, JSON.stringify(cliHist.value.slice(-200))) } catch (e) { /* ignore */ }
+}
+watch(cliHist, saveRedisHist, { deep: true })
+watch(() => [dbIndex.value, pattern.value, selectedKey.value, activeRTab.value], () => {
+  if (redisUiSaveTimer) clearTimeout(redisUiSaveTimer)
+  redisUiSaveTimer = setTimeout(saveRedisUi, 300)
+})
 const cliRunning = ref(false)
 const cliOutRef = ref(null)
 const cliInputRef = ref(null)
@@ -870,8 +903,20 @@ function slowlogTime(ts) {
   try { return new Date(Number(ts) * 1000).toLocaleString() } catch (e) { return String(ts) }
 }
 
-onMounted(() => {
-  init()
+onMounted(async () => {
+  const st = readRedisUi()
+  if (st) {
+    if (Number.isFinite(Number(st.dbIndex))) dbIndex.value = Math.max(0, Math.min(15, Number(st.dbIndex)))
+    if (typeof st.pattern === 'string') pattern.value = st.pattern
+    if (['info', 'key', 'cli'].includes(st.activeRTab)) activeRTab.value = st.activeRTab
+    selectedKey.value = typeof st.selectedKey === 'string' ? st.selectedKey : ''
+  }
+  await init()
+  if (st && st.activeRTab === 'key' && selectedKey.value) {
+    openKeyDetail({ key: selectedKey.value })
+  } else if (st && st.activeRTab === 'cli') {
+    activeRTab.value = 'cli'
+  }
   ttlTimer = setInterval(() => {
     nowMs.value = Date.now()
     const d = detail.value
@@ -884,6 +929,9 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (ttlTimer) clearInterval(ttlTimer)
+  if (redisUiSaveTimer) { clearTimeout(redisUiSaveTimer); redisUiSaveTimer = null }
+  saveRedisUi()
+  saveRedisHist()
 })
 
 watch(() => props.conn.id, () => {
@@ -1005,9 +1053,7 @@ watch(() => props.conn.id, () => {
           </template>
         </button>
         <button class="rd-rtab" :class="{ active: activeRTab === 'cli' }" title="Redis 命令行（raw command）" @click="showCli">命令行</button>
-        <button class="rd-rtab off" title="后续版本支持" @click="toast('慢日志（后续版本支持）')">慢日志</button>
-        <button class="rd-rtab off" title="后续版本支持" @click="toast('监控命令（后续版本支持）')">监控命令</button>
-        <button class="rd-rtab off" title="后续版本支持" @click="toast('发布/订阅（后续版本支持）')">发布/订阅</button>
+        <button class="rd-rtab" :class="{ active: diag.open && diag.tab === 'slowlog' }" title="查看 Redis 慢查询日志" @click="openDiag('slowlog')">慢日志</button>
       </div>
 
       <!-- 详情: Redis server information -->

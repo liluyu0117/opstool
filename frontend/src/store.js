@@ -12,8 +12,19 @@ function readDevSession() {
 }
 const devSession = readDevSession()
 
+const UI_SESSION_KEY = 'ops_ui_session_v1'
+function readUiSession() {
+  try {
+    if (typeof localStorage === 'undefined') return {}
+    const raw = JSON.parse(localStorage.getItem(UI_SESSION_KEY) || '{}')
+    return raw && typeof raw === 'object' ? raw : {}
+  } catch (e) { return {} }
+}
+const uiSession = readUiSession()
+const VALID_PAGES = ['home', 'dev', 'ops', 'test', 'tools', 'calendar', 'settings']
+
 export const store = reactive({
-  page: 'home',
+  page: VALID_PAGES.includes(uiSession.page) ? uiSession.page : 'home',
   connections: [],
   connGroups: [], // connection groups (folders) from /api/connections/groups
   status: {}, // connId -> 'ok' | 'fail'
@@ -22,7 +33,7 @@ export const store = reactive({
   notesVersion: 0,
   mysqlSchemaVersion: 0,
 
-  selectedHome: null,
+  selectedHome: uiSession.selectedHome || null,
   homeSearch: '',
 
   selectedDb: devSession.selectedDb || null,
@@ -32,14 +43,17 @@ export const store = reactive({
   devSub: devSession.devSub || null, // 'mysql' | 'redis'
   devLeftTab: ['conn', 'sql', 'audit'].includes(devSession.devLeftTab) ? devSession.devLeftTab : 'conn', // 'conn' | 'sql' | 'audit' (开发页左侧)
 
-  opsTab: 'servers',
+  opsTab: ['servers', 'docker', 'files', 'tunnels'].includes(uiSession.opsTab) ? uiSession.opsTab : 'servers',
   opsTerminalConn: null,
+  testTab: ['capture', 'api', 'test'].includes(uiSession.testTab) ? uiSession.testTab : 'capture',
+  apiPendingSaved: null,
+  calendarPending: null,
   dockerSelected: null,
   dockerConnected: null,
 
-  toolCat: 'dev',
-  toolKey: 'json',
-  noteId: null,
+  toolCat: ['dev', 'convert', 'encrypt', 'web', 'office', 'notes'].includes(uiSession.toolCat) ? uiSession.toolCat : 'dev',
+  toolKey: uiSession.toolKey || 'json',
+  noteId: uiSession.noteId || null,
   noteSearch: ''
 })
 
@@ -56,8 +70,23 @@ function saveDevSession() {
     }))
   } catch (e) { /* ignore */ }
 }
+function saveUiSession() {
+  try {
+    if (typeof localStorage === 'undefined') return
+    localStorage.setItem(UI_SESSION_KEY, JSON.stringify({
+      page: store.page,
+      opsTab: store.opsTab,
+      testTab: store.testTab,
+      toolCat: store.toolCat,
+      toolKey: store.toolKey,
+      noteId: store.noteId,
+      selectedHome: store.selectedHome
+    }))
+  } catch (e) { /* ignore */ }
+}
 try {
   watch(() => [store.selectedDb, store.devConn, store.devTabs, store.devSub, store.devLeftTab], saveDevSession, { deep: true })
+  watch(() => [store.page, store.opsTab, store.testTab, store.toolCat, store.toolKey, store.noteId, store.selectedHome], saveUiSession, { deep: true })
 } catch (e) { /* ignore */ }
 
 export async function loadConnections() {

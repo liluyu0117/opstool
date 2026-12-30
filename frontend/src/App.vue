@@ -19,10 +19,14 @@ import ShareModal from './components/ShareModal.vue'
 import ShareCenterModal from './components/ShareCenterModal.vue'
 import DockerModal from './components/DockerModal.vue'
 import NoteModal from './components/NoteModal.vue'
+import CommandPalette from './components/CommandPalette.vue'
+import ShortcutsHelp from './components/ShortcutsHelp.vue'
 
 const views = { home: HomeView, dev: DevView, ops: OpsView, test: TestView, tools: ToolsView, calendar: CalendarView, settings: SettingsView }
 // Keep visited top-level pages mounted (hidden with v-show) so switching tabs never loses page state.
 const visited = reactive({ [store.page]: true })
+const paletteOpen = ref(false)
+const shortcutsOpen = ref(false)
 watch(() => store.page, (p) => {
   if (p) visited[p] = true
   if (pageFind.open) closePageFind()
@@ -107,23 +111,122 @@ function onFindInput(e) {
   runPageFind(e.target.value)
 }
 
+function isTypingTarget(t) {
+  if (!t) return false
+  const tag = (t.tagName || '').toLowerCase()
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return true
+  return !!(t.isContentEditable || (t.closest && t.closest('[contenteditable="true"]')))
+}
+function focusCurrentSearch() {
+  const pages = Array.from(document.querySelectorAll('main > .page')).filter((p) => {
+    const cs = getComputedStyle(p)
+    return cs.display !== 'none' && cs.visibility !== 'hidden'
+  })
+  const root = pages[pages.length - 1]
+  if (!root) return false
+  const sels = [
+    '.lp-search input', '.api-side-search input', '.search-box', '.cal-head input',
+    'input[placeholder*="搜索"]', 'input[placeholder*="查找"]', 'input[placeholder*="筛选"]',
+    '.audit-filters input', '.tr-top input[placeholder*="搜索"]', 'input[data-global-search]'
+  ]
+  for (const sel of sels) {
+    const els = Array.from(root.querySelectorAll(sel)).filter((el) => {
+      if (el.disabled || el.readOnly || el.type === 'hidden' || el.type === 'checkbox' || el.type === 'radio') return false
+      const r = el.getBoundingClientRect()
+      return r.width > 4 && r.height > 4 && getComputedStyle(el).visibility !== 'hidden'
+    })
+    if (els.length) {
+      const el = els[0]
+      el.focus()
+      try { el.select() } catch (e) { /* ignore */ }
+      return true
+    }
+  }
+  return false
+}
+function toggleQuickTheme() {
+  const next = settings.theme === 'dark' ? 'light' : 'dark'
+  updateSettings({ theme: next })
+  toast('界面主题已切换为：' + (next === 'dark' ? '深色' : '浅色'), 'success', 1600)
+}
+
 function onKey(e) {
   if (e.key === 'Escape') {
+    if (paletteOpen.value) { paletteOpen.value = false; e.preventDefault(); return }
+    if (shortcutsOpen.value) { shortcutsOpen.value = false; e.preventDefault(); return }
     if (pageFind.open) { closePageFind(); e.preventDefault(); return }
     if (ui.ask) answerAsk(null)
     else if (store.ctx) closeCtx()
     else if (store.modal) closeModal()
-    // 让页面内自定义弹窗/面板也能响应 Esc
     window.dispatchEvent(new CustomEvent('ops-esc'))
     return
   }
   const mod = e.ctrlKey || e.metaKey
-  if (!mod || e.altKey || e.shiftKey) return
-  if (e.key === 'f' || e.key === 'F') {
+  const alt = e.altKey
+  // Ctrl+K: global command palette
+  if (mod && !alt && !e.shiftKey && (e.key === 'k' || e.key === 'K')) {
     e.preventDefault()
     e.stopPropagation()
-    showPageFind()
+    paletteOpen.value = !paletteOpen.value
+    return
   }
+  // Alt+1..7: top-level page shortcuts
+  if (alt && !mod && !e.shiftKey && /^[1-7]$/.test(e.key || '')) {
+    e.preventDefault()
+    const target = navs[Number(e.key) - 1]
+    if (target) go(target.key)
+    return
+  }
+  // Alt+T: toggle light/dark theme
+  if (alt && !mod && !e.shiftKey && (e.key === 't' || e.key === 'T')) {
+    e.preventDefault()
+    toggleQuickTheme()
+    return
+  }
+  // Ctrl+1/2/3: dev left sidebar tabs
+  if (mod && !alt && !e.shiftKey && /^[123]$/.test(e.key || '')) {
+    e.preventDefault()
+    const tabs = ['conn', 'sql', 'audit']
+    store.devLeftTab = tabs[Number(e.key) - 1]
+    go('dev')
+    return
+  }
+  if (mod && !alt && !e.shiftKey) {
+    const key = String(e.key || '').toLowerCase()
+    if (key === 'f') {
+      e.preventDefault()
+      e.stopPropagation()
+      paletteOpen.value = false
+      showPageFind()
+      return
+    }
+    if (key === 't') {
+      e.preventDefault()
+      if (paletteOpen.value) { paletteOpen.value = false; return }
+      return
+    }
+    if (key === 'w') {
+      e.preventDefault()
+      if (paletteOpen.value) { paletteOpen.value = false; return }
+      return
+    }
+  }
+  if (!mod && !alt && !isTypingTarget(e.target)) {
+    if (e.key === '/') {
+      if (paletteOpen.value || shortcutsOpen.value) return
+      if (focusCurrentSearch()) e.preventDefault()
+      return
+    }
+    if (e.key === '?') {
+      e.preventDefault()
+      paletteOpen.value = false
+      shortcutsOpen.value = true
+    }
+  }
+}
+
+function onOpenShortcuts() {
+  shortcutsOpen.value = true
 }
 
 onMounted(() => {
@@ -131,11 +234,13 @@ onMounted(() => {
   loadConnections().catch((e) => toast(e.message, 'error'))
   document.addEventListener('keydown', onKey, true)
   document.addEventListener('click', closeCtx)
+  window.addEventListener('ops-open-shortcuts', onOpenShortcuts)
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKey, true)
   document.removeEventListener('click', closeCtx)
+  window.removeEventListener('ops-open-shortcuts', onOpenShortcuts)
 })
 </script>
 
@@ -158,6 +263,7 @@ onBeforeUnmount(() => {
       </nav>
       <div class="top-actions">
         <span class="env-pill"><span class="dot ok"></span> 本地模式</span>
+        <button class="btn btn-ghost btn-sm top-cmdk-btn" title="全局命令面板（Ctrl+K）" @click="paletteOpen = true"><span class="cmdk-btn-ico">⌕</span> 搜索 <kbd>Ctrl K</kbd></button>
         <button class="btn btn-ghost btn-sm top-theme-btn" title="切换界面主题（浅色 / 深色 / 跟随系统）" @click="openThemeMenu($event)">{{ themeMeta.icon }} {{ themeMeta.label }}</button>
         <button class="btn btn-ghost btn-sm" @click="openModal({ type: 'share-center', tab: 'mine' })">⇄ 共享中心</button>
         <div class="avatar" title="本地用户">本</div>
@@ -239,6 +345,9 @@ onBeforeUnmount(() => {
         </button>
       </template>
     </div>
+
+    <CommandPalette v-if="paletteOpen" @close="paletteOpen = false" />
+    <ShortcutsHelp v-if="shortcutsOpen" @close="shortcutsOpen = false" />
 
     <div class="toast-stack">
       <div v-for="t in ui.toasts" :key="t.id" class="toast" :class="'toast-' + t.type">

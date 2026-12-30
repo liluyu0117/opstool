@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { api } from '../api.js'
+import { store } from '../store.js'
 import { toast, copyText, fmtSize, askText, askConfirm } from '../ui.js'
 import { openCtx } from '../store.js'
 import DropSelect from './DropSelect.vue'
@@ -145,8 +146,51 @@ function snapshotTab() {
   t.response = response.value
   t.sendError = sendError.value
 }
+const API_TABS_KEY = 'ops_api_tabs_v1'
+let apiSaveTimer = null
+function persistApiState() {
+  try {
+    const active = reqTabs.value.find((x) => x.key === activeTabKey.value)
+    const tabsData = reqTabs.value.map((t) => {
+      const r = t === active ? normalizeRequest(JSON.parse(JSON.stringify(req))) : t.req
+      return { key: t.key, title: t === active ? tabTitleOf(r) : t.title, req: r }
+    })
+    localStorage.setItem(API_TABS_KEY, JSON.stringify({
+      tabs: tabsData,
+      activeTabKey: activeTabKey.value,
+      tabSeq,
+      reqTab: reqTab.value
+    }))
+  } catch (e) { /* ignore */ }
+}
+function schedulePersistApi() {
+  if (apiSaveTimer) clearTimeout(apiSaveTimer)
+  apiSaveTimer = setTimeout(persistApiState, 350)
+}
+watch(
+  () => JSON.stringify({ req, tabs: reqTabs.value.map((t) => ({ key: t.key, title: t.title, req: t.req })), active: activeTabKey.value, reqTab: reqTab.value }),
+  schedulePersistApi
+)
 function initTabs() {
   if (reqTabs.value.length) return
+  try {
+    const raw = JSON.parse(localStorage.getItem(API_TABS_KEY) || 'null')
+    if (raw && Array.isArray(raw.tabs) && raw.tabs.length) {
+      reqTabs.value = raw.tabs.map((t, i) => ({
+        key: t.key || ('t' + (i + 1)),
+        title: t.title || '新请求',
+        req: normalizeRequest(t.req || {}),
+        response: null,
+        sendError: ''
+      }))
+      tabSeq = Math.max(Number(raw.tabSeq) || 1, reqTabs.value.length + 1)
+      activeTabKey.value = reqTabs.value.some((x) => x.key === raw.activeTabKey) ? raw.activeTabKey : reqTabs.value[0].key
+      const cur = reqTabs.value.find((x) => x.key === activeTabKey.value)
+      if (cur) Object.assign(req, normalizeRequest(cur.req))
+      if (typeof raw.reqTab === 'string' && raw.reqTab) reqTab.value = raw.reqTab
+      return
+    }
+  } catch (e) { /* ignore */ }
   const key = 't' + tabSeq++
   const n = normalizeRequest(JSON.parse(JSON.stringify(req)))
   reqTabs.value.push({ key, title: tabTitleOf(n), req: n, response: null, sendError: '' })
@@ -318,7 +362,32 @@ async function loadHistory() {
   } catch (e) { /* ignore */ }
 }
 function onApiKeydown(e) {
+  const activeHere = store.page === 'test' && store.testTab === 'api'
   const mod = e.ctrlKey || e.metaKey
+  if (activeHere && mod && !e.altKey && !e.shiftKey) {
+    if (e.key === 't' || e.key === 'T') {
+      e.preventDefault()
+      newTab()
+      return
+    }
+    if (e.key === 'w' || e.key === 'W') {
+      e.preventDefault()
+      if (reqTabs.value.length) closeTab(activeTabKey.value)
+      return
+    }
+    if (e.key === 'e' || e.key === 'E') {
+      e.preventDefault()
+      const names = envNames.value || []
+      if (names.length) {
+        const cur = apiEnvState.active
+        const idx = names.indexOf(cur)
+        const next = names[(idx + 1) % names.length]
+        setActiveEnv(next)
+        toast('当前环境：' + next, 'success')
+      }
+      return
+    }
+  }
   if (mod && !e.altKey && !e.shiftKey) {
     if (e.key === 'Enter') {
       e.preventDefault()
@@ -341,6 +410,16 @@ function onApiKeydown(e) {
   }
 }
 
+watch(() => store.apiPendingSaved, (p) => {
+  if (!p || !p.item) return
+  const it = p.item
+  store.apiPendingSaved = null
+  newTab({ ...(it.request || {}), id: it.id, name: it.name, group: it.group, tags: it.tags || [] }, { silent: true })
+  sideTab.value = 'saved'
+  reqTab.value = 'params'
+  toast('已载入接口：' + it.name, 'success')
+}, { immediate: true })
+
 onMounted(async () => {
   initTabs()
   window.addEventListener('keydown', onApiKeydown)
@@ -349,6 +428,8 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onApiKeydown)
   if (controller) controller.abort()
+  if (apiSaveTimer) { clearTimeout(apiSaveTimer); apiSaveTimer = null }
+  persistApiState()
 })
 
 // 从抓包记录 / 其他入口回填请求

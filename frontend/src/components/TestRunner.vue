@@ -39,6 +39,7 @@ function blankCase() {
 
 const cases = ref([])
 const searchQ = ref('')
+const batchOnlyFailed = ref(false)
 const form = reactive(blankCase())
 const loading = ref(false)
 const running = ref(false)
@@ -413,8 +414,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         </div>
         <div class="tr-result-body">
           <template v-if="batchResult">
-            <div class="tr-batch-summary">共 {{ batchResult.total }} 条：通过 <b class="tr-ok">{{ batchResult.passed }}</b>，失败 <b class="tr-bad">{{ batchResult.failed }}</b></div>
-            <div v-for="(r, i) in batchResult.results" :key="i" class="tr-batch-row" :class="{ bad: !r.ok }">
+            <div class="tr-batch-summary">共 {{ batchResult.total }} 条：通过 <b class="tr-ok">{{ batchResult.passed }}</b>，失败 <b class="tr-bad">{{ batchResult.failed }}</b><button v-if="batchResult.failed" class="btn btn-ghost btn-sm" style="margin-left:8px" @click="batchOnlyFailed = !batchOnlyFailed">{{ batchOnlyFailed ? '显示全部' : '只看失败' }}</button></div>
+            <div v-for="(r, i) in (batchOnlyFailed ? batchResult.results.filter((x) => !x.ok) : batchResult.results)" :key="i" class="tr-batch-row" :class="{ bad: !r.ok }">
               <span class="tr-verdict" :class="r.ok ? 'ok' : 'bad'">{{ r.ok ? '✓' : '✗' }}</span>
               <span class="tr-batch-name">{{ r.name }}</span>
               <span class="cap-status" :class="statusClass(r)">{{ r.status || 'ERR' }}</span>
