@@ -1,6 +1,16 @@
-import { reactive } from 'vue'
+import { reactive, watch } from 'vue'
 import { api } from './api.js'
 import { toast } from './ui.js'
+
+const DEV_SESSION_KEY = 'ops_dev_session_v1'
+function readDevSession() {
+  try {
+    if (typeof localStorage === 'undefined') return {}
+    const raw = JSON.parse(localStorage.getItem(DEV_SESSION_KEY) || '{}')
+    return raw && typeof raw === 'object' ? raw : {}
+  } catch (e) { return {} }
+}
+const devSession = readDevSession()
 
 export const store = reactive({
   page: 'home',
@@ -15,12 +25,12 @@ export const store = reactive({
   selectedHome: null,
   homeSearch: '',
 
-  selectedDb: null,
+  selectedDb: devSession.selectedDb || null,
   dbSearch: '',
-  devConn: null,
-  devTabs: [], // opened connection ids (multiple connections can stay open at once)
-  devSub: null, // 'mysql' | 'redis'
-  devLeftTab: 'conn', // 'conn' | 'sql' (开发页左侧：数据库连接 / SQL 库)
+  devConn: devSession.devConn || null,
+  devTabs: Array.isArray(devSession.devTabs) ? devSession.devTabs.slice() : [], // opened connection ids (multiple connections can stay open at once)
+  devSub: devSession.devSub || null, // 'mysql' | 'redis'
+  devLeftTab: ['conn', 'sql', 'audit'].includes(devSession.devLeftTab) ? devSession.devLeftTab : 'conn', // 'conn' | 'sql' | 'audit' (开发页左侧)
 
   opsTab: 'servers',
   opsTerminalConn: null,
@@ -32,6 +42,23 @@ export const store = reactive({
   noteId: null,
   noteSearch: ''
 })
+
+// Persist dev navigation/session across app reloads (workbenches themselves stay alive via KeepAlive).
+function saveDevSession() {
+  try {
+    if (typeof localStorage === 'undefined') return
+    localStorage.setItem(DEV_SESSION_KEY, JSON.stringify({
+      selectedDb: store.selectedDb,
+      devConn: store.devConn,
+      devTabs: store.devTabs || [],
+      devSub: store.devSub,
+      devLeftTab: store.devLeftTab
+    }))
+  } catch (e) { /* ignore */ }
+}
+try {
+  watch(() => [store.selectedDb, store.devConn, store.devTabs, store.devSub, store.devLeftTab], saveDevSession, { deep: true })
+} catch (e) { /* ignore */ }
 
 export async function loadConnections() {
   const [conns, groups] = await Promise.all([

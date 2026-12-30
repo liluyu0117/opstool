@@ -6,12 +6,12 @@ import { applyTheme, settings, updateSettings } from './settings.js'
 
 // 页面按需懒加载，减小首屏体积
 const HomeView = defineAsyncComponent(() => import('./views/HomeView.vue'))
-const DevView = defineAsyncComponent(() => import('./views/DevView.vue'))
 const OpsView = defineAsyncComponent(() => import('./views/OpsView.vue'))
 const TestView = defineAsyncComponent(() => import('./views/TestView.vue'))
 const ToolsView = defineAsyncComponent(() => import('./views/ToolsView.vue'))
 const CalendarView = defineAsyncComponent(() => import('./views/CalendarView.vue'))
 const SettingsView = defineAsyncComponent(() => import('./views/SettingsView.vue'))
+import DevView from './views/DevView.vue'
 import NewConnWizard from './components/NewConnWizard.vue'
 import ConnEditModal from './components/ConnEditModal.vue'
 import ShareModal from './components/ShareModal.vue'
@@ -156,7 +156,11 @@ onBeforeUnmount(() => {
     </header>
 
     <main>
-      <component :is="currentView" :key="store.page" />
+      <!-- 开发页保持挂载：切换顶部 tab 时保留打开的连接、工作台页签、库表树展开与查询结果等状态 -->
+      <KeepAlive>
+        <DevView v-if="store.page === 'dev'" />
+      </KeepAlive>
+      <component v-if="store.page !== 'dev'" :is="currentView" :key="store.page" />
     </main>
 
     <NewConnWizard v-if="store.modal?.type === 'conn-wizard'" />

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { api } from '../api.js'
 import { store, loadConnections, findConn, openModal, openCtx, markStatus, createConnGroup, moveConnToGroup } from '../store.js'
 import { toast, TYPE_META, copyText, askConfirm, askText } from '../ui.js'
@@ -376,6 +376,19 @@ watch(() => store.devLeftTab, (tab) => {
 })
 
 onBeforeUnmount(stopAuditPoll)
+let devDeactivated = false
+onDeactivated(() => {
+  devDeactivated = true
+  stopAuditPoll()
+})
+onActivated(() => {
+  if (!devDeactivated) return
+  devDeactivated = false
+  if (store.devLeftTab === 'audit') {
+    loadSqlAudit()
+    startAuditPoll()
+  }
+})
 
 function switchLeftTab(tab) {
   store.devLeftTab = tab

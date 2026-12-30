@@ -3025,17 +3025,68 @@ watch(() => [activeQuery.value?.connId, activeQuery.value?.db], ([cid, db]) => {
 }, { immediate: true })
 watch(activeKey, () => closeAc())
 
+const WB_TREE_KEY = 'ops_mysql_tree_' + connId
+function readWbTreeState() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(WB_TREE_KEY) || 'null')
+    return raw && typeof raw === 'object' ? raw : null
+  } catch (e) { return null }
+}
+function saveWbTreeState() {
+  try {
+    localStorage.setItem(WB_TREE_KEY, JSON.stringify({
+      expandedDbs: Array.from(expandedDbs),
+      expandedCats: Array.from(expandedCats),
+      expandedTables: Array.from(expandedTables),
+      expandedSubs: Array.from(expandedSubs),
+      selectedDb: selectedDb.value || '',
+      treeSel: treeSel.value || ''
+    }))
+  } catch (e) { /* ignore */ }
+}
+watch(
+  () => [
+    Array.from(expandedDbs),
+    Array.from(expandedCats),
+    Array.from(expandedTables),
+    Array.from(expandedSubs),
+    selectedDb.value,
+    treeSel.value
+  ],
+  saveWbTreeState,
+  { deep: true }
+)
+
 onMounted(async () => {
   try { savedQueries.value = JSON.parse(localStorage.getItem('ops_saved_queries_' + connId) || '[]') } catch (e) { savedQueries.value = [] }
   loadHistory()
   window.addEventListener('mouseup', endRowDrag)
   window.addEventListener('keydown', onWinKeydown)
   tickTimer = setInterval(() => { nowTick.value = Date.now() }, 500)
+  // restore previously expanded database/table tree (survives reload/restart; tab switches are kept alive)
+  const treeState = readWbTreeState()
+  if (treeState) {
+    for (const db of (treeState.expandedDbs || [])) if (typeof db === 'string' && db) expandedDbs.add(db)
+    for (const k of (treeState.expandedCats || [])) if (typeof k === 'string' && k) expandedCats.add(k)
+    for (const k of (treeState.expandedTables || [])) if (typeof k === 'string' && k) expandedTables.add(k)
+    for (const k of (treeState.expandedSubs || [])) if (typeof k === 'string' && k) expandedSubs.add(k)
+    if (treeState.selectedDb) selectedDb.value = treeState.selectedDb
+    if (treeState.treeSel) treeSel.value = treeState.treeSel
+  }
   // do not open any database on connect: the workspace stays blank until the user opens one
   await loadDbs()
+  if (treeState) {
+    if (selectedDb.value && dbs.value.length && !dbs.value.includes(selectedDb.value)) selectedDb.value = ''
+    for (const db of Array.from(expandedDbs)) ensureObjects(db)
+    for (const key of Array.from(expandedTables)) {
+      const i = key.indexOf('.')
+      if (i > 0) ensureTableMeta(key.slice(0, i), key.slice(i + 1))
+    }
+  }
 })
 
 onBeforeUnmount(() => {
+  saveWbTreeState()
   window.removeEventListener('mouseup', endRowDrag)
   window.removeEventListener('keydown', onWinKeydown)
   if (queryEditorDrag) onQuerySplitterUp()
