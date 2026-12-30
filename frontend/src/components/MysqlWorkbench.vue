@@ -1173,7 +1173,7 @@ async function openTable(db, table) {
     tabs.value.push({
       key, kind: 'table', title: '表 · ' + table, db, table, subTab: 'data',
       data: null, meta: null, loading: false, error: '', errorDetail: '', metaError: '', metaErrorDetail: '', showErrDetail: false,
-      page: 1, size: 100, total: 0, orderBy: '', orderDir: 'asc', filter: '',
+      page: 1, size: 100, total: 0, totalApprox: true, totalExact: false, hasMore: false, loadSeq: 0, orderBy: '', orderDir: 'asc', filter: '',
       showFilter: false, filters: [], sorts: [], appliedFilters: [], appliedSorts: [],
       primaryKeys: [], editable: false, editableReason: '', edits: {}, deleted: {}, newRows: [], saving: false, editing: null,
       selectedRows: {}, selAnchor: null, selCell: null, cellSel: null, cellAnchor: null, colSel: null, colAnchor: null, dragging: false,
@@ -1197,12 +1197,47 @@ async function loadTableMeta(tab) {
   }
 }
 
+function tablePageCount(tab) {
+  if (!tab) return 1
+  if (tab.total > 0) return Math.max(1, Math.ceil(tab.total / (tab.size || 100)))
+  return Math.max(tab.page || 1, 1)
+}
+
+function tableHasNext(tab) {
+  if (!tab) return false
+  if (tab.hasMore !== undefined && tab.hasMore !== null) return !!tab.hasMore
+  return (tab.page || 1) < tablePageCount(tab)
+}
+
+function tableTotalText(tab) {
+  if (!tab) return ''
+  if (tab.total > 0) return (tab.totalApprox ? '约 ' : '共 ') + tab.total + ' 条'
+  if (tab.totalExact) return '共 0 条'
+  return '统计中…'
+}
+
+async function loadTableCount(tab, countQs, loadSeq, ctrl) {
+  try {
+    const res = await api.get('/api/mysql/table-count?' + countQs.toString(), { signal: ctrl.signal })
+    if (!tab || tab.loadSeq !== loadSeq) return
+    const total = Number(res.total) || 0
+    tab.total = total
+    tab.totalExact = true
+    tab.totalApprox = false
+    tab.hasMore = tab.page < Math.max(1, Math.ceil(total / (tab.size || 100)))
+  } catch (e) {
+    // Exact count is best-effort in the background; the grid stays usable with the estimated total.
+  }
+}
+
 async function loadTableData(tab) {
   if (tab.abort) {
     try { tab.abort.abort() } catch (e) { /* ignore */ }
   }
   const ctrl = new AbortController()
   tab.abort = ctrl
+  const loadSeq = (tab.loadSeq || 0) + 1
+  tab.loadSeq = loadSeq
   tab.loading = true
   tab.loadingStart = Date.now()
   tab.error = ''
@@ -1219,8 +1254,12 @@ async function loadTableData(tab) {
       qs.set('orderDir', tab.orderDir)
     }
     const res = await api.get('/api/mysql/table-data?' + qs.toString(), { signal: ctrl.signal })
+    if (tab.loadSeq !== loadSeq) return
     tab.data = { columns: res.columns, rows: res.rows }
     tab.total = res.total
+    tab.totalApprox = res.totalApprox !== false
+    tab.totalExact = res.totalExact === true
+    tab.hasMore = !!res.hasMore
     tab.page = res.page || tab.page
     tab.primaryKeys = res.primaryKeys || []
     tab.editable = !!res.editable
@@ -1237,12 +1276,21 @@ async function loadTableData(tab) {
     tab.colSel = null
     tab.colAnchor = null
     tab.dragging = false
+    if (tab.abort === ctrl) {
+      tab.abort = null
+      tab.loading = false
+      tab.loadingStart = null
+    }
+    // Rows are on screen now; resolve the exact row count in the background.
+    const countQs = new URLSearchParams({ connId, database: tab.db, table: tab.table })
+    if (af.length) countQs.set('filters', JSON.stringify(af))
+    else if (tab.filter && tab.filter.trim()) countQs.set('filter', tab.filter.trim())
+    loadTableCount(tab, countQs, loadSeq, ctrl)
   } catch (e) {
     if (!(e && e.name === 'AbortError')) {
       tab.error = e.message
       tab.errorDetail = e.detail || ''
     }
-  } finally {
     if (tab.abort === ctrl) {
       tab.abort = null
       tab.loading = false
@@ -3225,7 +3273,7 @@ function restoreWbTabsState(st) {
       tabs.value.push({
         key, kind: 'table', title: t.title || ('表 · ' + t.table), db: t.db, table: t.table, subTab: t.subTab || 'data',
         data: null, meta: null, loading: false, error: '', errorDetail: '', metaError: '', metaErrorDetail: '', showErrDetail: false,
-        page: t.page || 1, size: t.size || 100, total: 0, orderBy: t.orderBy || '', orderDir: t.orderDir || 'asc', filter: t.filter || '',
+        page: t.page || 1, size: t.size || 100, total: 0, totalApprox: true, totalExact: false, hasMore: false, loadSeq: 0, orderBy: t.orderBy || '', orderDir: t.orderDir || 'asc', filter: t.filter || '',
         showFilter: false, filters: [], sorts: [], appliedFilters: Array.isArray(t.appliedFilters) ? t.appliedFilters : [],
         appliedSorts: Array.isArray(t.appliedSorts) ? t.appliedSorts : [], primaryKeys: [], editable: false, editableReason: '',
         edits: {}, deleted: {}, newRows: [], saving: false, editing: null, selectedRows: {}, selAnchor: null, selCell: null,
@@ -3927,14 +3975,14 @@ onBeforeUnmount(() => {
                 <span class="foot-act-wrap" v-tip="'重做 (Ctrl+Y)'"><button class="btn btn-sm icon-only foot-act" :disabled="!(activeTable.redoStack && activeTable.redoStack.length)" aria-label="重做" @click="redoGridEdit(activeTable)">↷</button></span>
                 <span class="foot-act-wrap" v-tip="'撤销全部更改 (Esc)'"><button class="btn btn-sm icon-only foot-act" :disabled="!hasChanges(activeTable) || activeTable.saving" aria-label="撤销全部更改" @click="discardChanges(activeTable)"><Icon name="undo" :size="15" /></button></span>
               </div>
-              <span class="foot-stats" :title="'第 ' + activeTable.page + ' / ' + Math.max(1, Math.ceil(activeTable.total / activeTable.size)) + ' 页 · 每页 ' + activeTable.size + ' 条'">
-              共 {{ activeTable.total }} 条 · {{ activeTable.page }}/{{ Math.max(1, Math.ceil(activeTable.total / activeTable.size)) }} 页<template v-if="hasChanges(activeTable)"> · 待保存更改</template><template v-if="activeTable.newRows.length"> · 新增 {{ activeTable.newRows.length }} 行</template><template v-if="selectedIdx(activeTable).length && !(pickedCellCount(activeTable) > 1 || activeTable.colSel)"> · 选中 {{ selectedIdx(activeTable).length }} 行</template><template v-if="pickedCellCount(activeTable) > 1 || (activeTable.colSel && activeTable.data)"> · 已选 {{ pickedCellCount(activeTable) }} 个单元格</template><template v-if="activeTable.loading"> · 正在获取数据…</template>
+              <span class="foot-stats" :title="'第 ' + activeTable.page + ' / ' + tablePageCount(activeTable) + ' 页 · 每页 ' + activeTable.size + ' 条'">
+              {{ tableTotalText(activeTable) }} · {{ activeTable.page }}/{{ tablePageCount(activeTable) }} 页<template v-if="hasChanges(activeTable)"> · 待保存更改</template><template v-if="activeTable.newRows.length"> · 新增 {{ activeTable.newRows.length }} 行</template><template v-if="selectedIdx(activeTable).length && !(pickedCellCount(activeTable) > 1 || activeTable.colSel)"> · 选中 {{ selectedIdx(activeTable).length }} 行</template><template v-if="pickedCellCount(activeTable) > 1 || (activeTable.colSel && activeTable.data)"> · 已选 {{ pickedCellCount(activeTable) }} 个单元格</template><template v-if="activeTable.loading"> · 正在获取数据…</template>
               </span>
             </div>
             <span class="pager">
               <button :disabled="activeTable.page <= 1" @click="setPage(activeTable, activeTable.page - 1)">‹</button>
               <button class="on">{{ activeTable.page }}</button>
-              <button :disabled="activeTable.page >= Math.ceil(activeTable.total / activeTable.size)" @click="setPage(activeTable, activeTable.page + 1)">›</button>
+              <button :disabled="!tableHasNext(activeTable)" @click="setPage(activeTable, activeTable.page + 1)">›</button>
               <span style="display:inline-block;width:86px;margin-left:6px;vertical-align:middle"><DropSelect size="xs" :model-value="String(activeTable.size)" :options="[{ label: '50 / 页', value: '50' }, { label: '100 / 页', value: '100' }, { label: '200 / 页', value: '200' }, { label: '500 / 页', value: '500' }]" @update:model-value="(v) => changeSize(activeTable, Number(v))" /></span>
             </span>
           </div>

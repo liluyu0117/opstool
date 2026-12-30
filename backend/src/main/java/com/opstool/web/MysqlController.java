@@ -68,6 +68,15 @@ public class MysqlController {
         return mysqlService.tableData(connId, database, table, page, size, orderBy, orderDir, filter, filters, sorts);
     }
 
+    @GetMapping("/table-count")
+    public Map<String, Object> tableCount(@RequestParam String connId,
+                                          @RequestParam String database,
+                                          @RequestParam String table,
+                                          @RequestParam(required = false) String filter,
+                                          @RequestParam(required = false) String filters) {
+        return mysqlService.tableCount(connId, database, table, filter, filters);
+    }
+
     @GetMapping("/column-values")
     public Map<String, Object> columnValues(@RequestParam String connId,
                                             @RequestParam String database,

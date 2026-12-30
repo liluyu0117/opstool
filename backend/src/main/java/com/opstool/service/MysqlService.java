@@ -127,7 +127,7 @@ public class MysqlService {
     // keep working unchanged.
     private static final int POOL_MAX_PER_KEY = 4;
     private static final long POOL_IDLE_MS = 90_000L;
-    private static final long POOL_VALIDATE_AFTER_MS = 5_000L;
+    private static final long POOL_VALIDATE_AFTER_MS = 20_000L;
 
     private static final class PooledConn {
         final Connection conn;
@@ -140,6 +140,51 @@ public class MysqlService {
     }
 
     private final Map<String, Deque<PooledConn>> connPool = new ConcurrentHashMap<>();
+
+    // Short-lived metadata cache so table data / structure requests do not re-query information_schema
+    // on every page/filter refresh. Invalidated automatically on DDL changes.
+    private static final long TABLE_INFO_TTL_MS = 20_000L;
+    private static final long TABLE_META_TTL_MS = 20_000L;
+
+    private static final class TableInfo {
+        final List<String> cols;
+        final List<String> pks;
+        final Map<String, String> comments;
+        final boolean baseTable;
+        final long approxRows;
+        final long at;
+
+        TableInfo(List<String> cols, List<String> pks, Map<String, String> comments, boolean baseTable, long approxRows, long at) {
+            this.cols = cols;
+            this.pks = pks;
+            this.comments = comments;
+            this.baseTable = baseTable;
+            this.approxRows = approxRows;
+            this.at = at;
+        }
+    }
+
+    private static final class TableMetaEntry {
+        final Map<String, Object> value;
+        final long at;
+
+        TableMetaEntry(Map<String, Object> value, long at) {
+            this.value = value;
+            this.at = at;
+        }
+    }
+
+    private final Map<String, TableInfo> tableInfoCache = new ConcurrentHashMap<>();
+    private final Map<String, TableMetaEntry> tableMetaCache = new ConcurrentHashMap<>();
+
+    private void clearTableInfoCache(String connId) {
+        if (connId == null || connId.isEmpty()) {
+            return;
+        }
+        String prefix = connId + "|";
+        tableInfoCache.keySet().removeIf(k -> k.startsWith(prefix));
+        tableMetaCache.keySet().removeIf(k -> k.startsWith(prefix));
+    }
     private final ScheduledExecutorService poolCleaner = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "mysql-pool-cleaner");
         t.setDaemon(true);
@@ -648,6 +693,12 @@ public class MysqlService {
         List<Map<String, Object>> indexes = new ArrayList<>();
         String ddl = "";
         String quoted = quoteId(dbName) + "." + quoteId(tbl);
+        String metaKey = c.id + "|" + dbName + "|" + tbl;
+        long now = System.currentTimeMillis();
+        TableMetaEntry cached = tableMetaCache.get(metaKey);
+        if (cached != null && now - cached.at < TABLE_META_TTL_MS) {
+            return new LinkedHashMap<>(cached.value);
+        }
         try (Connection conn = open(c, dbName)) {
             try (PreparedStatement ps = conn.prepareStatement(
                     "SELECT column_name, column_type, is_nullable, column_default, column_key, column_comment, extra " +
@@ -694,6 +745,7 @@ public class MysqlService {
         out.put("columns", columns);
         out.put("indexes", indexes);
         out.put("ddl", ddl);
+        tableMetaCache.put(metaKey, new TableMetaEntry(new LinkedHashMap<>(out), System.currentTimeMillis()));
         return out;
     }
 
@@ -713,6 +765,86 @@ public class MysqlService {
         return "`" + s.replace("`", "``") + "`";
     }
 
+    private TableInfo tableInfo(Connection conn, ConnectionConfig c, String database, String table) throws Exception {
+        String key = c.id + "|" + database + "|" + table;
+        long now = System.currentTimeMillis();
+        TableInfo hit = tableInfoCache.get(key);
+        if (hit != null && now - hit.at < TABLE_INFO_TTL_MS) {
+            return hit;
+        }
+        List<String> cols = new ArrayList<>();
+        List<String> pks = new ArrayList<>();
+        Map<String, String> comments = new LinkedHashMap<>();
+        boolean baseTable = true;
+        long approxRows = 0;
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT c.column_name, c.column_key, c.column_comment, t.table_type, t.table_rows " +
+                        "FROM information_schema.columns c " +
+                        "JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name " +
+                        "WHERE c.table_schema = ? AND c.table_name = ? ORDER BY c.ordinal_position")) {
+            ps.setString(1, database);
+            ps.setString(2, table);
+            try (ResultSet rs = ps.executeQuery()) {
+                boolean first = true;
+                while (rs.next()) {
+                    cols.add(rs.getString(1));
+                    String cm = rs.getString(3);
+                    if (cm != null && !cm.isEmpty()) {
+                        comments.put(rs.getString(1), cm);
+                    }
+                    if ("PRI".equals(rs.getString(2))) {
+                        pks.add(rs.getString(1));
+                    }
+                    if (first) {
+                        first = false;
+                        baseTable = "BASE TABLE".equalsIgnoreCase(rs.getString(4));
+                        approxRows = Math.max(0, rs.getLong(5));
+                    }
+                }
+            }
+        }
+        TableInfo info = new TableInfo(cols, pks, comments, baseTable, approxRows, now);
+        if (!cols.isEmpty()) {
+            tableInfoCache.put(key, info);
+        }
+        return info;
+    }
+
+    /** Exact row count used asynchronously by the grid so opening a table never waits for COUNT(*) on large tables. */
+    public Map<String, Object> tableCount(String connId, String database, String table, String filter, String filtersJson) {
+        ConnectionConfig c = mysqlConn(connId);
+        if (database == null || database.isBlank() || table == null || table.isBlank()) {
+            throw new ApiException("数据库名和表名不能为空");
+        }
+        try (Connection conn = open(c, database)) {
+            TableInfo info = tableInfo(conn, c, database, table);
+            if (info.cols.isEmpty()) {
+                throw new ApiException("表不存在: " + table);
+            }
+            String structuredWhere = buildFilterWhere(filtersJson, info.cols);
+            String where = !structuredWhere.isEmpty()
+                    ? " WHERE " + structuredWhere
+                    : ((filter == null || filter.isBlank()) ? "" : " WHERE " + filter.trim());
+            long total = 0;
+            try (Statement st = conn.createStatement()) {
+                st.setQueryTimeout(30);
+                try (ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM " + quoteId(database) + "." + quoteId(table) + where)) {
+                    if (rs.next()) {
+                        total = rs.getLong(1);
+                    }
+                }
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("total", total);
+            out.put("totalExact", true);
+            return out;
+        } catch (ApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw dbFail("统计表行数失败", e);
+        }
+    }
+
     public Map<String, Object> tableData(String connId, String database, String table,
                                          int page, int size, String orderBy, String orderDir, String filter) {
         return tableData(connId, database, table, page, size, orderBy, orderDir, filter, null, null);
@@ -730,27 +862,9 @@ public class MysqlService {
         long start = System.currentTimeMillis();
         String auditSql = "SELECT * FROM " + quoteId(database) + "." + quoteId(table);
         try (Connection conn = open(c, database)) {
-            List<String> cols = new ArrayList<>();
-            List<String> pks = new ArrayList<>();
-            Map<String, String> colComments = new LinkedHashMap<>();
-            try (PreparedStatement ps = conn.prepareStatement(
-                    "SELECT column_name, column_key, column_comment FROM information_schema.columns " +
-                            "WHERE table_schema = ? AND table_name = ? ORDER BY ordinal_position")) {
-                ps.setString(1, database);
-                ps.setString(2, table);
-                try (ResultSet rs = ps.executeQuery()) {
-                    while (rs.next()) {
-                        cols.add(rs.getString(1));
-                        String cm = rs.getString(3);
-                        if (cm != null && !cm.isEmpty()) {
-                            colComments.put(rs.getString(1), cm);
-                        }
-                        if ("PRI".equals(rs.getString(2))) {
-                            pks.add(rs.getString(1));
-                        }
-                    }
-                }
-            }
+            // one round trip: columns / primary key / comments + table type / approx row count (cached briefly)
+            TableInfo info = tableInfo(conn, c, database, table);
+            List<String> cols = info.cols;
             if (cols.isEmpty()) {
                 throw new ApiException("表不存在: " + table);
             }
@@ -759,13 +873,6 @@ public class MysqlService {
                     ? " WHERE " + structuredWhere
                     : ((filter == null || filter.isBlank()) ? "" : " WHERE " + filter.trim());
             String qtable = quoteId(database) + "." + quoteId(table);
-            long total = 0;
-            try (Statement st = conn.createStatement();
-                 ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM " + qtable + where)) {
-                if (rs.next()) {
-                    total = rs.getLong(1);
-                }
-            }
             String order = "";
             String structuredOrder = buildSortOrder(sortsJson, cols);
             if (!structuredOrder.isEmpty()) {
@@ -776,23 +883,29 @@ public class MysqlService {
                 }
                 order = " ORDER BY " + quoteId(orderBy) + ("desc".equalsIgnoreCase(orderDir) ? " DESC" : " ASC");
             }
+            int offset = (safePage - 1) * safeSize;
             String sql = "SELECT * FROM " + qtable + where + order + " LIMIT ? OFFSET ?";
-            auditSql = renderSql(sql, List.of(safeSize, (safePage - 1) * safeSize));
+            auditSql = renderSql(sql, List.of(safeSize, offset));
             List<Map<String, Object>> columns = new ArrayList<>();
             List<List<String>> rows = new ArrayList<>();
+            boolean hasMore = false;
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
-                ps.setInt(1, safeSize);
-                ps.setInt(2, (safePage - 1) * safeSize);
+                ps.setInt(1, safeSize + 1);
+                ps.setInt(2, offset);
                 try (ResultSet rs = ps.executeQuery()) {
                     ResultSetMetaData md = rs.getMetaData();
                     for (int i = 1; i <= md.getColumnCount(); i++) {
                         Map<String, Object> m = new LinkedHashMap<>();
                         m.put("label", md.getColumnLabel(i));
                         m.put("type", md.getColumnTypeName(i));
-                        m.put("comment", colComments.getOrDefault(md.getColumnLabel(i), ""));
+                        m.put("comment", info.comments.getOrDefault(md.getColumnLabel(i), ""));
                         columns.add(m);
                     }
                     while (rs.next()) {
+                        if (rows.size() >= safeSize) {
+                            hasMore = true;
+                            break;
+                        }
                         List<String> row = new ArrayList<>();
                         for (int i = 1; i <= md.getColumnCount(); i++) {
                             row.add(rs.getString(i));
@@ -801,17 +914,21 @@ public class MysqlService {
                     }
                 }
             }
+            long minKnown = (long) offset + rows.size() + (hasMore ? 1 : 0);
+            long estimate = Math.max(info.approxRows, minKnown);
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("columns", columns);
             out.put("rows", rows);
-            out.put("total", total);
+            out.put("total", estimate);
+            out.put("totalApprox", true);
+            out.put("totalExact", false);
+            out.put("hasMore", hasMore);
             out.put("page", safePage);
             out.put("size", safeSize);
-            boolean baseTable = isBaseTable(conn, database, table);
-            out.put("primaryKeys", pks);
-            out.put("hasPrimaryKey", !pks.isEmpty());
-            out.put("editable", baseTable);
-            out.put("editableReason", baseTable ? "" : "视图等非表对象不支持行内编辑");
+            out.put("primaryKeys", info.pks);
+            out.put("hasPrimaryKey", !info.pks.isEmpty());
+            out.put("editable", info.baseTable);
+            out.put("editableReason", info.baseTable ? "" : "视图等非表对象不支持行内编辑");
             out.put("elapsedMs", System.currentTimeMillis() - start);
             audit("表数据-查询", c, database, auditSql, start, true, rows.size(), 0, "");
             return out;
@@ -1087,6 +1204,7 @@ public class MysqlService {
 
     public Map<String, Object> executeDdl(String connId, String database, String sql, String source) {
         ConnectionConfig c = mysqlConn(connId);
+        clearTableInfoCache(connId);
         if (sql == null || sql.isBlank()) {
             throw new ApiException("SQL 不能为空");
         }
@@ -1161,6 +1279,7 @@ public class MysqlService {
     }
 
     public Map<String, Object> createTable(String connId, Map<String, Object> body) {
+        clearTableInfoCache(connId);
         ConnectionConfig c = mysqlConn(connId);
         String database = str(body.get("database")).trim();
         String table = str(body.get("table")).trim();
@@ -1202,6 +1321,7 @@ public class MysqlService {
     }
 
     public Map<String, Object> alterTable(String connId, Map<String, Object> body) {
+        clearTableInfoCache(connId);
         String database = str(body.get("database")).trim();
         String table = str(body.get("table")).trim();
         List<Map<String, Object>> orig = castList(body.get("originalColumns"));
@@ -1777,6 +1897,7 @@ public class MysqlService {
     }
 
     public Map<String, Object> designApply(String connId, Map<String, Object> body) {
+        clearTableInfoCache(connId);
         ConnectionConfig c = mysqlConn(connId);
         String dbName = str(body.get("database")).trim();
         String tbl = str(body.get("table")).trim();
