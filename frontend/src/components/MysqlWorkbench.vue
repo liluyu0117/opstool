@@ -6,6 +6,7 @@ import { toast, copyText, fmtTime, askText, askConfirm } from '../ui.js'
 import Icon from './Icon.vue'
 import TableDesign from './TableDesign.vue'
 import DropSelect from './DropSelect.vue'
+import DateTimePicker from './DateTimePicker.vue'
 import PanelResizer from './PanelResizer.vue'
 import { usePanelWidth } from '../resize.js'
 import { sqlLib, loadSqlLib, createScript, findScript, saveScript } from '../sqlLib.js'
@@ -1595,6 +1596,28 @@ function cellEditValue(tab, ri, ci) {
   if (tab.edits[k] !== undefined) return tab.edits[k]
   const v = tab.data.rows[ri][ci]
   return v === null || v === undefined ? '' : v
+}
+
+function temporalKind(type) {
+  const t = String(type || '').toLowerCase().split('(')[0].trim()
+  if (t === 'date') return 'date'
+  if (t === 'datetime' || t === 'timestamp') return 'datetime'
+  if (t === 'time') return 'time'
+  return ''
+}
+
+function onCellInputBlur(tab, ri, ci, ev) {
+  const key = ri + ':' + ci
+  const rel = ev && ev.relatedTarget
+  if (rel && rel.closest && rel.closest('.dtp-pop')) return
+  setTimeout(() => {
+    if (!tab || tab.editing !== key) return
+    const ae = document.activeElement
+    if (ae && ae.closest && ae.closest('.dtp-pop')) return
+    const pop = document.querySelector('.dtp-pop')
+    if (pop && pop.matches(':hover')) return
+    finishEdit(tab)
+  }, 0)
 }
 
 function onCellEdit(tab, ri, ci, value) {
@@ -3529,14 +3552,22 @@ onBeforeUnmount(() => {
                     @dblclick="onCellDblClick(activeTable, ri, ci)"
                     @contextmenu.prevent.stop="tableRowCtx($event, activeTable, ri, ci)"
                   >
-                    <input
-                      v-if="activeTable.editable && !activeTable.deleted[ri] && activeTable.editing === (ri + ':' + ci)"
-                      class="cell-input editing"
-                      :value="cellEditValue(activeTable, ri, ci)"
-                      @input="onCellEdit(activeTable, ri, ci, $event.target.value)"
-                      @blur="finishEdit(activeTable)"
-                      @keydown="onCellInputKeydown(activeTable, ri, ci, $event)"
-                    />
+                    <template v-if="activeTable.editable && !activeTable.deleted[ri] && activeTable.editing === (ri + ':' + ci)">
+                      <input
+                        class="cell-input editing"
+                        :value="cellEditValue(activeTable, ri, ci)"
+                        @input="onCellEdit(activeTable, ri, ci, $event.target.value)"
+                        @blur="onCellInputBlur(activeTable, ri, ci, $event)"
+                        @keydown="onCellInputKeydown(activeTable, ri, ci, $event)"
+                      />
+                      <DateTimePicker
+                        v-if="temporalKind(activeTable.data.columns[ci] && activeTable.data.columns[ci].type)"
+                        :model-value="String(cellEditValue(activeTable, ri, ci) == null ? '' : cellEditValue(activeTable, ri, ci))"
+                        :type="temporalKind(activeTable.data.columns[ci] && activeTable.data.columns[ci].type)"
+                        @update:model-value="(val) => onCellEdit(activeTable, ri, ci, val)"
+                        @close="finishEdit(activeTable)"
+                      />
+                    </template>
                     <template v-else>
                       <span v-if="activeTable.edits[ri + ':' + ci] !== undefined">
                         <span v-if="activeTable.edits[ri + ':' + ci] === null" class="null-cell">NULL</span>

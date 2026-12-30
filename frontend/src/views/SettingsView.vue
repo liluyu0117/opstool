@@ -435,7 +435,7 @@ function reportRows(report) {
           <h4>快捷键</h4>
           <div class="set-row"><span class="sk"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span><span class="sv">API 请求：发送当前请求；SQL 编辑器：执行查询</span></div>
           <div class="set-row"><span class="sk"><kbd>Ctrl</kbd> + <kbd>S</kbd></span><span class="sv">API 请求：保存当前接口；SQL 编辑器：保存</span></div>
-          <div class="set-row"><span class="sk"><kbd>Ctrl</kbd> + <kbd>F</kbd></span><span class="sv">聚焦当前面板的搜索框</span></div>
+          <div class="set-row"><span class="sk"><kbd>Ctrl</kbd> + <kbd>F</kbd></span><span class="sv">当前页面查找（高亮匹配，Enter 下一个，Shift+Enter 上一个，所有页面通用）</span></div>
           <div class="set-row"><span class="sk"><kbd>Esc</kbd></span><span class="sv">关闭弹窗 / 右键菜单</span></div>
         </div>
       </template>

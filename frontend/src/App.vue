@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, reactive, r
 import { store, go, closeModal, closeCtx, handleCtxItem, loadConnections, openModal, ctxMenuHeight, openCtx } from './store.js'
 import { ui, toast, answerAsk } from './ui.js'
 import { applyTheme, settings, updateSettings } from './settings.js'
+import { pageFind, openPageFind, closePageFind, runPageFind, nextPageFind } from './pageFind.js'
 
 // 页面按需懒加载，减小首屏体积
 const HomeView = defineAsyncComponent(() => import('./views/HomeView.vue'))
@@ -22,7 +23,10 @@ import NoteModal from './components/NoteModal.vue'
 const views = { home: HomeView, dev: DevView, ops: OpsView, test: TestView, tools: ToolsView, calendar: CalendarView, settings: SettingsView }
 // Keep visited top-level pages mounted (hidden with v-show) so switching tabs never loses page state.
 const visited = reactive({ [store.page]: true })
-watch(() => store.page, (p) => { if (p) visited[p] = true })
+watch(() => store.page, (p) => {
+  if (p) visited[p] = true
+  if (pageFind.open) closePageFind()
+})
 const navs = [
   { key: 'home', label: '首页' },
   { key: 'dev', label: '开发' },
@@ -82,28 +86,30 @@ function answerAskOk() {
   answerAsk(ui.ask.kind === 'confirm' ? true : askValue.value)
 }
 
-function focusGlobalSearch() {
-  const sels = [
-    '.api-side-search input',
-    'input[data-global-search]',
-    '.audit-side input[placeholder*="搜索"]',
-    '.lp-search input',
-    'input[placeholder*="搜索"]:not([disabled])',
-    'input[placeholder*="筛选"]:not([disabled])'
-  ]
-  for (const s of sels) {
-    const el = document.querySelector(s)
-    if (el && el.offsetParent !== null) {
-      el.focus()
-      try { el.select() } catch (err) { /* ignore */ }
-      return true
+const findInputRef = ref(null)
+function showPageFind() {
+  openPageFind()
+  try {
+    const sel = window.getSelection && window.getSelection().toString().trim()
+    if (sel && sel.length <= 120 && !sel.includes('\n')) {
+      pageFind.query = sel
+      runPageFind(sel)
     }
-  }
-  return false
+  } catch (e) { /* ignore */ }
+  nextTick(() => {
+    if (findInputRef.value) {
+      findInputRef.value.focus()
+      findInputRef.value.select()
+    }
+  })
+}
+function onFindInput(e) {
+  runPageFind(e.target.value)
 }
 
 function onKey(e) {
   if (e.key === 'Escape') {
+    if (pageFind.open) { closePageFind(); e.preventDefault(); return }
     if (ui.ask) answerAsk(null)
     else if (store.ctx) closeCtx()
     else if (store.modal) closeModal()
@@ -114,8 +120,9 @@ function onKey(e) {
   const mod = e.ctrlKey || e.metaKey
   if (!mod || e.altKey || e.shiftKey) return
   if (e.key === 'f' || e.key === 'F') {
-    if (ui.ask || store.modal) return
-    if (focusGlobalSearch()) e.preventDefault()
+    e.preventDefault()
+    e.stopPropagation()
+    showPageFind()
   }
 }
 
@@ -156,6 +163,24 @@ onBeforeUnmount(() => {
         <div class="avatar" title="本地用户">本</div>
       </div>
     </header>
+
+    <div v-if="pageFind.open" class="find-bar" @keydown.stop>
+      <span class="find-ico">⌕</span>
+      <input
+        ref="findInputRef"
+        class="find-input"
+        :value="pageFind.query"
+        placeholder="在当前页面查找…（Enter 下一个 / Shift+Enter 上一个 / Esc 关闭）"
+        spellcheck="false"
+        @input="onFindInput"
+        @keydown.enter.prevent="nextPageFind($event.shiftKey)"
+        @keydown.esc.prevent.stop="closePageFind()"
+      />
+      <span class="find-count" :class="{ none: pageFind.query && !pageFind.total }">{{ pageFind.query ? (pageFind.total ? (pageFind.index + 1) + ' / ' + pageFind.total : '无结果') : '' }}</span>
+      <button type="button" class="find-btn" title="上一个 (Shift+Enter)" :disabled="!pageFind.total" @click="nextPageFind(true)">↑</button>
+      <button type="button" class="find-btn" title="下一个 (Enter)" :disabled="!pageFind.total" @click="nextPageFind(false)">↓</button>
+      <button type="button" class="find-btn" title="关闭 (Esc)" @click="closePageFind()">✕</button>
+    </div>
 
     <main>
       <!-- 所有已访问的顶部页面保持挂载：切换 tab 时保留各自页面的打开状态、筛选、编辑内容、弹窗与工作台信息 -->
