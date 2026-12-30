@@ -2250,3 +2250,29 @@ html[data-theme="dark"] .tok-ident{color:#c4b5fd}
 html[data-theme="dark"] .tok-type{color:#67e8f9}
 html[data-theme="dark"] .tok-fn{color:#f0abfc}
 html[data-theme="dark"] .tok-op{color:#94a3b8}
+
+
+/* ---- SQL execution feedback: overlays, loading buttons, progress animation ---- */
+.spin.sm{width:11px;height:11px;border-width:1.5px}
+.spin.on-accent{border-color:rgba(255,255,255,.35);border-top-color:#fff}
+.btn.loading:disabled,.qt-btn.loading:disabled,.td-tb.loading:disabled{opacity:.88;cursor:progress}
+.exec-overlay{position:absolute;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;padding:12px;background:rgba(248,250,252,.72);backdrop-filter:blur(1.5px);animation:exec-fade .16s ease-out}
+.exec-overlay.passive{pointer-events:none}
+.exec-card{display:flex;align-items:center;gap:12px;max-width:min(440px,94%);padding:12px 16px;border:1px solid var(--border);border-radius:12px;background:var(--panel);box-shadow:0 14px 38px rgba(15,23,42,.16);animation:exec-pop .18s ease-out}
+.exec-text{display:flex;flex-direction:column;gap:4px;min-width:150px;font-size:12.5px;color:var(--text)}
+.exec-text strong{font-weight:600;font-size:12.5px;color:var(--text)}
+.exec-text .hint{font-size:11px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
+.exec-progress{position:relative;height:3px;width:170px;max-width:100%;margin-top:3px;border-radius:999px;background:rgba(32,187,54,.15);overflow:hidden}
+.exec-progress i{position:absolute;top:0;bottom:0;left:-45%;width:45%;border-radius:inherit;background:linear-gradient(90deg,transparent,var(--accent),transparent);animation:exec-slide 1.15s ease-in-out infinite}
+@keyframes exec-fade{from{opacity:0}to{opacity:1}}
+@keyframes exec-pop{from{opacity:0;transform:translateY(6px) scale(.97)}to{opacity:1;transform:none}}
+@keyframes exec-slide{0%{left:-45%}100%{left:105%}}
+.loading-box,.grid-loading{animation:exec-fade .16s ease-out}
+.grid-loading{background:rgba(248,250,252,.74);backdrop-filter:blur(1.5px)}
+.query-result,.td-wrap,.sqlw-editor-wrap,.result-panel,.wb-body{position:relative}
+.wb-exec-overlay{z-index:35}
+.msg-box,.update-ok,.result-body,.err-panel,.sqlw-result-panel,.td-main{animation:exec-fade .18s ease-out}
+html[data-theme="dark"] .exec-overlay{background:rgba(15,20,27,.72)}
+html[data-theme="dark"] .grid-loading{background:rgba(22,27,34,.78)}
+html[data-theme="dark"] .exec-card{box-shadow:0 14px 38px rgba(0,0,0,.42)}
+@media (prefers-reduced-motion: reduce){.exec-overlay,.exec-card,.loading-box,.grid-loading,.msg-box,.update-ok,.result-body,.err-panel,.sqlw-result-panel,.td-main{animation:none}.exec-progress i{animation:none;left:0;width:100%}}

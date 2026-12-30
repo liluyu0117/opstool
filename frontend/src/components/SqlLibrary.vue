@@ -297,7 +297,7 @@ function openInQueryNow() {
       </div>
 
       <div class="sqlw-bar">
-        <button class="btn btn-primary btn-sm" :disabled="running" @click="startRun"><Icon name="play" :size="12" /><span>{{ running ? '执行中…' : '运行' }}</span></button>
+        <button class="btn btn-primary btn-sm" :class="{ loading: running }" :disabled="running" @click="startRun"><span v-if="running" class="spin sm on-accent"></span><Icon v-else name="play" :size="12" /><span>{{ running ? '执行中…' : '运行' }}</span></button>
         <button class="btn btn-sm" :disabled="running" @click="openInQueryNow">在查询中打开</button>
         <button class="btn btn-sm" @click="copyText(draft.sql || '', 'SQL')"><Icon name="copy" :size="12" /><span>复制</span></button>
         <button class="btn btn-sm" :disabled="!(current.versions || []).length" @click="showVersions = true">版本历史{{ (current.versions || []).length ? ' (' + current.versions.length + ')' : '' }}</button>
@@ -321,6 +321,16 @@ function openInQueryNow() {
       </div>
 
       <div class="sqlw-editor-wrap">
+        <div v-if="running" class="exec-overlay passive">
+          <div class="exec-card">
+            <span class="spin lg"></span>
+            <div class="exec-text">
+              <strong>正在执行 SQL…</strong>
+              <span class="hint">{{ connLabel }}</span>
+              <div class="exec-progress"><i></i></div>
+            </div>
+          </div>
+        </div>
         <textarea
           v-model="draft.sql"
           class="sqlw-editor"

@@ -77,6 +77,20 @@ let tickTimer = null
 function loadingSec(tab) {
   return tab && tab.loadingStart ? Math.max(0, Math.floor((nowTick.value - tab.loadingStart) / 1000)) : 0
 }
+const execBusy = ref(null)
+const execSec = computed(() => (execBusy.value ? Math.max(0, Math.floor((nowTick.value - execBusy.value.start) / 1000)) : 0))
+function queryExecSec(q) {
+  return q && q.execStart ? Math.max(0, Math.floor((nowTick.value - q.execStart) / 1000)) : 0
+}
+async function withExec(text, fn) {
+  const token = { text, start: Date.now() }
+  execBusy.value = token
+  try {
+    return await fn()
+  } finally {
+    if (execBusy.value === token) execBusy.value = null
+  }
+}
 const dbModal = ref(null)
 const dbModalCollations = computed(() => {
   const m = dbModal.value
@@ -759,7 +773,7 @@ async function renameTableOp(db, table) {
   const name = await askText('重命名表', table)
   if (!name || !name.trim() || name.trim() === table) return
   try {
-    await api.post('/api/mysql/rename-table', { connId, database: db, from: table, to: name.trim() })
+    await withExec('正在重命名表…', () => api.post('/api/mysql/rename-table', { connId, database: db, from: table, to: name.trim() }))
     const tab = tabs.value.find((t) => t.kind === 'table' && t.db === db && t.table === table)
     if (tab) closeTab(tab.key)
     toast('已重命名表', 'success')
@@ -770,7 +784,7 @@ async function renameTableOp(db, table) {
 async function truncateOp(db, table) {
   if (!(await askConfirm(`确定截断表 ${table} 吗？将清空全部数据且不可恢复`, '截断表'))) return
   try {
-    await api.post('/api/mysql/truncate-table', { connId, database: db, table })
+    await withExec('正在截断表…', () => api.post('/api/mysql/truncate-table', { connId, database: db, table }))
     toast('已截断表', 'success')
     const tab = tabs.value.find((t) => t.kind === 'table' && t.db === db && t.table === table)
     if (tab) await loadTableData(tab)
@@ -780,7 +794,7 @@ async function truncateOp(db, table) {
 async function emptyOp(db, table) {
   if (!(await askConfirm(`确定清空表 ${table} 的全部数据吗？`, '清空表'))) return
   try {
-    await api.post('/api/mysql/empty-table', { connId, database: db, table })
+    await withExec('正在清空表…', () => api.post('/api/mysql/empty-table', { connId, database: db, table }))
     toast('已清空表', 'success')
     const tab = tabs.value.find((t) => t.kind === 'table' && t.db === db && t.table === table)
     if (tab) await loadTableData(tab)
@@ -792,7 +806,7 @@ async function dropObjectOp(db, name, kind) {
   const tip = kind === 'database' ? `确定删除数据库 ${db} 吗？该操作不可恢复！` : `确定删除${label} ${name} 吗？`
   if (!(await askConfirm(tip, kind === 'database' ? '删除数据库' : '删除' + label))) return
   try {
-    await api.post('/api/mysql/drop-object', { connId, database: kind === 'database' ? db : db, name, kind })
+    await withExec('正在删除' + label + '…', () => api.post('/api/mysql/drop-object', { connId, database: kind === 'database' ? db : db, name, kind }))
     if (kind !== 'database') {
       const tab = tabs.value.find((t) => t.kind === 'table' && t.db === db && t.table === name)
       if (tab) closeTab(tab.key)
@@ -816,7 +830,7 @@ function downloadText(filename, content, mime = 'text/plain') {
 
 async function exportTableSql(db, table) {
   try {
-    const res = await api.get(`/api/mysql/dump?connId=${connId}&database=${encodeURIComponent(db)}&table=${encodeURIComponent(table)}`)
+    const res = await withExec('正在导出表 SQL 文件…', () => api.get(`/api/mysql/dump?connId=${connId}&database=${encodeURIComponent(db)}&table=${encodeURIComponent(table)}`))
     downloadText(res.filename, res.content, 'application/sql')
     toast('已导出 ' + res.filename, 'success')
   } catch (e) { toast(e.message, 'error', 5000) }
@@ -824,7 +838,7 @@ async function exportTableSql(db, table) {
 
 async function exportDbSql(db, mode = 'all') {
   try {
-    const res = await api.get(`/api/mysql/dump?connId=${connId}&database=${encodeURIComponent(db)}&mode=${encodeURIComponent(mode)}`)
+    const res = await withExec('正在转储数据库 SQL 文件…', () => api.get(`/api/mysql/dump?connId=${connId}&database=${encodeURIComponent(db)}&mode=${encodeURIComponent(mode)}`))
     downloadText(res.filename, res.content, 'application/sql')
     toast((mode === 'structure' ? '已转储结构：' : '已转储结构和数据：') + res.filename, 'success')
   } catch (e) { toast(e.message, 'error', 5000) }
@@ -844,7 +858,7 @@ async function onScriptFile(e) {
   try {
     const sql = await f.text()
     if (!sql.trim()) return toast('SQL 文件为空', 'error')
-    const res = await api.post('/api/mysql/run-script', { connId, database: pendingScriptDb.value, sql })
+    const res = await withExec('正在执行 SQL 文件…', () => api.post('/api/mysql/run-script', { connId, database: pendingScriptDb.value, sql }))
     toast(res.message || '脚本执行完成', 'success')
     await refreshSchema()
   } catch (err) {
@@ -912,7 +926,7 @@ function newQuery(db, sql = '', title = null) {
   const key = 'q-' + n
   const tab = {
     key, kind: 'query', title: title || '无标题 ' + n, connId, db: db || props.conn.database || dbs.value[0] || '',
-    sql, saved: false, savedId: null, libId: null, result: null, message: '', error: '', resultTab: 'result', selCell: { r: 0, c: 0 }, loading: false
+    sql, saved: false, savedId: null, libId: null, result: null, message: '', error: '', resultTab: 'result', selCell: { r: 0, c: 0 }, loading: false, explaining: false, execStart: null
   }
   tabs.value.push(tab)
   activeKey.value = key
@@ -1078,7 +1092,7 @@ function openSavedQuery(q) {
   if (!tabs.value.some((t) => t.key === key)) {
     tabs.value.push({
       key, kind: 'query', title: q.name, connId, db: q.db, sql: q.sql, saved: true, savedId: q.id,
-      result: null, message: '', error: '', resultTab: 'result', selCell: { r: 0, c: 0 }, loading: false
+      result: null, message: '', error: '', resultTab: 'result', selCell: { r: 0, c: 0 }, loading: false, explaining: false, execStart: null
     })
   }
   activeKey.value = key
@@ -2770,6 +2784,7 @@ async function runQuery(overrideSql = null) {
     if (!(await askConfirm('当前为只读模式，检测到写操作语句，确定继续执行吗？', '只读模式'))) return
   }
   q.loading = true
+  q.execStart = Date.now()
   q.error = ''
   const t0 = Date.now()
   try {
@@ -2792,6 +2807,7 @@ async function runQuery(overrideSql = null) {
     pushHistory({ id: 'h' + Date.now(), sql: text, db: q.db || '', ok: false, elapsedMs: Date.now() - t0, at: Date.now(), rows: '失败' })
   } finally {
     q.loading = false
+    q.execStart = null
   }
 }
 
@@ -2903,6 +2919,7 @@ async function explainQuery(overrideSql = null) {
     return
   }
   q.explaining = true
+  q.execStart = Date.now()
   q.error = ''
   try {
     // 优先 EXPLAIN FORMAT=JSON，前端渲染为可读树
@@ -2948,6 +2965,7 @@ async function explainQuery(overrideSql = null) {
     toast('解释失败：' + e.message, 'error', 5000)
   } finally {
     q.explaining = false
+    q.execStart = null
   }
 }
 
@@ -3444,6 +3462,16 @@ onBeforeUnmount(() => {
   </div>
 
   <div class="wb-body">
+    <div v-if="execBusy" class="exec-overlay wb-exec-overlay">
+      <div class="exec-card">
+        <span class="spin lg"></span>
+        <div class="exec-text">
+          <strong>{{ execBusy.text }}</strong>
+          <span class="hint">已用 {{ execSec }}s · 请稍候</span>
+          <div class="exec-progress"><i></i></div>
+        </div>
+      </div>
+    </div>
     <aside class="obj-panel" :style="{ width: objW + 'px' }">
       <div class="obj-head">
         数据库
@@ -3595,9 +3623,9 @@ onBeforeUnmount(() => {
           <div class="query-toolbar">
             <button class="qt-btn icon-only" title="美化 SQL" @click="formatQuery"><Icon name="wand" /></button>
             <span class="qt-sep"></span>
-            <button class="qt-btn primary icon-only" :disabled="activeQuery.loading" :title="activeQuery.loading ? '执行中…' : '运行（F5 / Ctrl+Enter）'" @click="runQuery()"><Icon name="play" /></button>
+            <button class="qt-btn primary icon-only" :class="{ loading: activeQuery.loading }" :disabled="activeQuery.loading" :title="activeQuery.loading ? '执行中…' : '运行（F5 / Ctrl+Enter）'" @click="runQuery()"><span v-if="activeQuery.loading" class="spin sm on-accent"></span><Icon v-else name="play" /></button>
             <button class="qt-btn icon-only" title="停止" @click="toast('当前为同步执行，执行完成后自动停止')"><Icon name="stop" /></button>
-            <button class="qt-btn icon-only" :disabled="activeQuery.explaining" :title="activeQuery.explaining ? '解释中…' : '解释 SQL（有选中则解释选中的，否则解释整个查询）'" @click="explainQuery()"><Icon name="explain" /></button>
+            <button class="qt-btn icon-only" :class="{ loading: activeQuery.explaining }" :disabled="activeQuery.explaining" :title="activeQuery.explaining ? '解释中…' : '解释 SQL（有选中则解释选中的，否则解释整个查询）'" @click="explainQuery()"><span v-if="activeQuery.explaining" class="spin sm"></span><Icon v-else name="explain" /></button>
             <span class="qt-sep"></span>
             <button class="qt-btn icon-only" title="保存查询" @click="saveQuery"><Icon name="save" /></button>
             <button class="qt-btn icon-only" title="另存为" @click="saveQueryAs"><Icon name="saveAs" /></button>
@@ -3653,6 +3681,16 @@ onBeforeUnmount(() => {
           ></div>
 
           <div class="query-result">
+            <div v-if="activeQuery.loading || activeQuery.explaining" class="exec-overlay">
+              <div class="exec-card">
+                <span class="spin lg"></span>
+                <div class="exec-text">
+                  <strong>{{ activeQuery.loading ? '正在执行 SQL…' : '正在生成执行计划…' }}</strong>
+                  <span class="hint">已用 {{ queryExecSec(activeQuery) }}s · 请稍候</span>
+                  <div class="exec-progress"><i></i></div>
+                </div>
+              </div>
+            </div>
             <div class="sub-tabs result-tabs">
               <button class="sub-tab" :class="{ active: activeQuery.resultTab === 'message' }" @click="activeQuery.resultTab = 'message'">消息</button>
               <button class="sub-tab" :class="{ active: activeQuery.resultTab === 'summary' }" @click="activeQuery.resultTab = 'summary'">摘要</button>
@@ -3849,6 +3887,7 @@ onBeforeUnmount(() => {
           <div v-else-if="!activeTable.data" class="loading-box">
             <span class="spin lg"></span>
             <span>{{ activeTable.loading ? '正在获取表数据…' : '暂无数据' }}</span>
+            <div v-if="activeTable.loading" class="exec-progress"><i></i></div>
             <button v-if="activeTable.loading" class="btn btn-sm" @click="cancelTableLoad(activeTable)">停止</button>
           </div>
           <div v-else class="grid-wrap">
@@ -3959,9 +3998,25 @@ onBeforeUnmount(() => {
             </table>
             </div>
             <div v-if="activeTable.loading" class="grid-loading">
-              <span class="spin lg"></span>
-              <span>正在获取数据…<template v-if="loadingSec(activeTable) > 0">（已用 {{ loadingSec(activeTable) }}s）</template></span>
-              <button class="btn btn-sm" @click="cancelTableLoad(activeTable)">停止</button>
+              <div class="exec-card">
+                <span class="spin lg"></span>
+                <div class="exec-text">
+                  <strong>正在获取数据…</strong>
+                  <span class="hint">已用 {{ loadingSec(activeTable) }}s · 请稍候</span>
+                  <div class="exec-progress"><i></i></div>
+                </div>
+                <button class="btn btn-sm" @click="cancelTableLoad(activeTable)">停止</button>
+              </div>
+            </div>
+            <div v-if="activeTable.saving && !activeTable.loading" class="grid-loading">
+              <div class="exec-card">
+                <span class="spin lg"></span>
+                <div class="exec-text">
+                  <strong>正在保存数据…</strong>
+                  <span class="hint">正在执行更新 / 插入 / 删除 SQL</span>
+                  <div class="exec-progress"><i></i></div>
+                </div>
+              </div>
             </div>
           </div>
           <div class="grid-foot">
@@ -3970,7 +4025,7 @@ onBeforeUnmount(() => {
                 <span class="foot-act-wrap" v-tip="'新增行 (Ins)'"><button class="btn btn-sm icon-only foot-act" :disabled="!activeTable.editable" aria-label="新增行" @click="addRow(activeTable)"><Icon name="rowsAdd" :size="15" /></button></span>
                 <span class="foot-act-wrap" v-tip="'删除行 (Ctrl+Del)'"><button class="btn btn-sm icon-only foot-act" :disabled="!activeTable.editable || (!selectedIdx(activeTable).length && !activeTable.newRows.length)" aria-label="删除行" @click="deleteRows(activeTable)"><Icon name="trash" :size="15" /></button></span>
                 <span class="foot-sep"></span>
-                <span class="foot-act-wrap" v-tip="activeTable.saving ? '正在保存…' : '保存数据 (Ctrl+S)'"><button class="btn btn-sm icon-only foot-act foot-save" :disabled="!hasChanges(activeTable) || activeTable.saving" aria-label="保存数据" @click="applyChanges(activeTable)"><Icon name="check" :size="15" /></button></span>
+                <span class="foot-act-wrap" v-tip="activeTable.saving ? '正在保存…' : '保存数据 (Ctrl+S)'"><button class="btn btn-sm icon-only foot-act foot-save" :class="{ loading: activeTable.saving }" :disabled="!hasChanges(activeTable) || activeTable.saving" aria-label="保存数据" @click="applyChanges(activeTable)"><span v-if="activeTable.saving" class="spin sm"></span><Icon v-else name="check" :size="15" /></button></span>
                 <span class="foot-act-wrap" v-tip="'撤销上一步编辑 (Ctrl+Z)'"><button class="btn btn-sm icon-only foot-act" :disabled="!(activeTable.undoStack && activeTable.undoStack.length)" aria-label="撤销上一步" @click="undoGridEdit(activeTable)">↶</button></span>
                 <span class="foot-act-wrap" v-tip="'重做 (Ctrl+Y)'"><button class="btn btn-sm icon-only foot-act" :disabled="!(activeTable.redoStack && activeTable.redoStack.length)" aria-label="重做" @click="redoGridEdit(activeTable)">↷</button></span>
                 <span class="foot-act-wrap" v-tip="'撤销全部更改 (Esc)'"><button class="btn btn-sm icon-only foot-act" :disabled="!hasChanges(activeTable) || activeTable.saving" aria-label="撤销全部更改" @click="discardChanges(activeTable)"><Icon name="undo" :size="15" /></button></span>
@@ -4007,7 +4062,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </div>
-          <div v-else-if="!activeTable.meta" class="loading-box"><span class="spin lg"></span><span>正在加载表结构…</span></div>
+          <div v-else-if="!activeTable.meta" class="loading-box"><span class="spin lg"></span><span>正在加载表结构…</span><div class="exec-progress"><i></i></div></div>
           <div v-else class="grid-scroll">
             <table class="data-table">
               <thead><tr><th class="row-idx">#</th><th>字段名</th><th>类型</th><th>允许 NULL</th><th>默认值</th><th>键</th><th>额外</th><th>注释</th></tr></thead>
@@ -4037,8 +4092,9 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </div>
+          <div v-else-if="!activeTable.meta" class="loading-box"><span class="spin lg"></span><span>正在加载 DDL…</span><div class="exec-progress"><i></i></div></div>
           <div v-else class="grid-scroll" style="padding: 12px">
-            <pre class="ddl sql-code-hl"><code v-html="highlightSql(activeTable.meta?.ddl || '加载中…')"></code></pre>
+            <pre class="ddl sql-code-hl"><code v-html="highlightSql(activeTable.meta?.ddl || '')"></code></pre>
             <div style="display: flex; gap: 8px; margin-top: 10px">
               <button class="btn btn-sm icon-only" title="复制 DDL" @click="copyText(activeTable.meta?.ddl || '', 'DDL')"><Icon name="copy" /></button>
               <button class="btn btn-sm icon-only" title="用设计器编辑结构" @click="openDesigner(activeTable.db, activeTable.table)"><Icon name="design" /></button>
@@ -4047,7 +4103,8 @@ onBeforeUnmount(() => {
         </template>
 
         <template v-else>
-          <div class="grid-scroll">
+          <div v-if="!activeTable.meta && !activeTable.metaError" class="loading-box"><span class="spin lg"></span><span>正在加载索引…</span><div class="exec-progress"><i></i></div></div>
+          <div v-else class="grid-scroll">
             <table class="data-table">
               <thead><tr><th>索引名</th><th>字段</th><th>唯一</th><th>序号</th></tr></thead>
               <tbody>
@@ -4259,7 +4316,7 @@ onBeforeUnmount(() => {
           <button class="sub-tab" :class="{ active: dbModal.tab === 'general' }" @click="dbModal.tab = 'general'">常规</button>
           <button class="sub-tab" :class="{ active: dbModal.tab === 'sql' }" @click="dbModal.tab = 'sql'">SQL 预览</button>
         </div>
-        <div v-if="dbModal.loading" class="result-empty" style="padding: 36px">加载字符集列表…</div>
+        <div v-if="dbModal.loading" class="loading-inline" style="padding: 36px; justify-content: center"><span class="spin"></span><span>加载字符集列表…</span></div>
         <template v-else-if="dbModal.tab === 'general'">
           <div class="dbm-form">
             <label>数据库名称：</label>
@@ -4277,7 +4334,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="modal-foot">
         <button class="btn" @click="dbModal = null">取消</button>
-        <button class="btn btn-primary" :disabled="dbModal.saving || dbModal.loading" @click="submitCreateDb">{{ dbModal.saving ? '创建中…' : '确定' }}</button>
+        <button class="btn btn-primary" :class="{ loading: dbModal.saving }" :disabled="dbModal.saving || dbModal.loading" @click="submitCreateDb"><span v-if="dbModal.saving" class="spin sm on-accent"></span>{{ dbModal.saving ? '创建中…' : '确定' }}</button>
       </div>
     </div>
   </div>

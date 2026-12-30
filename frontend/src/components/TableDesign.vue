@@ -718,8 +718,8 @@ onBeforeUnmount(() => {
 <template>
   <div class="td-wrap">
     <div class="td-toolbar">
-      <button class="td-tb primary" :disabled="saving || loading" title="保存结构（Ctrl+S）" @click="save">
-        <Icon name="save" :size="14" /><span>{{ saving ? '保存中…' : '保存' }}</span>
+      <button class="td-tb primary" :class="{ loading: saving }" :disabled="saving || loading" title="保存结构（Ctrl+S）" @click="save">
+        <span v-if="saving" class="spin sm"></span><Icon v-else name="save" :size="14" /><span>{{ saving ? '保存中…' : '保存' }}</span>
       </button>
       <template v-if="activeTab === 'fields'">
         <span class="td-sep"></span>
@@ -759,7 +759,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-if="error" class="err-box td-err">{{ error }}</div>
-    <div v-if="loading" class="result-empty" style="flex:1">加载表设计…</div>
+    <div v-if="loading" class="loading-box" style="flex:1"><span class="spin lg"></span><span>加载表设计…</span><div class="exec-progress"><i></i></div></div>
 
     <div v-else class="td-main">
       <!-- ============ 字段 ============ -->
@@ -925,7 +925,7 @@ onBeforeUnmount(() => {
             <label>块大小</label>
             <span class="td-ro">0</span>
             <label>分析</label>
-            <button class="btn btn-sm" :disabled="isNew || analyzing" title="执行 ANALYZE TABLE 更新索引统计" @click="analyze">{{ analyzing ? '分析中…' : '分析' }}</button>
+            <button class="btn btn-sm" :class="{ loading: analyzing }" :disabled="isNew || analyzing" title="执行 ANALYZE TABLE 更新索引统计" @click="analyze"><span v-if="analyzing" class="spin sm"></span>{{ analyzing ? '分析中…' : '分析' }}</button>
           </div>
         </div>
         <div v-else class="td-bottom td-bottom-empty">选择一行索引以编辑字段顺序、可见性等属性</div>
@@ -1071,17 +1071,27 @@ onBeforeUnmount(() => {
       <template v-else-if="activeTab === 'sql'">
         <div class="td-sql">
           <div class="td-sql-bar">
-            <button class="btn btn-sm" :disabled="sqlLoading" @click="loadPreview"><Icon name="refresh" :size="12" /><span>重新生成</span></button>
+            <button class="btn btn-sm" :class="{ loading: sqlLoading }" :disabled="sqlLoading" @click="loadPreview"><span v-if="sqlLoading" class="spin sm"></span><Icon v-else name="refresh" :size="12" /><span>重新生成</span></button>
             <button class="btn btn-sm" :disabled="!sqlPreview" @click="copyText(sqlPreview, 'SQL')"><Icon name="copy" :size="12" /><span>复制</span></button>
             <span class="hint">预览保存时将执行的 SQL（不执行）</span>
           </div>
           <div v-if="sqlError" class="err-box">{{ sqlError }}</div>
-          <div v-else-if="sqlLoading" class="result-empty">生成中…</div>
+          <div v-else-if="sqlLoading" class="loading-box"><span class="spin lg"></span><span>正在生成 SQL 预览…</span><div class="exec-progress"><i></i></div></div>
           <pre v-else class="td-sql-pre sql-code-hl"><code v-html="highlightSql(sqlPreview || '-- 没有需要执行的变更')"></code></pre>
         </div>
       </template>
     </div>
 
+    <div v-if="saving" class="exec-overlay">
+      <div class="exec-card">
+        <span class="spin lg"></span>
+        <div class="exec-text">
+          <strong>正在执行结构变更 SQL…</strong>
+          <span class="hint">保存完成后自动刷新表结构</span>
+          <div class="exec-progress"><i></i></div>
+        </div>
+      </div>
+    </div>
     <div class="td-status">
       <span>字段数: {{ design.columns.length }}</span>
       <span>索引数: {{ design.indexes.length }}</span>

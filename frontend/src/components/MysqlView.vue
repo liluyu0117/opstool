@@ -235,8 +235,9 @@ onBeforeUnmount(() => {
         </div>
         <div class="toolbar-right">
           <span class="hint"><span class="kbd">Ctrl</span> + <span class="kbd">Enter</span> 执行</span>
-          <button class="btn btn-primary btn-sm" :disabled="running || !connected" @click="runQuery">
-            {{ running ? '执行中…' : '▶ 运行' }}
+          <button class="btn btn-primary btn-sm" :class="{ loading: running }" :disabled="running || !connected" @click="runQuery">
+            <span v-if="running" class="spin sm on-accent"></span><span v-else>▶</span>
+            {{ running ? '执行中…' : '运行' }}
           </button>
         </div>
       </div>
@@ -273,7 +274,7 @@ onBeforeUnmount(() => {
                 <span class="t-name">{{ t.type === 'VIEW' ? '👁' : '▦' }} {{ t.name }}</span>
                 <span class="t-rows">{{ t.rows ?? '' }}</span>
               </button>
-              <div v-if="loadingTables" class="hint" style="padding: 8px 10px">加载中…</div>
+              <div v-if="loadingTables" class="loading-inline" style="padding: 8px 10px"><span class="spin sm"></span><span>加载中…</span></div>
               <div v-else-if="activeDb && !tables.length" class="hint" style="padding: 8px 10px">无数据表</div>
               <div v-else-if="!activeDb" class="hint" style="padding: 8px 10px">选择数据库后显示</div>
             </div>
@@ -292,6 +293,16 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="result-panel">
+            <div v-if="running" class="exec-overlay">
+              <div class="exec-card">
+                <span class="spin lg"></span>
+                <div class="exec-text">
+                  <strong>正在执行 SQL…</strong>
+                  <span class="hint">请稍候</span>
+                  <div class="exec-progress"><i></i></div>
+                </div>
+              </div>
+            </div>
             <div class="panel-head">
               <span class="panel-title">执行结果</span>
               <template v-if="result && result.kind === 'rows'">
