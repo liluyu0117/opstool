@@ -364,6 +364,163 @@ public class ApiRequestStore {
         return listSaved();
     }
 
+    /**
+     * Merge cloud API collections into local data.
+     * - groups are unioned; local-only groups/items are kept
+     * - same id: larger updatedAt wins for fields
+     * - same updatedAt but different content: keep local and report a conflict
+     */
+    public synchronized Map<String, Object> mergeFromRemote(Map<String, Object> remote) {
+        int added = 0;
+        int updated = 0;
+        int keptLocal = 0;
+        int unchanged = 0;
+        int groupsAdded = 0;
+        boolean changed = false;
+        List<String> conflicts = new ArrayList<>();
+        if (remote != null) {
+            List<String> groups = savedGroups();
+            if (remote.get("groups") instanceof List<?> gl) {
+                for (Object o : gl) {
+                    String g = o == null ? "" : String.valueOf(o).trim();
+                    if (g.length() > 40) {
+                        g = g.substring(0, 40);
+                    }
+                    if (!g.isEmpty() && !groups.contains(g)) {
+                        groups.add(g);
+                        groupsAdded++;
+                        changed = true;
+                    }
+                }
+            }
+            if (remote.get("items") instanceof List<?> il) {
+                for (Object o : il) {
+                    if (!(o instanceof Map<?, ?> raw)) {
+                        continue;
+                    }
+                    Map<String, Object> src = stringKeyMap(raw);
+                    String id = str(src.get("id")).trim();
+                    if (id.isEmpty()) {
+                        continue;
+                    }
+                    String name = str(src.get("name")).trim();
+                    if (name.isEmpty()) {
+                        name = "未命名接口";
+                    }
+                    String group = str(src.get("group")).trim();
+                    if (group.isEmpty()) {
+                        group = "默认";
+                    }
+                    if (group.length() > 40) {
+                        group = group.substring(0, 40);
+                    }
+                    List<Object> tags = src.get("tags") instanceof List<?> tl ? new ArrayList<>(tl) : new ArrayList<>();
+                    Map<String, Object> req = src.get("request") instanceof Map<?, ?> rm ? stringKeyMap(rm) : new LinkedHashMap<>();
+                    long rt = num(src.get("updatedAt"));
+                    long ct = num(src.get("createdAt"));
+                    if (rt <= 0) {
+                        rt = ct;
+                    }
+                    Map<String, Object> hit = null;
+                    for (Map<String, Object> it : savedItems()) {
+                        if (id.equals(str(it.get("id")))) {
+                            hit = it;
+                            break;
+                        }
+                    }
+                    if (hit == null) {
+                        Map<String, Object> item = new LinkedHashMap<>();
+                        item.put("id", id);
+                        item.put("name", name);
+                        item.put("group", group);
+                        item.put("tags", tags);
+                        item.put("request", req);
+                        item.put("createdAt", ct > 0 ? ct : (rt > 0 ? rt : System.currentTimeMillis()));
+                        item.put("updatedAt", rt > 0 ? rt : System.currentTimeMillis());
+                        savedItems().add(item);
+                        added++;
+                        changed = true;
+                        if (!groups.contains(group)) {
+                            groups.add(group);
+                            groupsAdded++;
+                        }
+                        continue;
+                    }
+                    long lt = num(hit.get("updatedAt"));
+                    if (lt <= 0) {
+                        lt = num(hit.get("createdAt"));
+                    }
+                    boolean same = sameApiItem(hit, name, group, tags, req);
+                    if (rt > lt) {
+                        if (!same) {
+                            hit.put("name", name);
+                            hit.put("group", group);
+                            hit.put("tags", tags);
+                            hit.put("request", req);
+                            hit.put("updatedAt", rt);
+                            if (!groups.contains(group)) {
+                                groups.add(group);
+                                groupsAdded++;
+                            }
+                            updated++;
+                            changed = true;
+                        } else {
+                            hit.put("updatedAt", rt);
+                            changed = true;
+                            unchanged++;
+                        }
+                    } else if (!same) {
+                        keptLocal++;
+                        conflicts.add(name);
+                    } else {
+                        unchanged++;
+                    }
+                }
+            }
+        }
+        if (changed) {
+            persist(savedFile, saved);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("added", added);
+        out.put("updated", updated);
+        out.put("keptLocal", keptLocal);
+        out.put("unchanged", unchanged);
+        out.put("conflicts", conflicts);
+        out.put("groupsAdded", groupsAdded);
+        out.put("total", savedItems().size());
+        return out;
+    }
+
+    private boolean sameApiItem(Map<String, Object> local, String name, String group, List<Object> tags, Map<String, Object> req) {
+        Map<String, Object> current = new LinkedHashMap<>();
+        current.put("name", str(local.get("name")));
+        current.put("group", str(local.get("group")));
+        current.put("tags", local.get("tags") instanceof List<?> tl ? new ArrayList<>(tl) : new ArrayList<>());
+        current.put("request", local.get("request") instanceof Map<?, ?> rm ? stringKeyMap(rm) : new LinkedHashMap<>());
+        Map<String, Object> incoming = new LinkedHashMap<>();
+        incoming.put("name", name);
+        incoming.put("group", group);
+        incoming.put("tags", tags);
+        incoming.put("request", req);
+        try {
+            return mapper.valueToTree(current).equals(mapper.valueToTree(incoming));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static long num(Object o) {
+        if (o instanceof Number n) {
+            return n.longValue();
+        }
+        try {
+            return Long.parseLong(str(o).trim());
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
     public synchronized void deleteItem(String id) {
         boolean removed = savedItems().removeIf(it -> id.equals(str(it.get("id"))));
         if (removed) {

@@ -289,6 +289,7 @@
   .cal-page .req-badge{display:inline-flex;align-items:center;height:17px;padding:0 6px;border-radius:5px;font-size:10px;font-weight:600;background:rgba(100,116,139,0.1);color:#475569}
   .cal-page .req-badge.st-todo{background:rgba(100,116,139,0.12);color:#475569}
   .cal-page .req-badge.st-doing{background:rgba(37,99,235,0.11);color:#1d4ed8}
+  .cal-page .req-badge.st-testing{background:rgba(124,58,237,0.11);color:#6d28d9}
   .cal-page .req-badge.st-done{background:rgba(34,197,94,0.12);color:#15803d}
   .cal-page .req-badge.st-cancel{background:rgba(220,38,38,0.09);color:#b91c1c}
   .cal-page .req-badge.pr-important{background:rgba(217,119,6,0.12);color:#b45309}

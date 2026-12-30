@@ -500,6 +500,7 @@ function initCalendarPage() {
   const REQ_STATUS = {
     todo: { label: '待开发', cls: 'st-todo' },
     doing: { label: '开发中', cls: 'st-doing' },
+    testing: { label: '测试中', cls: 'st-testing' },
     done: { label: '已完成', cls: 'st-done' },
     cancel: { label: '已取消', cls: 'st-cancel' }
   }
@@ -1067,6 +1068,7 @@ function initCalendarPage() {
   const KB_COLS = [
     { key: 'todo', label: '待开发', color: '#94a3b8' },
     { key: 'doing', label: '开发中', color: '#3b82f6' },
+    { key: 'testing', label: '测试中', color: '#a855f7' },
     { key: 'done', label: '已完成', color: '#22c55e' },
     { key: 'cancel', label: '已取消', color: '#ef4444' }
   ]
@@ -1228,11 +1230,12 @@ function initCalendarPage() {
       const total = v.requirements.length
       const done = v.requirements.filter((r) => r.status === 'done').length
       const doing = v.requirements.filter((r) => r.status === 'doing').length
+      const testing = v.requirements.filter((r) => r.status === 'testing').length
       right = '<section class="card ver-detail"><div class="vd-scroll">' +
         '<div class="vd-head"><div><div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap"><span class="vd-name">' + escapeHtml(v.name) + '</span><span class="ver-badge ' + st.cls + '">' + st.label + '</span></div><div class="vd-sub">发布日期 ' + v.date + ' · 负责人 ' + escapeHtml(v.owner || '—') + ' · 共 ' + total + ' 个需求</div></div>' +
         '<div class="vd-actions">' + selectFieldHtml('vdStatus', Object.keys(VER_STATUS).map((k) => ({ label: '状态：' + VER_STATUS[k].label, value: k })), v.status, { className: 'vd-status-select' }) + '<button class="btn" id="editVerBtn">编辑版本</button><button class="btn-danger" id="delVerBtn" style="height:29px;padding:0 11px;font-size:12px">删除版本</button></div></div>' +
         '<p class="vd-desc">' + escapeHtml(v.desc || '（暂无版本说明）') + '</p>' +
-        '<div class="vd-stats"><div class="vd-stat"><span class="n">' + total + '</span><span class="l">需求总数</span></div><div class="vd-stat"><span class="n" style="color:#1d4ed8">' + doing + '</span><span class="l">开发中</span></div><div class="vd-stat"><span class="n" style="color:#15803d">' + done + '</span><span class="l">已完成</span></div><div class="vd-stat"><span class="n">' + (v.notes || '').split('\n').filter((x) => x.trim()).length + '</span><span class="l">上线注意事项行数</span></div></div>' +
+        '<div class="vd-stats"><div class="vd-stat"><span class="n">' + total + '</span><span class="l">需求总数</span></div><div class="vd-stat"><span class="n" style="color:#1d4ed8">' + doing + '</span><span class="l">开发中</span></div><div class="vd-stat"><span class="n" style="color:#7c3aed">' + testing + '</span><span class="l">测试中</span></div><div class="vd-stat"><span class="n" style="color:#15803d">' + done + '</span><span class="l">已完成</span></div><div class="vd-stat"><span class="n">' + (v.notes || '').split('\n').filter((x) => x.trim()).length + '</span><span class="l">上线注意事项行数</span></div></div>' +
         secHtml(filtered, { showVerTag: false }) +
         '<div class="vd-sec"><div class="vd-sec-head"><span class="vd-sec-title">上线注意事项</span><span class="vd-sec-sub">Markdown · 即时渲染（Typora 风格），边写边看</span><span class="spacer"></span><button class="btn" id="notesTplBtn" style="height:26px;padding:0 9px;font-size:11.5px">插入模板</button></div><div class="vd-sec-body"><div class="vd-notes-wrap"><div id="verNotesWrap" class="vd-notes-editor"></div></div><div class="md-hint">直接输入 Markdown：标题、列表、任务清单(- [ ] / - [x])、表格、代码块、引用会即时渲染；内容随版本自动保存。</div></div></div>' +
         '</div></section>'
@@ -1241,10 +1244,11 @@ function initCalendarPage() {
       const sub = isBacklog ? '暂未分配到版本的需求 · 可在编辑需求时选择所属版本' : '跨版本汇总所有需求 · 点击卡片可修改所属版本'
       const todoN = filtered.filter(({ req }) => req.status === 'todo').length
       const doingN = filtered.filter(({ req }) => req.status === 'doing').length
+      const testingN = filtered.filter(({ req }) => req.status === 'testing').length
       const doneN = filtered.filter(({ req }) => req.status === 'done').length
       right = '<section class="card ver-detail"><div class="vd-scroll vd-all-wrap">' +
         '<div class="vd-head"><div><div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap"><span class="vd-name" style="font-family:var(--sans);font-size:17px">' + title + '</span><span class="ver-badge ' + (isBacklog ? 'plan' : 'dev') + '">' + (isBacklog ? '需求池' : '汇总视图') + '</span></div><div class="vd-sub">' + sub + '</div></div></div>' +
-        '<div class="vd-stats"><div class="vd-stat"><span class="n">' + filtered.length + '</span><span class="l">需求总数</span></div><div class="vd-stat"><span class="n" style="color:#64748b">' + todoN + '</span><span class="l">待开发</span></div><div class="vd-stat"><span class="n" style="color:#1d4ed8">' + doingN + '</span><span class="l">开发中</span></div><div class="vd-stat"><span class="n" style="color:#15803d">' + doneN + '</span><span class="l">已完成</span></div></div>' +
+        '<div class="vd-stats"><div class="vd-stat"><span class="n">' + filtered.length + '</span><span class="l">需求总数</span></div><div class="vd-stat"><span class="n" style="color:#64748b">' + todoN + '</span><span class="l">待开发</span></div><div class="vd-stat"><span class="n" style="color:#1d4ed8">' + doingN + '</span><span class="l">开发中</span></div><div class="vd-stat"><span class="n" style="color:#7c3aed">' + testingN + '</span><span class="l">测试中</span></div><div class="vd-stat"><span class="n" style="color:#15803d">' + doneN + '</span><span class="l">已完成</span></div></div>' +
         secHtml(filtered, { showVerTag: true }) +
         '</div></section>'
     }

@@ -423,10 +423,12 @@ watch(() => store.apiPendingSaved, (p) => {
 onMounted(async () => {
   initTabs()
   window.addEventListener('keydown', onApiKeydown)
+  window.addEventListener('ops-api-saved-changed', loadSaved)
   await Promise.all([loadSaved(), loadHistory()])
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onApiKeydown)
+  window.removeEventListener('ops-api-saved-changed', loadSaved)
   if (controller) controller.abort()
   if (apiSaveTimer) { clearTimeout(apiSaveTimer); apiSaveTimer = null }
   persistApiState()
