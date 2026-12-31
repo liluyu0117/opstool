@@ -1641,6 +1641,17 @@ body.panel-resizing-v,body.panel-resizing-v *{cursor:row-resize !important}
 .api-url{flex:1;min-width:0;height:34px;font-size:12.5px;padding:0 11px}
 .api-send-btn{height:34px;min-width:86px;flex-shrink:0;font-weight:650}
 .api-req-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex-shrink:0}
+.api-name-field{display:flex;align-items:center;gap:6px;height:29px;padding:0 8px;border:1px solid var(--border-soft);border-radius:8px;background:var(--panel);min-width:210px;max-width:320px;flex:0 1 280px;transition:border-color .14s,box-shadow .14s}
+.api-name-field:focus-within{border-color:var(--a1);box-shadow:0 0 0 3px rgba(16,185,129,.10);background:#fff}
+.api-name-field.saved{border-color:rgba(16,185,129,.28);background:rgba(16,185,129,.035)}
+.api-name-ico{font-size:9px;font-weight:800;letter-spacing:.4px;color:#fff;background:linear-gradient(135deg,var(--a1),var(--a2));border-radius:5px;padding:2px 4px;flex-shrink:0}
+.api-name-input{flex:1;min-width:0;height:25px;border:none;outline:none;background:transparent;font-size:12px;font-weight:650;color:var(--text);padding:0}
+.api-name-input::placeholder{font-weight:400;color:var(--text-faint)}
+.api-req-tools .btn-primary-soft{border-color:rgba(16,185,129,.32);color:#047857;background:rgba(16,185,129,.08)}
+.api-req-tools .btn-primary-soft:hover{background:rgba(16,185,129,.14);border-color:rgba(16,185,129,.45)}
+html[data-theme="dark"] .api-name-field{background:var(--panel);border-color:var(--border-soft)}
+html[data-theme="dark"] .api-name-field:focus-within{background:var(--panel-3)}
+html[data-theme="dark"] .api-req-tools .btn-primary-soft{color:#6ee7b7}
 .api-tool-sep{width:1px;height:16px;background:var(--border-soft);margin:0 2px}
 .api-req-panel{flex:0 0 38%;min-height:150px;display:flex;flex-direction:column;border:1px solid var(--border-soft);border-radius:11px;background:#fff;overflow:hidden}
 .api-tabs{display:flex;align-items:center;gap:2px;padding:0 10px;border-bottom:1px solid var(--border-soft);flex-shrink:0}

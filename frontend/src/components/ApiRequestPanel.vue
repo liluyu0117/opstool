@@ -171,6 +171,10 @@ watch(
   () => JSON.stringify({ req, tabs: reqTabs.value.map((t) => ({ key: t.key, title: t.title, req: t.req })), active: activeTabKey.value, reqTab: reqTab.value }),
   schedulePersistApi
 )
+watch([() => req.name, () => req.url, () => activeTabKey.value], () => {
+  const t = reqTabs.value.find((x) => x.key === activeTabKey.value)
+  if (t) t.title = tabTitleOf(req)
+})
 function initTabs() {
   if (reqTabs.value.length) return
   try {
@@ -396,7 +400,8 @@ function onApiKeydown(e) {
     }
     if (e.key === 's' || e.key === 'S') {
       e.preventDefault()
-      if (!saveModal.open) openSaveModal(false)
+      if (saveModal.open) submitSave()
+      else saveDirect()
       return
     }
   }
@@ -832,6 +837,37 @@ function openSaveModal(asNew = false) {
   saveModal.group = req.group || saved.groups[0] || '默认'
   saveModal.tagsText = (req.tags || []).join(', ')
   saveModal.open = true
+}
+/* 页面内名称输入 + Ctrl+S 直接保存，不弹窗 */
+async function saveDirect() {
+  if (saveBusy.value) return
+  const fallback = (req.method + ' ' + String(req.url || '').replace(/^https?:\/\//, '')).trim()
+  const name = String(req.name || '').trim() || (String(req.url || '').trim() ? fallback.slice(0, 60) : '新接口')
+  req.name = name
+  saveBusy.value = true
+  try {
+    const wasNew = !req.id
+    const body = {
+      name,
+      group: req.group || saved.groups[0] || '默认',
+      tags: Array.isArray(req.tags) ? req.tags : [],
+      request: requestSnapshot()
+    }
+    let savedItem
+    if (!wasNew && req.id) savedItem = await api.put('/api/api-request/saved/' + req.id, body)
+    else savedItem = await api.post('/api/api-request/saved', body)
+    req.id = savedItem.id
+    req.name = savedItem.name
+    req.group = savedItem.group
+    req.tags = savedItem.tags || []
+    snapshotTab()
+    await loadSaved()
+    toast((wasNew ? '已保存接口：' : '已更新接口：') + savedItem.name, 'success')
+  } catch (e) {
+    toast(e.message, 'error', 5000)
+  } finally {
+    saveBusy.value = false
+  }
 }
 async function onSaveGroupPick(v) {
   if (v === '__new__') {
@@ -1535,8 +1571,13 @@ function doExport(kind) {
         <button v-else class="btn btn-danger api-send-btn" @click="cancelSend">■ 取消</button>
       </div>
       <div class="api-req-tools">
-        <button class="btn btn-sm" title="保存当前接口（Ctrl+S）" @click="openSaveModal(false)">保存</button>
-        <button class="btn btn-sm" title="另存为新接口" @click="openSaveModal(true)">另存为</button>
+        <div class="api-name-field" :class="{ saved: !!req.id }">
+          <span class="api-name-ico">API</span>
+          <input v-model="req.name" class="api-name-input" placeholder="请输入接口名称，Ctrl+S 直接保存" @keydown.enter.prevent="saveDirect()" />
+        </div>
+        <span class="api-tool-sep"></span>
+        <button class="btn btn-sm btn-primary-soft" title="直接保存当前接口（Ctrl+S）" @click="saveDirect()">保存</button>
+        <button class="btn btn-sm" title="另存为新接口（可修改名称 / 分组 / 标签）" @click="openSaveModal(true)">另存为</button>
         <button class="btn btn-sm" title="粘贴 cURL 命令并解析成请求" @click="openCurlImport">导入 cURL</button>
         <button class="btn btn-sm" title="复制当前请求为 cURL 命令" @click="copyCurl">复制 cURL</button>
         <span class="api-tool-sep"></span>
@@ -1544,8 +1585,8 @@ function doExport(kind) {
         <button class="btn btn-sm" title="Cookie 管理（自动收集响应 Set-Cookie，按主机保存）" @click="openCookieModal">Cookie{{ Object.keys(cookies).length ? ' (' + Object.keys(cookies).length + ')' : '' }}</button>
         <button class="btn btn-sm" title="超时、重定向、证书选项" @click="optModal = true">选项</button>
         <span class="flex1"></span>
-        <span v-if="req.id" class="hint" style="font-size: 11px">已保存：{{ req.name }} · {{ req.group }}</span>
-        <span v-else-if="req.url" class="hint" style="font-size: 11px">未保存的请求</span>
+        <span v-if="req.id" class="hint" style="font-size: 11px">已保存 · {{ req.group }}</span>
+        <span v-else-if="req.url || req.name" class="hint" style="font-size: 11px">未保存 · 按 Ctrl+S 直接保存</span>
       </div>
 
       <div class="api-req-panel">
