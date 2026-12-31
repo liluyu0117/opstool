@@ -1451,7 +1451,7 @@ function initCalendarPage() {
       '<button type="button" class="btn vsb-copy" data-copy-br="' + i + '">复制</button></div>'
     ).join('') : '<div class="vsb-empty">当前版本的需求还没有填写开发分支</div>'
     $('#modalRoot').innerHTML =
-      '<div class="modal-mask" id="modalMask"><div class="modal" style="width:680px">' +
+      '<div class="modal-mask" id="modalMask"><div class="modal" style="width:780px">' +
       '<div class="modal-head"><h3>服务与分支汇总 · ' + escapeHtml(v.name) + '</h3><button id="modalX" style="border:none;background:transparent;font-size:14px;color:var(--text-faint);padding:4px 6px">✕</button></div>' +
       '<div class="modal-body">' +
       '<div class="vsb-summary"><span class="vsb-pill">需求 <b>' + reqs.length + '</b></span><span class="vsb-pill blue">涉及服务 <b>' + svcRows.length + '</b></span><span class="vsb-pill purple">开发分支 <b>' + brRows.length + '</b></span></div>' +
