@@ -1,0 +1,1025 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-accent="mint">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>OpsTool · 多彩 UI 改版原型</title>
+<style>
+:root{
+  --bg:#f4f6ff;
+  --bg-2:#eef2ff;
+  --panel:#ffffff;
+  --panel-2:rgba(255,255,255,.86);
+  --panel-3:#f7f8ff;
+  --border:rgba(99,102,241,.16);
+  --border-soft:rgba(99,102,241,.10);
+  --text:#151a2d;
+  --text-dim:#5d6680;
+  --text-faint:#949cb3;
+  --a1:#10b981;
+  --a2:#06b6d4;
+  --a3:#6366f1;
+  --violet:#7c3aed;
+  --pink:#ec4899;
+  --amber:#f59e0b;
+  --rose:#f43f5e;
+  --sky:#0ea5e9;
+  --shadow:0 10px 30px rgba(79,70,229,.08),0 2px 8px rgba(15,23,42,.04);
+  --shadow-hover:0 16px 40px rgba(79,70,229,.14),0 4px 12px rgba(15,23,42,.06);
+  --mono:'JetBrains Mono','Cascadia Code',SFMono-Regular,Consolas,monospace;
+  --sans:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;
+}
+html[data-accent="ocean"]{--a1:#0ea5e9;--a2:#2563eb;--a3:#06b6d4}
+html[data-accent="violet"]{--a1:#8b5cf6;--a2:#6366f1;--a3:#d946ef}
+html[data-accent="sunset"]{--a1:#f97316;--a2:#ec4899;--a3:#f43f5e}
+html[data-accent="forest"]{--a1:#22c55e;--a2:#14b8a6;--a3:#84cc16}
+html[data-theme="dark"]{
+  --bg:#0b1020;--bg-2:#111827;--panel:#141b2f;--panel-2:rgba(20,27,47,.88);--panel-3:#18213a;
+  --border:rgba(129,140,248,.22);--border-soft:rgba(129,140,248,.14);
+  --text:#eef2ff;--text-dim:#aab4d4;--text-faint:#7683a8;
+  --shadow:0 14px 40px rgba(0,0,0,.34);--shadow-hover:0 20px 54px rgba(0,0,0,.48);
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;color:var(--text);font-family:var(--sans);font-size:14px;line-height:1.5;overflow:hidden;
+  background:
+    radial-gradient(900px 420px at 8% -10%,rgba(16,185,129,.14),transparent 60%),
+    radial-gradient(800px 460px at 96% 4%,rgba(99,102,241,.16),transparent 62%),
+    radial-gradient(700px 500px at 60% 110%,rgba(236,72,153,.08),transparent 64%),
+    var(--bg);
+}
+button,input,select,textarea{font-family:inherit;font-size:13px;color:inherit}
+button{cursor:pointer}
+::-webkit-scrollbar{width:9px;height:9px}
+::-webkit-scrollbar-thumb{background:rgba(99,102,241,.22);border-radius:8px;border:2px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-thumb:hover{background:rgba(99,102,241,.4);background-clip:padding-box;border:2px solid transparent}
+.mono{font-family:var(--mono)}
+.hint{font-size:11.5px;color:var(--text-faint)}
+.flex1{flex:1}
+.gradient-text{background:linear-gradient(120deg,var(--a1),var(--a2),var(--a3));-webkit-background-clip:text;background-clip:text;color:transparent}
+
+.app{height:100vh;display:flex;flex-direction:column;overflow:hidden}
+/* ---------- topbar ---------- */
+.topbar{
+  height:62px;flex-shrink:0;display:flex;align-items:center;gap:16px;padding:0 20px;
+  background:var(--panel-2);backdrop-filter:blur(16px);border-bottom:1px solid var(--border-soft);
+  box-shadow:0 2px 16px rgba(79,70,229,.05);position:relative;z-index:30;
+}
+.brand{display:flex;align-items:center;gap:10px;width:210px;flex-shrink:0;cursor:pointer}
+.brand-mark{
+  width:36px;height:36px;border-radius:12px;display:grid;place-items:center;color:#fff;font-weight:800;
+  background:linear-gradient(135deg,var(--a1),var(--a2) 55%,var(--a3));
+  box-shadow:0 8px 18px rgba(16,185,129,.28),inset 0 1px 0 rgba(255,255,255,.3);
+  font-family:var(--mono);font-size:14px;letter-spacing:-1px;
+}
+.brand-name{font-size:15px;font-weight:800;letter-spacing:.2px;line-height:1.2}
+.brand-sub{font-size:10.5px;color:var(--text-faint);margin-top:2px}
+.topnav{flex:1;display:flex;align-items:center;justify-content:center;gap:5px}
+.topnav button{
+  height:36px;padding:0 15px;border-radius:11px;border:1px solid transparent;background:transparent;
+  color:var(--text-dim);font-size:13px;font-weight:600;transition:all .16s;display:inline-flex;align-items:center;gap:6px;
+}
+.topnav button .ni{font-size:13px;opacity:.85}
+.topnav button:hover{color:var(--text);background:rgba(99,102,241,.07)}
+.topnav button.active{
+  color:#fff;border-color:transparent;font-weight:700;
+  background:linear-gradient(135deg,var(--a1),var(--a2));
+  box-shadow:0 6px 16px rgba(16,185,129,.25);
+}
+.top-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.swatches{display:flex;align-items:center;gap:5px;padding:4px 7px;border:1px solid var(--border-soft);border-radius:999px;background:var(--panel)}
+.swatch{width:14px;height:14px;border-radius:50%;border:2px solid transparent;padding:0;transition:transform .14s}
+.swatch:hover{transform:scale(1.18)}
+.swatch.on{border-color:var(--text);box-shadow:0 0 0 2px var(--panel)}
+.sw-mint{background:linear-gradient(135deg,#10b981,#06b6d4)}
+.sw-ocean{background:linear-gradient(135deg,#0ea5e9,#2563eb)}
+.sw-violet{background:linear-gradient(135deg,#8b5cf6,#d946ef)}
+.sw-sunset{background:linear-gradient(135deg,#f97316,#ec4899)}
+.sw-forest{background:linear-gradient(135deg,#22c55e,#14b8a6)}
+.icon-btn{
+  width:32px;height:32px;border-radius:9px;border:1px solid var(--border-soft);background:var(--panel);
+  display:inline-flex;align-items:center;justify-content:center;color:var(--text-dim);transition:all .14s;font-size:14px;
+}
+.icon-btn:hover{color:var(--a3);border-color:var(--border);box-shadow:var(--shadow)}
+.search-pill{
+  height:32px;padding:0 12px;border-radius:999px;border:1px solid var(--border-soft);background:var(--panel);
+  color:var(--text-dim);font-size:12px;display:inline-flex;align-items:center;gap:7px;transition:all .14s;
+}
+.search-pill:hover{border-color:var(--border);box-shadow:var(--shadow);color:var(--text)}
+.search-pill kbd{font-family:var(--mono);font-size:10px;padding:1px 5px;border-radius:5px;background:var(--panel-3);border:1px solid var(--border-soft);color:var(--text-faint)}
+.avatar{width:32px;height:32px;border-radius:11px;background:linear-gradient(135deg,var(--a2),var(--a3));color:#fff;font-weight:700;font-size:12px;display:grid;place-items:center;box-shadow:0 5px 12px rgba(99,102,241,.25)}
+
+/* ---------- page shell ---------- */
+main{height:calc(100vh - 62px);overflow:hidden}
+.page{height:100%;padding:16px 20px 18px;display:none;flex-direction:column;gap:14px;overflow:hidden;animation:fadeUp .22s ease-out}
+.page.active{display:flex}
+@keyframes fadeUp{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.split{flex:1;min-height:0;display:flex;gap:14px}
+.panel{background:var(--panel-2);border:1px solid var(--border-soft);border-radius:16px;box-shadow:var(--shadow);backdrop-filter:blur(12px)}
+.list-panel{width:270px;flex-shrink:0;display:flex;flex-direction:column;overflow:hidden}
+.main-panel{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.lp-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 14px 9px}
+.lp-title{font-size:13px;font-weight:800;display:flex;align-items:center;gap:7px;letter-spacing:.2px}
+.count{font-family:var(--mono);font-size:10.5px;font-weight:600;color:var(--a3);padding:1px 7px;border-radius:999px;background:rgba(99,102,241,.10);border:1px solid rgba(99,102,241,.16)}
+.lp-search{padding:0 12px 10px}
+.input{
+  width:100%;height:34px;padding:0 11px;border-radius:10px;border:1px solid var(--border);background:var(--panel);color:var(--text);
+  outline:none;transition:border-color .14s,box-shadow .14s;
+}
+.input:focus{border-color:var(--a1);box-shadow:0 0 0 3px rgba(16,185,129,.14)}
+.input::placeholder{color:var(--text-faint)}
+.lp-scroll{flex:1;min-height:0;overflow:auto;padding:0 9px 10px}
+.lp-foot{padding:10px 13px;border-top:1px solid var(--border-soft);font-size:11px;color:var(--text-faint);background:rgba(99,102,241,.03)}
+
+/* buttons */
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;padding:0 14px;border-radius:10px;
+  border:1px solid var(--border);background:var(--panel);color:var(--text);font-size:12.5px;font-weight:600;
+  white-space:nowrap;transition:all .14s;
+}
+.btn:hover{border-color:var(--a3);color:var(--a3);box-shadow:0 5px 14px rgba(99,102,241,.12);transform:translateY(-1px)}
+.btn:active{transform:translateY(0)}
+.btn-primary{
+  background:linear-gradient(135deg,var(--a1),var(--a2));border-color:transparent;color:#fff;
+  box-shadow:0 7px 18px rgba(16,185,129,.26);
+}
+.btn-primary:hover{color:#fff;filter:brightness(1.05);box-shadow:0 10px 22px rgba(16,185,129,.34)}
+.btn-soft{background:rgba(99,102,241,.08);border-color:rgba(99,102,241,.16);color:var(--a3)}
+.btn-soft:hover{background:rgba(99,102,241,.14)}
+.btn-sm{height:29px;padding:0 10px;font-size:11.5px;border-radius:8px}
+.badge{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:700;border:1px solid transparent;white-space:nowrap}
+.b-emerald{color:#047857;background:rgba(16,185,129,.12);border-color:rgba(16,185,129,.22)}
+.b-sky{color:#0369a1;background:rgba(14,165,233,.12);border-color:rgba(14,165,233,.22)}
+.b-violet{color:#6d28d9;background:rgba(124,58,237,.11);border-color:rgba(124,58,237,.22)}
+.b-amber{color:#b45309;background:rgba(245,158,11,.13);border-color:rgba(245,158,11,.26)}
+.b-rose{color:#be123c;background:rgba(244,63,94,.11);border-color:rgba(244,63,94,.22)}
+.b-gray{color:#64748b;background:rgba(100,116,139,.10);border-color:rgba(100,116,139,.18)}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;background:var(--text-faint);flex-shrink:0}
+.dot.ok{background:#10b981;box-shadow:0 0 0 4px rgba(16,185,129,.14)}
+
+/* ---------- connection rows ---------- */
+.conn-row{
+  display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:12px;border:1px solid transparent;
+  transition:all .14s;cursor:pointer;margin-bottom:3px;
+}
+.conn-row:hover{background:rgba(99,102,241,.05)}
+.conn-row.selected{
+  background:linear-gradient(100deg,rgba(16,185,129,.13),rgba(14,165,233,.06));
+  border-color:rgba(16,185,129,.26);box-shadow:inset 3px 0 0 var(--a1);
+}
+.ci{
+  width:36px;height:36px;border-radius:11px;display:grid;place-items:center;font-family:var(--mono);font-size:10px;font-weight:800;flex-shrink:0;
+  border:1px solid transparent;
+}
+.ci-emerald{color:#047857;background:linear-gradient(135deg,rgba(16,185,129,.16),rgba(20,184,166,.10));border-color:rgba(16,185,129,.22)}
+.ci-sky{color:#0369a1;background:linear-gradient(135deg,rgba(14,165,233,.16),rgba(37,99,235,.10));border-color:rgba(14,165,233,.22)}
+.ci-amber{color:#b45309;background:linear-gradient(135deg,rgba(245,158,11,.17),rgba(249,115,22,.10));border-color:rgba(245,158,11,.24)}
+.ci-violet{color:#6d28d9;background:linear-gradient(135deg,rgba(139,92,246,.16),rgba(217,70,239,.10));border-color:rgba(139,92,246,.24)}
+.ci-rose{color:#be123c;background:linear-gradient(135deg,rgba(244,63,94,.15),rgba(236,72,153,.10));border-color:rgba(244,63,94,.22)}
+.ci.lg{width:46px;height:46px;border-radius:13px;font-size:12px}
+.cr-main{flex:1;min-width:0}
+.cr-top{display:flex;align-items:center;gap:6px}
+.cr-name{font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cr-sub{font-size:11px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px;font-family:var(--mono)}
+
+/* ---------- home dashboard ---------- */
+.home-wrap{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:14px;padding-right:2px}
+.hero{
+  position:relative;overflow:hidden;border-radius:18px;padding:20px 22px;color:#fff;
+  background:linear-gradient(120deg,#059669 0%,#0ea5e9 46%,#6366f1 100%);
+  box-shadow:0 18px 42px rgba(59,130,246,.24);
+  display:flex;align-items:center;gap:20px;flex-wrap:wrap;
+}
+.hero::after{
+  content:'';position:absolute;right:-80px;top:-120px;width:360px;height:360px;border-radius:50%;
+  background:radial-gradient(circle,rgba(255,255,255,.28),transparent 64%);pointer-events:none;
+}
+.hero::before{
+  content:'';position:absolute;left:35%;bottom:-150px;width:300px;height:300px;border-radius:50%;
+  background:radial-gradient(circle,rgba(236,72,153,.28),transparent 65%);pointer-events:none;
+}
+.hero-main{position:relative;z-index:1;flex:1;min-width:280px}
+.hero-eyebrow{font-size:11px;letter-spacing:1.4px;text-transform:uppercase;opacity:.82;font-weight:700}
+.hero h1{margin:5px 0 6px;font-size:23px;font-weight:800;letter-spacing:.1px}
+.hero p{margin:0;font-size:12.5px;opacity:.9;max-width:640px;line-height:1.7}
+.hero-actions{position:relative;z-index:1;display:flex;gap:8px;flex-wrap:wrap}
+.hero-actions .btn{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.28);color:#fff;backdrop-filter:blur(8px)}
+.hero-actions .btn:hover{background:rgba(255,255,255,.26);color:#fff;box-shadow:none}
+.hero-actions .btn-white{background:#fff;border-color:#fff;color:#0f766e;font-weight:800}
+.hero-actions .btn-white:hover{background:#f0fdfa;color:#0f766e}
+
+.stat-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.stat-card{
+  position:relative;overflow:hidden;border-radius:16px;padding:14px 15px;background:var(--panel);
+  border:1px solid var(--border-soft);box-shadow:var(--shadow);transition:all .18s;
+}
+.stat-card:hover{transform:translateY(-2px);box-shadow:var(--shadow-hover)}
+.stat-card::before{content:'';position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--sc)}
+.stat-card::after{content:'';position:absolute;right:-28px;top:-28px;width:110px;height:110px;border-radius:50%;background:var(--sc-soft)}
+.stat-head{display:flex;align-items:center;gap:8px;position:relative;z-index:1}
+.stat-ico{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;font-size:16px;background:var(--sc-soft);color:var(--sc);border:1px solid var(--sc-border)}
+.stat-label{font-size:11.5px;color:var(--text-dim);font-weight:600}
+.stat-val{position:relative;z-index:1;font-size:25px;font-weight:800;font-family:var(--mono);margin:9px 0 3px;letter-spacing:-.5px}
+.stat-sub{position:relative;z-index:1;font-size:11px;color:var(--text-faint);display:flex;align-items:center;gap:5px}
+.stat-trend{font-weight:700}
+.up{color:#059669}.warn-c{color:#d97706}
+
+.cols-2{display:grid;grid-template-columns:1.35fr .85fr;gap:14px;min-height:0}
+.card{border-radius:16px;border:1px solid var(--border-soft);background:var(--panel);box-shadow:var(--shadow);overflow:hidden;display:flex;flex-direction:column;min-height:0}
+.card-head{display:flex;align-items:center;gap:8px;padding:12px 15px;border-bottom:1px solid var(--border-soft);background:linear-gradient(180deg,rgba(99,102,241,.045),transparent)}
+.card-title{font-size:13px;font-weight:800;display:flex;align-items:center;gap:7px}
+.card-body{padding:12px 15px;overflow:auto;min-height:0}
+.card-dot{width:8px;height:8px;border-radius:50%;background:var(--a1);box-shadow:0 0 0 4px rgba(16,185,129,.12)}
+
+.quick-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.quick-tile{
+  display:flex;flex-direction:column;gap:7px;padding:13px;border-radius:14px;border:1px solid var(--qt-border);
+  background:linear-gradient(145deg,var(--qt-soft),transparent 70%);text-align:left;transition:all .16s;
+  position:relative;overflow:hidden;
+}
+.quick-tile:hover{transform:translateY(-2px);box-shadow:var(--shadow-hover);border-color:var(--qt)}
+.q-ico{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;font-size:16px;background:var(--qt);color:#fff;box-shadow:0 6px 14px var(--qt-shadow)}
+.quick-tile b{font-size:12.5px;font-weight:700}
+.quick-tile span{font-size:10.5px;color:var(--text-faint);line-height:1.45}
+.qt-emerald{--qt:#10b981;--qt-soft:rgba(16,185,129,.12);--qt-border:rgba(16,185,129,.2);--qt-shadow:rgba(16,185,129,.24)}
+.qt-sky{--qt:#0ea5e9;--qt-soft:rgba(14,165,233,.12);--qt-border:rgba(14,165,233,.2);--qt-shadow:rgba(14,165,233,.24)}
+.qt-violet{--qt:#8b5cf6;--qt-soft:rgba(139,92,246,.12);--qt-border:rgba(139,92,246,.2);--qt-shadow:rgba(139,92,246,.24)}
+.qt-amber{--qt:#f59e0b;--qt-soft:rgba(245,158,11,.14);--qt-border:rgba(245,158,11,.22);--qt-shadow:rgba(245,158,11,.26)}
+.qt-pink{--qt:#ec4899;--qt-soft:rgba(236,72,153,.12);--qt-border:rgba(236,72,153,.2);--qt-shadow:rgba(236,72,153,.24)}
+.qt-rose{--qt:#f43f5e;--qt-soft:rgba(244,63,94,.11);--qt-border:rgba(244,63,94,.2);--qt-shadow:rgba(244,63,94,.22)}
+.qt-cyan{--qt:#06b6d4;--qt-soft:rgba(6,182,212,.12);--qt-border:rgba(6,182,212,.2);--qt-shadow:rgba(6,182,212,.24)}
+.qt-indigo{--qt:#6366f1;--qt-soft:rgba(99,102,241,.12);--qt-border:rgba(99,102,241,.2);--qt-shadow:rgba(99,102,241,.24)}
+
+.activity-row{display:flex;align-items:flex-start;gap:10px;padding:8px 0;border-bottom:1px dashed var(--border-soft)}
+.activity-row:last-child{border-bottom:none}
+.act-ico{width:28px;height:28px;border-radius:9px;display:grid;place-items:center;font-size:13px;flex-shrink:0;background:var(--ac-soft);color:var(--ac)}
+.act-main{flex:1;min-width:0}
+.act-title{font-size:12px;font-weight:650}
+.act-sub{font-size:10.5px;color:var(--text-faint);margin-top:1px}
+.act-time{font-size:10px;color:var(--text-faint);font-family:var(--mono);white-space:nowrap}
+.health-row{display:flex;align-items:center;gap:9px;padding:9px 0;border-bottom:1px dashed var(--border-soft)}
+.health-row:last-child{border-bottom:none}
+.health-name{font-size:12px;font-weight:700;width:92px;flex-shrink:0}
+.health-bar{flex:1;height:7px;border-radius:999px;background:rgba(99,102,241,.09);overflow:hidden}
+.health-bar i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--hc),var(--hc2))}
+.health-val{width:46px;text-align:right;font-family:var(--mono);font-size:11px;font-weight:700;color:var(--hc)}
+
+/* ---------- generic tool page header ---------- */
+.page-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;flex-shrink:0}
+.page-head h2{margin:0;font-size:18px;font-weight:800;letter-spacing:.1px}
+.page-head p{margin:2px 0 0;font-size:12px;color:var(--text-dim)}
+.pill-tabs{display:flex;align-items:center;gap:5px;padding:4px;border-radius:12px;border:1px solid var(--border-soft);background:var(--panel);width:max-content;box-shadow:var(--shadow)}
+.pill-tab{height:30px;padding:0 13px;border-radius:9px;border:none;background:transparent;color:var(--text-dim);font-size:12px;font-weight:650}
+.pill-tab:hover{color:var(--text);background:rgba(99,102,241,.06)}
+.pill-tab.active{color:#fff;background:linear-gradient(135deg,var(--a1),var(--a2));box-shadow:0 5px 12px rgba(16,185,129,.22)}
+
+/* db workbench */
+.wb-shell{flex:1;min-height:0;display:flex;gap:12px}
+.obj-side{width:238px;flex-shrink:0;display:flex;flex-direction:column;overflow:hidden}
+.obj-head{padding:11px 12px 8px;font-size:11.5px;font-weight:800;color:var(--text-dim);display:flex;align-items:center;justify-content:space-between}
+.db-item{display:flex;align-items:center;gap:7px;padding:7px 9px;border-radius:9px;font-size:12px;color:var(--text-dim);transition:all .12s}
+.db-item:hover{background:rgba(99,102,241,.05);color:var(--text)}
+.db-item.sel{background:rgba(14,165,233,.10);color:#0369a1;font-weight:700}
+.db-item .ico{font-size:13px}
+.tbl-item{display:flex;align-items:center;gap:7px;padding:6px 9px 6px 25px;border-radius:8px;font-size:11.5px;font-family:var(--mono);color:var(--text-dim);transition:all .12s}
+.tbl-item:hover{background:rgba(99,102,241,.05);color:var(--text)}
+.tbl-item.active{background:linear-gradient(90deg,rgba(16,185,129,.13),rgba(14,165,233,.04));color:#047857;font-weight:700;box-shadow:inset 2px 0 0 var(--a1)}
+.wb-main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:10px}
+.wb-conn-bar{display:flex;align-items:center;gap:9px;padding:9px 12px;border-radius:13px;flex-shrink:0}
+.wb-tabs{display:flex;align-items:center;gap:5px;padding:0 4px;flex-shrink:0;overflow:auto}
+.wb-tab{height:31px;padding:0 12px;border-radius:9px;border:1px solid var(--border-soft);background:var(--panel);color:var(--text-dim);font-size:11.5px;font-weight:650;white-space:nowrap}
+.wb-tab.active{border-color:rgba(16,185,129,.35);background:rgba(16,185,129,.09);color:#047857}
+.wb-tab .tx{margin-left:5px;color:var(--text-faint)}
+.editor-card{border-radius:14px;border:1px solid var(--border-soft);background:#0f172a;color:#dbeafe;padding:12px 14px;font-family:var(--mono);font-size:12px;line-height:1.75;box-shadow:var(--shadow);position:relative;flex-shrink:0}
+.editor-bar{display:flex;align-items:center;gap:7px;margin-bottom:8px;font-family:var(--sans);font-size:11px;color:#93c5fd}
+.editor-dot{width:8px;height:8px;border-radius:50%;background:#f87171}
+.editor-dot.y{background:#fbbf24}.editor-dot.g{background:#34d399}
+.sql-k{color:#7dd3fc}.sql-f{color:#c4b5fd}.sql-s{color:#86efac}.sql-n{color:#fcd34d}.sql-c{color:#64748b}
+.result-card{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.result-bar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--border-soft);background:linear-gradient(90deg,rgba(16,185,129,.06),rgba(99,102,241,.04));font-size:11.5px}
+.result-bar .seg{display:flex;gap:3px;background:var(--panel-3);padding:3px;border-radius:8px;border:1px solid var(--border-soft)}
+.result-bar .seg button{height:24px;padding:0 9px;border:none;border-radius:6px;background:transparent;color:var(--text-dim);font-size:11px;font-weight:650}
+.result-bar .seg button.on{background:var(--panel);color:#047857;box-shadow:0 1px 4px rgba(15,23,42,.08)}
+.table-wrap{flex:1;min-height:0;overflow:auto}
+table.dt{width:100%;border-collapse:collapse;font-size:12px}
+table.dt th{position:sticky;top:0;text-align:left;padding:8px 11px;background:var(--panel-3);border-bottom:1px solid var(--border-soft);color:var(--text-dim);font-weight:800;font-size:10.5px;white-space:nowrap;z-index:1}
+table.dt td{padding:7px 11px;border-bottom:1px solid var(--border-soft);white-space:nowrap;font-family:var(--mono);font-size:11.5px}
+table.dt tbody tr:hover td{background:rgba(99,102,241,.04)}
+.code-badge{font-family:var(--mono);font-size:10px;font-weight:800;padding:2px 7px;border-radius:6px}
+.cb-emerald{background:rgba(16,185,129,.13);color:#047857}
+.cb-sky{background:rgba(14,165,233,.13);color:#0369a1}
+.cb-violet{background:rgba(139,92,246,.13);color:#6d28d9}
+.cb-amber{background:rgba(245,158,11,.15);color:#b45309}
+.cb-rose{background:rgba(244,63,94,.12);color:#be123c}
+
+/* ops */
+.ops-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.server-card{border-radius:15px;padding:14px;border:1px solid var(--border-soft);background:var(--panel);box-shadow:var(--shadow);display:flex;flex-direction:column;gap:10px;transition:all .16s}
+.server-card:hover{transform:translateY(-2px);box-shadow:var(--shadow-hover)}
+.server-top{display:flex;align-items:center;gap:9px}
+.server-ico{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;font-size:16px;background:linear-gradient(135deg,rgba(14,165,233,.16),rgba(99,102,241,.13));color:#0369a1;border:1px solid rgba(14,165,233,.2)}
+.server-name{font-size:13px;font-weight:800}
+.server-addr{font-size:10.5px;color:var(--text-faint);font-family:var(--mono)}
+.metric-line{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--text-dim)}
+.metric-line b{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--text)}
+.metric-bar{flex:1;height:6px;border-radius:99px;background:rgba(99,102,241,.09);overflow:hidden}
+.metric-bar i{display:block;height:100%;border-radius:inherit}
+.term-preview{margin-top:2px;border-radius:11px;background:linear-gradient(135deg,#0b1224,#111b36);color:#cbd5e1;padding:10px 11px;font-family:var(--mono);font-size:10.5px;line-height:1.65;border:1px solid rgba(129,140,248,.18)}
+.term-preview .prompt{color:#34d399}.term-preview .cmd{color:#e2e8f0}.term-preview .ok{color:#38bdf8}
+.quick-cmds{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:999px;font-size:11px;font-weight:650;border:1px solid var(--border-soft);background:var(--panel);color:var(--text-dim)}
+.chip:hover{border-color:var(--a3);color:var(--a3);background:rgba(99,102,241,.05);cursor:pointer}
+.chip.emerald{border-color:rgba(16,185,129,.24);background:rgba(16,185,129,.08);color:#047857}
+.chip.sky{border-color:rgba(14,165,233,.24);background:rgba(14,165,233,.08);color:#0369a1}
+.chip.violet{border-color:rgba(139,92,246,.24);background:rgba(139,92,246,.08);color:#6d28d9}
+.chip.amber{border-color:rgba(245,158,11,.26);background:rgba(245,158,11,.09);color:#b45309}
+.chip.rose{border-color:rgba(244,63,94,.24);background:rgba(244,63,94,.08);color:#be123c}
+
+/* test page */
+.api-layout{flex:1;min-height:0;display:grid;grid-template-columns:280px 1fr;gap:12px}
+.method{font-family:var(--mono);font-size:9.5px;font-weight:800;padding:2px 6px;border-radius:5px;min-width:42px;text-align:center}
+.m-get{background:rgba(16,185,129,.13);color:#047857}
+.m-post{background:rgba(245,158,11,.15);color:#b45309}
+.m-put{background:rgba(99,102,241,.13);color:#4f46e5}
+.m-del{background:rgba(244,63,94,.12);color:#be123c}
+.api-row{display:flex;align-items:center;gap:8px;padding:8px 9px;border-radius:10px;border:1px solid transparent;font-size:11.5px;cursor:pointer}
+.api-row:hover{background:rgba(99,102,241,.05)}
+.api-row.on{background:linear-gradient(100deg,rgba(124,58,237,.10),rgba(14,165,233,.05));border-color:rgba(124,58,237,.2)}
+.api-row .path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--mono);font-size:11px;color:var(--text-dim)}
+.json-box{border-radius:12px;border:1px solid rgba(99,102,241,.16);background:#0f172a;color:#dbeafe;padding:12px 14px;font-family:var(--mono);font-size:11.5px;line-height:1.7;overflow:auto;flex:1;min-height:0}
+.jk{color:#93c5fd}.jv{color:#86efac}.jn{color:#fcd34d}.jp{color:#c4b5fd}
+
+/* tools */
+.tool-cats{display:flex;gap:8px;flex-wrap:wrap}
+.tool-cat{padding:8px 13px;border-radius:12px;border:1px solid var(--border-soft);background:var(--panel);font-size:12px;font-weight:650;display:inline-flex;align-items:center;gap:6px;box-shadow:var(--shadow)}
+.tool-cat.on{color:#fff;border-color:transparent;background:linear-gradient(135deg,var(--a1),var(--a2));box-shadow:0 7px 16px rgba(16,185,129,.22)}
+.tool-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;overflow:auto;min-height:0;padding-bottom:4px}
+.tool-card{border-radius:15px;border:1px solid var(--border-soft);background:var(--panel);box-shadow:var(--shadow);padding:14px;display:flex;flex-direction:column;gap:8px;transition:all .16s;position:relative;overflow:hidden}
+.tool-card:hover{transform:translateY(-2px);box-shadow:var(--shadow-hover);border-color:var(--tc-border)}
+.tool-card::after{content:'';position:absolute;right:-34px;top:-34px;width:110px;height:110px;border-radius:50%;background:var(--tc-soft);pointer-events:none}
+.tool-ic{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;font-size:17px;background:var(--tc-soft);color:var(--tc);border:1px solid var(--tc-border);position:relative;z-index:1}
+.tool-card b{font-size:12.5px;font-weight:800;position:relative;z-index:1}
+.tool-card p{margin:0;font-size:11px;color:var(--text-dim);line-height:1.55;position:relative;z-index:1;min-height:34px}
+.tc-emerald{--tc:#10b981;--tc-soft:rgba(16,185,129,.11);--tc-border:rgba(16,185,129,.22)}
+.tc-sky{--tc:#0ea5e9;--tc-soft:rgba(14,165,233,.11);--tc-border:rgba(14,165,233,.22)}
+.tc-violet{--tc:#8b5cf6;--tc-soft:rgba(139,92,246,.11);--tc-border:rgba(139,92,246,.22)}
+.tc-amber{--tc:#f59e0b;--tc-soft:rgba(245,158,11,.12);--tc-border:rgba(245,158,11,.24)}
+.tc-pink{--tc:#ec4899;--tc-soft:rgba(236,72,153,.10);--tc-border:rgba(236,72,153,.22)}
+.tc-rose{--tc:#f43f5e;--tc-soft:rgba(244,63,94,.10);--tc-border:rgba(244,63,94,.22)}
+.tc-indigo{--tc:#6366f1;--tc-soft:rgba(99,102,241,.10);--tc-border:rgba(99,102,241,.22)}
+.tc-cyan{--tc:#06b6d4;--tc-soft:rgba(6,182,212,.11);--tc-border:rgba(6,182,212,.22)}
+.tool-editor{margin-top:2px;border-radius:15px;display:grid;grid-template-columns:1fr 1fr;gap:12px;flex:1;min-height:0}
+.editor-pane{display:flex;flex-direction:column;border-radius:14px;border:1px solid var(--border-soft);background:var(--panel);box-shadow:var(--shadow);overflow:hidden;min-height:0}
+.pane-head{display:flex;align-items:center;gap:6px;padding:9px 12px;border-bottom:1px solid var(--border-soft);background:linear-gradient(180deg,rgba(99,102,241,.04),transparent);font-size:11.5px;font-weight:800;color:var(--text-dim)}
+.pane-head .flex1{flex:1}
+.pane-area{flex:1;min-height:0;padding:12px;border:none;background:transparent;resize:none;outline:none;font-family:var(--mono);font-size:12px;line-height:1.7;color:var(--text);width:100%}
+
+/* calendar */
+.cal-shell{flex:1;min-height:0;display:grid;grid-template-columns:260px 1fr;gap:12px}
+.cal-side{border-radius:15px;border:1px solid var(--border-soft);background:var(--panel);box-shadow:var(--shadow);padding:12px;overflow:auto;display:flex;flex-direction:column;gap:10px}
+.mini-cal{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;font-size:10px;color:var(--text-dim);text-align:center}
+.mini-cal b{font-size:9px;color:var(--text-faint);padding:3px 0}
+.mini-cal span{height:24px;display:grid;place-items:center;border-radius:7px}
+.mini-cal span.on{background:linear-gradient(135deg,var(--a1),var(--a2));color:#fff;font-weight:800;box-shadow:0 4px 10px rgba(16,185,129,.24)}
+.mini-cal span.today{box-shadow:inset 0 0 0 1px var(--a1);color:var(--a1);font-weight:800}
+.cal-main{border-radius:15px;border:1px solid var(--border-soft);background:var(--panel);box-shadow:var(--shadow);display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.cal-top{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--border-soft)}
+.cal-top h3{margin:0;font-size:15px;font-weight:800}
+.cal-grid{flex:1;display:grid;grid-template-columns:repeat(7,1fr);grid-auto-rows:minmax(84px,1fr);gap:1px;background:var(--border-soft);overflow:auto}
+.cal-day{background:var(--panel);padding:6px 7px;display:flex;flex-direction:column;gap:4px;min-height:0}
+.cal-day .dn{font-size:10.5px;color:var(--text-faint);font-family:var(--mono)}
+.cal-day.today{background:linear-gradient(180deg,rgba(16,185,129,.07),var(--panel))}
+.cal-day.today .dn{color:var(--a1);font-weight:800}
+.cal-chip{font-size:10px;font-weight:700;padding:2px 6px;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cc-emerald{background:rgba(16,185,129,.12);color:#047857}
+.cc-violet{background:rgba(139,92,246,.11);color:#6d28d9}
+.cc-amber{background:rgba(245,158,11,.13);color:#b45309}
+.cc-rose{background:rgba(244,63,94,.10);color:#be123c}
+.cc-sky{background:rgba(14,165,233,.11);color:#0369a1}
+.board{display:flex;gap:10px;padding:12px;overflow:auto;flex:1;align-items:flex-start}
+.kb-col{flex:0 0 220px;border-radius:12px;border:1px solid var(--border-soft);background:var(--panel-3);padding:8px;display:flex;flex-direction:column;gap:7px}
+.kb-head{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:800}
+.kb-count{margin-left:auto;font-family:var(--mono);font-size:10px;color:var(--text-faint);background:var(--panel);border:1px solid var(--border-soft);border-radius:999px;padding:1px 6px}
+.kb-card{border-radius:10px;border:1px solid var(--border-soft);background:var(--panel);padding:9px;box-shadow:0 3px 10px rgba(15,23,42,.04)}
+.kb-card b{display:block;font-size:11.5px;line-height:1.45}
+.kb-tags{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
+.kb-tag{font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:5px;background:rgba(14,165,233,.10);color:#0369a1}
+.kb-tag.v{background:rgba(139,92,246,.10);color:#6d28d9}
+
+/* settings */
+.set-layout{flex:1;min-height:0;display:grid;grid-template-columns:210px 1fr;gap:12px}
+.set-nav{border-radius:15px;border:1px solid var(--border-soft);background:var(--panel);box-shadow:var(--shadow);padding:10px;display:flex;flex-direction:column;gap:4px;height:max-content}
+.set-item{display:flex;align-items:center;gap:9px;padding:9px 10px;border-radius:10px;border:1px solid transparent;background:transparent;font-size:12px;font-weight:650;color:var(--text-dim);text-align:left}
+.set-item:hover{background:rgba(99,102,241,.05);color:var(--text)}
+.set-item.on{background:linear-gradient(100deg,rgba(16,185,129,.13),rgba(99,102,241,.06));border-color:rgba(16,185,129,.22);color:#047857}
+.set-content{border-radius:15px;border:1px solid var(--border-soft);background:var(--panel);box-shadow:var(--shadow);padding:16px 18px;overflow:auto;display:flex;flex-direction:column;gap:14px}
+.set-card{border-radius:13px;border:1px solid var(--border-soft);background:var(--panel-3);padding:14px}
+.set-card h4{margin:0 0 6px;font-size:13px;font-weight:800;display:flex;align-items:center;gap:7px}
+.set-card p{margin:0 0 10px;font-size:11.5px;color:var(--text-dim);line-height:1.65}
+.theme-cards{display:flex;gap:10px;flex-wrap:wrap}
+.theme-card{width:130px;border-radius:12px;border:2px solid var(--border-soft);background:var(--panel);padding:9px;font-size:11px;font-weight:700;text-align:center}
+.theme-card.on{border-color:var(--a1);box-shadow:0 0 0 3px rgba(16,185,129,.12)}
+.theme-preview{height:52px;border-radius:8px;margin-bottom:7px;border:1px solid var(--border-soft)}
+.tp-light{background:linear-gradient(135deg,#fff,#eef2ff)}
+.tp-dark{background:linear-gradient(135deg,#0f172a,#1e293b)}
+.tp-color{background:linear-gradient(135deg,#10b981,#0ea5e9 55%,#8b5cf6)}
+
+/* toast */
+.toast{
+  position:fixed;right:20px;bottom:20px;z-index:100;display:flex;align-items:center;gap:8px;
+  padding:10px 14px;border-radius:12px;background:#111827;color:#fff;font-size:12px;font-weight:650;
+  box-shadow:0 16px 40px rgba(15,23,42,.28);opacity:0;transform:translateY(10px);transition:all .22s;pointer-events:none;
+}
+.toast.show{opacity:1;transform:none}
+.toast .tdot{width:8px;height:8px;border-radius:50%;background:#34d399}
+
+@media(max-width:1180px){
+  .stat-grid{grid-template-columns:repeat(2,1fr)}
+  .quick-tiles{grid-template-columns:repeat(2,1fr)}
+  .tool-grid{grid-template-columns:repeat(3,1fr)}
+  .ops-grid{grid-template-columns:repeat(2,1fr)}
+}
+@media(max-width:900px){
+  .brand-sub,.search-pill{display:none}
+  .topnav button{padding:0 10px;font-size:12px}
+  .topnav button .ni{display:none}
+  .cols-2{grid-template-columns:1fr}
+  .list-panel{width:210px!important}
+  .tool-grid{grid-template-columns:repeat(2,1fr)}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- top bar -->
+  <header class="topbar">
+    <div class="brand" onclick="go('home')">
+      <div class="brand-mark">OPS</div>
+      <div>
+        <div class="brand-name">OpsTool <span style="font-size:10px;font-weight:600;color:var(--a1);vertical-align:middle">UI 2.0</span></div>
+        <div class="brand-sub">开发运维工作台 · 多彩主题原型</div>
+      </div>
+    </div>
+    <nav class="topnav" id="topnav">
+      <button data-page="home" class="active"><span class="ni">🏠</span>首页</button>
+      <button data-page="dev"><span class="ni">🗄️</span>开发</button>
+      <button data-page="ops"><span class="ni">🖥️</span>运维</button>
+      <button data-page="test"><span class="ni">🧪</span>测试</button>
+      <button data-page="tools"><span class="ni">🧰</span>工具箱</button>
+      <button data-page="calendar"><span class="ni">📅</span>日历</button>
+      <button data-page="settings"><span class="ni">⚙️</span>设置</button>
+    </nav>
+    <div class="top-actions">
+      <div class="swatches" title="切换主题强调色">
+        <button class="swatch sw-mint on" data-accent="mint" title="薄荷绿"></button>
+        <button class="swatch sw-ocean" data-accent="ocean" title="海洋蓝"></button>
+        <button class="swatch sw-violet" data-accent="violet" title="紫罗兰"></button>
+        <button class="swatch sw-sunset" data-accent="sunset" title="落日橙"></button>
+        <button class="swatch sw-forest" data-accent="forest" title="森林绿"></button>
+      </div>
+      <button class="search-pill" onclick="toast('打开全局命令面板 Ctrl+K')">⌕ 搜索 <kbd>Ctrl K</kbd></button>
+      <button class="icon-btn" id="themeBtn" title="切换浅色 / 深色" onclick="toggleTheme()">☾</button>
+      <div class="avatar" title="本地用户">本</div>
+    </div>
+  </header>
+
+  <main>
+    <!-- ================= 首页 ================= -->
+    <section class="page active" id="page-home">
+      <div class="split">
+        <aside class="panel list-panel">
+          <div class="lp-head"><div class="lp-title">我的连接 <span class="count">4</span></div><button class="btn btn-primary btn-sm" onclick="toast('新建连接')">＋ 新建</button></div>
+          <div class="lp-search"><input class="input" placeholder="搜索名称、地址或类型" /></div>
+          <div class="lp-scroll">
+            <div style="font-size:10.5px;color:var(--text-faint);font-weight:800;padding:4px 6px">📂 生产环境</div>
+            <div class="conn-row selected" onclick="toast('选中 MySQL · 生产主库')">
+              <div class="ci ci-emerald">SQL</div>
+              <div class="cr-main"><div class="cr-top"><span class="cr-name">MySQL · 生产主库</span><span class="dot ok"></span></div><div class="cr-sub">root@10.43.25.27:3306</div></div>
+              <span class="badge b-emerald">已连接</span>
+            </div>
+            <div class="conn-row" onclick="toast('选中 Redis · 订单缓存')">
+              <div class="ci ci-rose">RDS</div>
+              <div class="cr-main"><div class="cr-top"><span class="cr-name">Redis · 订单缓存</span><span class="dot ok"></span></div><div class="cr-sub">10.43.25.84:6379 / db0</div></div>
+              <span class="badge b-rose">集群</span>
+            </div>
+            <div style="font-size:10.5px;color:var(--text-faint);font-weight:800;padding:9px 6px 4px">📂 测试环境</div>
+            <div class="conn-row" onclick="toast('选中 MySQL · 测试库')">
+              <div class="ci ci-amber">SQL</div>
+              <div class="cr-main"><div class="cr-top"><span class="cr-name">MySQL · 测试库</span></div><div class="cr-sub">root@10.38.133.19:3306</div></div>
+              <span class="badge b-gray">空闲</span>
+            </div>
+            <div class="conn-row" onclick="toast('选中 SSH · 应用服务器')">
+              <div class="ci ci-sky">SSH</div>
+              <div class="cr-main"><div class="cr-top"><span class="cr-name">SSH · 应用服务器</span></div><div class="cr-sub">root@10.43.25.31:22</div></div>
+              <span class="badge b-sky">SSH</span>
+            </div>
+            <div class="conn-row" onclick="toast('选中 Redis · 华为云 DCS')">
+              <div class="ci ci-violet">RDS</div>
+              <div class="cr-main"><div class="cr-top"><span class="cr-name">Redis · 华为云 DCS</span></div><div class="cr-sub">cn-north-4.dcs.myhuaweicloud.com</div></div>
+              <span class="badge b-violet">TLS</span>
+            </div>
+          </div>
+          <div class="lp-foot">凭据使用 AES-GCM 加密存储在本机 · 已连接 2</div>
+        </aside>
+
+        <section class="panel main-panel" style="background:transparent;border:none;box-shadow:none">
+          <div class="home-wrap">
+            <div class="hero">
+              <div class="hero-main">
+                <div class="hero-eyebrow">Good morning · OpsTool Workspace</div>
+                <h1>欢迎回来，今天也高效运维 ✨</h1>
+                <p>连接、SQL、Redis、SSH、接口测试、日历与云笔记全部在一个工作台完成。新版 UI 使用更丰富的色彩、柔和渐变和清晰的层次，让不同模块一眼可辨。</p>
+              </div>
+              <div class="hero-actions">
+                <button class="btn btn-white" onclick="go('dev')">进入数据库工作台</button>
+                <button class="btn" onclick="go('ops')">打开 SSH 终端</button>
+              </div>
+            </div>
+
+            <div class="stat-grid">
+              <div class="stat-card" style="--sc:#10b981;--sc-soft:rgba(16,185,129,.10);--sc-border:rgba(16,185,129,.22)">
+                <div class="stat-head"><div class="stat-ico">🔌</div><div class="stat-label">在线连接</div></div>
+                <div class="stat-val">2 <span style="font-size:13px;color:var(--text-faint)">/ 4</span></div>
+                <div class="stat-sub"><span class="stat-trend up">↑ 稳定</span> SSH · MySQL · Redis</div>
+              </div>
+              <div class="stat-card" style="--sc:#0ea5e9;--sc-soft:rgba(14,165,233,.10);--sc-border:rgba(14,165,233,.22)">
+                <div class="stat-head"><div class="stat-ico">🧾</div><div class="stat-label">SQL 审计记录</div></div>
+                <div class="stat-val">169</div>
+                <div class="stat-sub"><span class="stat-trend up">+12</span> 今日新增执行记录</div>
+              </div>
+              <div class="stat-card" style="--sc:#8b5cf6;--sc-soft:rgba(139,92,246,.10);--sc-border:rgba(139,92,246,.22)">
+                <div class="stat-head"><div class="stat-ico">🏷️</div><div class="stat-label">版本 / 需求</div></div>
+                <div class="stat-val">1 <span style="font-size:13px;color:var(--text-faint)">/ 5</span></div>
+                <div class="stat-sub"><span class="stat-trend warn-c">测试中 1</span> 需求平均进度 72%</div>
+              </div>
+              <div class="stat-card" style="--sc:#ec4899;--sc-soft:rgba(236,72,153,.10);--sc-border:rgba(236,72,153,.22)">
+                <div class="stat-head"><div class="stat-ico">🧩</div><div class="stat-label">SQL 库 / API 接口</div></div>
+                <div class="stat-val">1 <span style="font-size:13px;color:var(--text-faint)">/ 2</span></div>
+                <div class="stat-sub">可复用脚本与已保存接口</div>
+              </div>
+            </div>
+
+            <div class="cols-2">
+              <div class="card">
+                <div class="card-head"><span class="card-dot"></span><span class="card-title">快捷入口</span><span class="flex1"></span><span class="hint">所有模块一键直达</span></div>
+                <div class="card-body">
+                  <div class="quick-tiles">
+                    <button class="quick-tile qt-emerald" onclick="go('dev')"><span class="q-ico">🗄️</span><b>MySQL 工作台</b><span>SQL 查询、表设计、导出导入、结构同步</span></button>
+                    <button class="quick-tile qt-rose" onclick="go('dev')"><span class="q-ico">⚡</span><b>Redis 工作台</b><span>7 种键类型、TTL、监控、Pub/Sub</span></button>
+                    <button class="quick-tile qt-sky" onclick="go('ops')"><span class="q-ico">🖥️</span><b>SSH 终端</b><span>多会话、SFTP、快捷命令、服务器监控</span></button>
+                    <button class="quick-tile qt-violet" onclick="go('test')"><span class="q-ico">🧪</span><b>接口测试</b><span>抓包调试、API 请求、断言与批量运行</span></button>
+                    <button class="quick-tile qt-amber" onclick="go('tools')"><span class="q-ico">🧰</span><b>工具箱</b><span>JSON、正则、加解密与日常办公小工具</span></button>
+                    <button class="quick-tile qt-pink" onclick="go('calendar')"><span class="q-ico">📅</span><b>日历待办</b><span>待办、版本、需求看板与工作记录</span></button>
+                    <button class="quick-tile qt-cyan" onclick="toast('打开云笔记')"><span class="q-ico">📝</span><b>云笔记</b><span>Markdown 即时渲染，知识沉淀</span></button>
+                    <button class="quick-tile qt-indigo" onclick="go('settings')"><span class="q-ico">⚙️</span><b>设置与同步</b><span>主题、AI 助手、坚果云同步、定时任务</span></button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-head"><span class="card-dot" style="background:#8b5cf6;box-shadow:0 0 0 4px rgba(139,92,246,.12)"></span><span class="card-title">最近动态</span></div>
+                <div class="card-body">
+                  <div class="activity-row"><div class="act-ico" style="--ac:#10b981;--ac-soft:rgba(16,185,129,.11)">SQL</div><div class="act-main"><div class="act-title">执行查询 · cmdb_asset_change</div><div class="act-sub">返回 55 行 · 耗时 168 ms</div></div><span class="act-time">刚刚</span></div>
+                  <div class="activity-row"><div class="act-ico" style="--ac:#f59e0b;--ac-soft:rgba(245,158,11,.13)">API</div><div class="act-main"><div class="act-title">POST /api/order/create 测试通过</div><div class="act-sub">状态码 200 · 断言 4/4</div></div><span class="act-time">5 分钟前</span></div>
+                  <div class="activity-row"><div class="act-ico" style="--ac:#8b5cf6;--ac-soft:rgba(139,92,246,.11)">🏷️</div><div class="act-main"><div class="act-title">需求「测试中」状态已更新</div><div class="act-sub">版本 20270122 · 后端分支 feature_center_time_add</div></div><span class="act-time">12 分钟前</span></div>
+                  <div class="activity-row"><div class="act-ico" style="--ac:#ec4899;--ac-soft:rgba(236,72,153,.11)">⟳</div><div class="act-main"><div class="act-title">坚果云自动同步完成</div><div class="act-sub">已上传 2 个文件 · 云端已是最新</div></div><span class="act-time">20 分钟前</span></div>
+                  <div class="activity-row"><div class="act-ico" style="--ac:#0ea5e9;--ac-soft:rgba(14,165,233,.11)">SSH</div><div class="act-main"><div class="act-title">SSH 会话已连接 10.43.25.31</div><div class="act-sub">会话保持中 · SFTP 同步目录</div></div><span class="act-time">35 分钟前</span></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><span class="card-dot" style="background:#f59e0b;box-shadow:0 0 0 4px rgba(245,158,11,.12)"></span><span class="card-title">服务健康</span><span class="flex1"></span><span class="badge b-emerald">● 全部在线</span></div>
+              <div class="card-body" style="display:grid;grid-template-columns:1fr 1fr;gap:0 26px">
+                <div class="health-row" style="--hc:#10b981;--hc2:#06b6d4"><span class="health-name">MySQL 主库</span><div class="health-bar"><i style="width:32%"></i></div><span class="health-val">CPU 32%</span></div>
+                <div class="health-row" style="--hc:#f43f5e;--hc2:#ec4899"><span class="health-name">Redis 集群</span><div class="health-bar"><i style="width:41%"></i></div><span class="health-val">MEM 41%</span></div>
+                <div class="health-row" style="--hc:#0ea5e9;--hc2:#6366f1"><span class="health-name">应用服务器</span><div class="health-bar"><i style="width:28%"></i></div><span class="health-val">CPU 28%</span></div>
+                <div class="health-row" style="--hc:#8b5cf6;--hc2:#d946ef"><span class="health-name">接口成功率</span><div class="health-bar"><i style="width:99%"></i></div><span class="health-val">99.2%</span></div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ================= 开发 ================= -->
+    <section class="page" id="page-dev">
+      <div class="wb-shell">
+        <aside class="panel obj-side">
+          <div class="obj-head"><span>📦 数据库对象</span><span class="count">104 表</span></div>
+          <div class="lp-search" style="padding:0 10px 8px"><input class="input" style="height:30px;font-size:11.5px" placeholder="搜索表 / 视图 / 库" /></div>
+          <div class="lp-scroll">
+            <div class="db-item sel"><span class="ico">🗄️</span>chntitom_demand_lifecycle</div>
+            <div class="tbl-item active"><span>▦</span>bs_it_digital_demand_info_day</div>
+            <div class="tbl-item"><span>▦</span>bs_it_ndm_main_day</div>
+            <div class="tbl-item"><span>▦</span>bs_it_sys_base_info_day</div>
+            <div class="tbl-item"><span>▦</span>qrtz_simprop_triggers</div>
+            <div class="tbl-item"><span>▦</span>t_attachment_type_config</div>
+            <div class="db-item"><span class="ico">🗄️</span>chntitom_cmdb</div>
+            <div class="db-item"><span class="ico">🗄️</span>chntitom_monitor</div>
+            <div class="db-item"><span class="ico">🗄️</span>chntitom_operation</div>
+            <div class="db-item"><span class="ico">🗄️</span>chntitom_seata</div>
+          </div>
+          <div class="lp-foot">右键数据库可转储 SQL / 对比同步 / ER 图</div>
+        </aside>
+
+        <section class="wb-main">
+          <div class="panel wb-conn-bar">
+            <span class="badge b-emerald">● MySQL</span>
+            <span class="mono" style="font-size:11.5px;color:var(--text-dim)">root@10.43.25.27:3306</span>
+            <span class="badge b-sky">chntitom_demand_lifecycle</span>
+            <span class="flex1"></span>
+            <button class="btn btn-sm" onclick="toast('打开数据库工具面板')">数据库工具</button>
+            <button class="btn btn-sm" onclick="toast('切换只读模式')">🔒 只读</button>
+            <button class="btn btn-sm icon-btn" onclick="toast('刷新')">⟳</button>
+          </div>
+
+          <div class="wb-tabs">
+            <button class="wb-tab active">查询 1 <span class="tx">×</span></button>
+            <button class="wb-tab">表 · cmdb_asset_change <span class="tx">×</span></button>
+            <button class="wb-tab">库 · chntitom_cmdb <span class="tx">×</span></button>
+            <button class="wb-tab">＋</button>
+          </div>
+
+          <div class="editor-card">
+            <div class="editor-bar"><span class="editor-dot"></span><span class="editor-dot y"></span><span class="editor-dot g"></span><span class="flex1"></span><span>查询 1 · F5 / Ctrl+Enter 执行</span><button class="btn btn-primary btn-sm" style="height:26px;background:linear-gradient(135deg,#10b981,#06b6d4)" onclick="toast('SQL 执行成功 · 12 ms')">▶ 运行</button></div>
+<div><span class="sql-c">-- 查询最近 7 天新增需求与关联版本</span><br><span class="sql-k">SELECT</span> r.id, r.title, r.status, r.owner, <span class="sql-f">DATE_FORMAT</span>(r.created_at, <span class="sql-s">'%Y-%m-%d'</span>) <span class="sql-k">AS</span> day<br><span class="sql-k">FROM</span> demand_info r<br><span class="sql-k">WHERE</span> r.status <span class="sql-k">IN</span> (<span class="sql-s">'doing'</span>, <span class="sql-s">'testing'</span>, <span class="sql-s">'done'</span>) <span class="sql-k">AND</span> r.created_at &gt;= <span class="sql-f">NOW</span>() - <span class="sql-k">INTERVAL</span> <span class="sql-n">7</span> <span class="sql-k">DAY</span><br><span class="sql-k">ORDER BY</span> r.created_at <span class="sql-k">DESC</span> <span class="sql-k">LIMIT</span> <span class="sql-n">100</span>;</div>
+          </div>
+
+          <div class="panel result-card">
+            <div class="result-bar">
+              <div class="seg"><button class="on">结果 1</button><button>消息</button><button>摘要</button><button>执行计划</button></div>
+              <span class="hint">共 36 条 · 18 ms</span>
+              <span class="flex1"></span>
+              <button class="btn btn-sm" onclick="toast('已打开图表视图')">📊 图表</button>
+              <button class="btn btn-sm" onclick="toast('已切换脱敏显示')">🛡 脱敏</button>
+              <button class="btn btn-sm" onclick="toast('导出 CSV / Excel / JSON / SQL')">⤓ 导出</button>
+            </div>
+            <div class="table-wrap">
+              <table class="dt">
+                <thead><tr><th>#</th><th>status</th><th>title</th><th>owner</th><th>service</th><th>branch</th><th>day</th></tr></thead>
+                <tbody>
+                  <tr><td>1</td><td><span class="code-badge cb-emerald">done</span></td><td>版本记录与需求管理</td><td>我</td><td><span class="kb-tag">chntitom-demand-lifecycle</span></td><td><span class="kb-tag v">feature_pre_merge_split</span></td><td>2026-12-30</td></tr>
+                  <tr><td>2</td><td><span class="code-badge cb-amber">testing</span></td><td>中心主动规划新增实际执行时间</td><td>我</td><td><span class="kb-tag">chntitom-demand-lifecycle</span></td><td><span class="kb-tag v">feature_center_time_add</span></td><td>2026-12-29</td></tr>
+                  <tr><td>3</td><td><span class="code-badge cb-sky">doing</span></td><td>技术经理确认环节改为单人审批</td><td>我</td><td><span class="kb-tag">chntitom-demand-lifecycle</span></td><td><span class="kb-tag v">feature_tec_user_select</span></td><td>2026-12-29</td></tr>
+                  <tr><td>4</td><td><span class="code-badge cb-violet">todo</span></td><td>运维变更增加产品经理确认环节</td><td>我</td><td><span class="kb-tag">chntitom-maintenance</span></td><td><span class="kb-tag v">feature_dev_change</span></td><td>2026-12-28</td></tr>
+                  <tr><td>5</td><td><span class="code-badge cb-emerald">done</span></td><td>版本创建时限校验规则调整</td><td>我</td><td><span class="kb-tag">chntitom-demand-lifecycle</span></td><td><span class="kb-tag v">feature_version_check</span></td><td>2026-12-27</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;padding:7px 12px;border-top:1px solid var(--border-soft);font-size:11px;color:var(--text-faint)"><span>第 1 / 1 页</span><span class="flex1"></span><span class="pager"><button>‹</button><button class="on">1</button><button>›</button></span></div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ================= 运维 ================= -->
+    <section class="page" id="page-ops">
+      <div class="page-head">
+        <div><h2>运维中心 <span class="badge b-sky" style="vertical-align:middle">SSH · Docker · 文件传输</span></h2><p>服务器监控、进程管理、快捷命令、端口转发与批量执行</p></div>
+        <span class="flex1"></span>
+        <div class="pill-tabs"><button class="pill-tab active">服务器</button><button class="pill-tab" onclick="toast('Docker 面板')">Docker</button><button class="pill-tab" onclick="toast('文件传输')">文件传输</button><button class="pill-tab" onclick="toast('端口转发')">端口转发</button></div>
+      </div>
+      <div class="ops-grid" style="grid-template-columns:1fr 330px;flex:1;min-height:0">
+        <div style="display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto">
+          <div class="ops-grid" style="grid-template-columns:1fr 1fr">
+            <div class="server-card">
+              <div class="server-top"><div class="server-ico">🖥️</div><div><div class="server-name">应用服务器-01</div><div class="server-addr">root@10.43.25.31:22</div></div><span class="flex1"></span><span class="badge b-emerald">● 已连接</span></div>
+              <div class="metric-line"><span>CPU</span><div class="metric-bar"><i style="width:28%;background:linear-gradient(90deg,#10b981,#06b6d4)"></i></div><b>28%</b></div>
+              <div class="metric-line"><span>内存</span><div class="metric-bar"><i style="width:46%;background:linear-gradient(90deg,#0ea5e9,#6366f1)"></i></div><b>46%</b></div>
+              <div class="metric-line"><span>磁盘</span><div class="metric-bar"><i style="width:61%;background:linear-gradient(90deg,#f59e0b,#ec4899)"></i></div><b>61%</b></div>
+              <div class="term-preview"><span class="prompt">root@prod-app-01:~#</span> <span class="cmd">uptime &amp;&amp; df -h /</span><br><span class="ok">load average: 0.42, 0.38, 0.31</span><br>/dev/vda1  100G  61G  39G  61% /</div>
+              <div class="quick-cmds"><span class="chip emerald">uptime</span><span class="chip sky">free -h</span><span class="chip violet">docker ps</span><span class="chip amber">ss -tulnp</span></div>
+            </div>
+            <div class="server-card">
+              <div class="server-top"><div class="server-ico" style="color:#6d28d9;background:linear-gradient(135deg,rgba(139,92,246,.16),rgba(236,72,153,.12));border-color:rgba(139,92,246,.22)">🖥️</div><div><div class="server-name">应用服务器-02</div><div class="server-addr">root@10.43.25.32:22</div></div><span class="flex1"></span><span class="badge b-gray">未连接</span></div>
+              <div class="metric-line"><span>CPU</span><div class="metric-bar"><i style="width:19%;background:linear-gradient(90deg,#10b981,#06b6d4)"></i></div><b>19%</b></div>
+              <div class="metric-line"><span>内存</span><div class="metric-bar"><i style="width:39%;background:linear-gradient(90deg,#0ea5e9,#6366f1)"></i></div><b>39%</b></div>
+              <div class="metric-line"><span>磁盘</span><div class="metric-bar"><i style="width:44%;background:linear-gradient(90deg,#f59e0b,#ec4899)"></i></div><b>44%</b></div>
+              <div class="term-preview" style="opacity:.72"><span class="prompt">root@prod-app-02:~#</span> <span class="cmd">systemctl status nginx</span><br><span class="ok">● nginx.service - active (running)</span><br>Main PID: 1204 (nginx)</div>
+              <div class="quick-cmds"><span class="chip emerald">uptime</span><span class="chip sky">free -h</span><span class="chip violet">docker ps</span></div>
+            </div>
+          </div>
+          <div class="panel" style="padding:14px 16px;display:flex;flex-direction:column;gap:9px">
+            <div style="display:flex;align-items:center;gap:8px"><b style="font-size:13px">批量多主机执行</b><span class="badge b-amber">2 台已选</span><span class="flex1"></span><button class="btn btn-primary btn-sm" onclick="toast('批量执行完成：2 / 2 成功')">▶ 批量执行</button></div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap"><span class="chip emerald">✓ 应用服务器-01</span><span class="chip emerald">✓ 应用服务器-02</span><span class="chip">应用服务器-03</span></div>
+            <div style="border-radius:11px;background:#0f172a;color:#dbeafe;padding:10px 12px;font-family:var(--mono);font-size:11.5px"><span style="color:#34d399">$</span> uptime &amp;&amp; df -h /</div>
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto">
+          <div class="card">
+            <div class="card-head"><span class="card-title">🚀 快捷命令</span><span class="flex1"></span><button class="btn btn-sm" onclick="toast('新增快捷命令')">＋ 添加</button></div>
+            <div class="card-body" style="display:flex;flex-direction:column;gap:6px">
+              <button class="api-row" onclick="toast('已发送 uptime')"><span class="badge b-emerald">巡检</span><span class="path" style="font-family:var(--sans)">查看负载 / 运行时间</span><span class="hint mono">uptime</span></button>
+              <button class="api-row" onclick="toast('已发送 free -h')"><span class="badge b-emerald">巡检</span><span class="path" style="font-family:var(--sans)">内存使用</span><span class="hint mono">free -h</span></button>
+              <button class="api-row" onclick="toast('已发送 df -h')"><span class="badge b-emerald">巡检</span><span class="path" style="font-family:var(--sans)">磁盘使用</span><span class="hint mono">df -h</span></button>
+              <button class="api-row" onclick="toast('已发送 docker ps')"><span class="badge b-violet">Docker</span><span class="path" style="font-family:var(--sans)">运行中的容器</span><span class="hint mono">docker ps</span></button>
+              <button class="api-row" onclick="toast('已发送 ss -tulnp')"><span class="badge b-sky">网络</span><span class="path" style="font-family:var(--sans)">监听端口</span><span class="hint mono">ss -tulnp</span></button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><span class="card-title">📡 临时隧道</span><span class="flex1"></span><span class="badge b-emerald">1 运行中</span></div>
+            <div class="card-body" style="display:flex;flex-direction:column;gap:8px">
+              <div style="padding:10px;border-radius:10px;border:1px solid rgba(16,185,129,.22);background:rgba(16,185,129,.06)">
+                <div style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700"><span class="dot ok"></span> 本地转发 <span class="badge b-sky">-L</span></div>
+                <div class="hint mono" style="margin-top:4px">127.0.0.1:13306 → 10.43.25.27:3306</div>
+              </div>
+              <div style="padding:10px;border-radius:10px;border:1px solid var(--border-soft);background:var(--panel)">
+                <div style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700">SOCKS5 动态代理 <span class="badge b-violet">-D</span></div>
+                <div class="hint mono" style="margin-top:4px">127.0.0.1:1080</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 测试 ================= -->
+    <section class="page" id="page-test">
+      <div class="page-head">
+        <div><h2>测试工作台 <span class="badge b-amber" style="vertical-align:middle">抓包 · API · 接口测试</span></h2><p>HTTP/HTTPS 抓包调试、API 请求构造与接口自动化测试</p></div>
+        <span class="flex1"></span>
+        <div class="pill-tabs"><button class="pill-tab" onclick="toast('抓包调试')">抓包调试</button><button class="pill-tab active">API 请求</button><button class="pill-tab" onclick="toast('接口测试')">接口测试</button></div>
+      </div>
+      <div class="api-layout">
+        <aside class="panel" style="display:flex;flex-direction:column;overflow:hidden">
+          <div class="lp-head"><div class="lp-title">已保存接口 <span class="count">2</span></div><button class="btn btn-primary btn-sm" onclick="toast('新建接口')">＋</button></div>
+          <div class="lp-search"><input class="input" style="height:30px;font-size:12px" placeholder="搜索接口 / 目录" /></div>
+          <div class="lp-scroll">
+            <div style="font-size:10.5px;font-weight:800;color:var(--text-faint);padding:4px 6px">📂 订单中心</div>
+            <div class="api-row on"><span class="method m-post">POST</span><span class="path">/api/order/create</span><span class="badge b-emerald">200</span></div>
+            <div class="api-row"><span class="method m-get">GET</span><span class="path">/api/order/detail</span></div>
+            <div style="font-size:10.5px;font-weight:800;color:var(--text-faint);padding:9px 6px 4px">📂 用户中心</div>
+            <div class="api-row"><span class="method m-put">PUT</span><span class="path">/api/user/profile</span></div>
+            <div class="api-row"><span class="method m-del">DEL</span><span class="path">/api/cart/clear</span></div>
+          </div>
+          <div class="lp-foot">支持 Postman / OpenAPI / Swagger / HAR 导入</div>
+        </aside>
+
+        <section class="panel" style="display:flex;flex-direction:column;overflow:hidden">
+          <div style="display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--border-soft);flex-wrap:wrap">
+            <span class="method m-post" style="height:30px;display:inline-flex;align-items:center">POST</span>
+            <input class="input mono" style="flex:1;min-width:220px;height:34px" value="https://api.example.com/api/order/create" />
+            <button class="btn btn-primary" onclick="toast('请求已发送 · 200 OK · 124 ms')">▶ 发送</button>
+            <button class="btn" onclick="toast('已保存接口')">💾 保存</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:4px;padding:8px 14px;border-bottom:1px solid var(--border-soft)">
+            <button class="pill-tab active" style="height:28px;background:rgba(139,92,246,.10);color:#6d28d9">Params</button>
+            <button class="pill-tab" style="height:28px">Headers</button>
+            <button class="pill-tab" style="height:28px">Body</button>
+            <button class="pill-tab" style="height:28px">Auth</button>
+            <span class="flex1"></span>
+            <span class="badge b-emerald">● 200 OK</span><span class="hint mono">124 ms · 1.2 KB</span>
+          </div>
+          <div style="flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px 14px">
+            <div style="display:flex;flex-direction:column;gap:8px;min-height:0">
+              <div class="hint" style="font-weight:800">Request Body</div>
+              <div class="json-box" style="min-height:0">{<br>  <span class="jk">"orderNo"</span>: <span class="jv">"SO202612310001"</span>,<br>  <span class="jk">"amount"</span>: <span class="jn">128.50</span>,<br>  <span class="jk">"items"</span>: [<br>    { <span class="jk">"sku"</span>: <span class="jv">"A-1001"</span>, <span class="jk">"qty"</span>: <span class="jn">2</span> }<br>  ]<br>}</div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px;min-height:0">
+              <div class="hint" style="font-weight:800">Response Body</div>
+              <div class="json-box" style="min-height:0">{<br>  <span class="jk">"code"</span>: <span class="jn">0</span>,<br>  <span class="jk">"message"</span>: <span class="jv">"success"</span>,<br>  <span class="jk">"data"</span>: {<br>    <span class="jk">"orderId"</span>: <span class="jv">"1002345678"</span>,<br>    <span class="jk">"status"</span>: <span class="jv">"CREATED"</span><br>  }<br>}</div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ================= 工具箱 ================= -->
+    <section class="page" id="page-tools">
+      <div class="page-head">
+        <div><h2>工具箱 <span class="badge b-violet" style="vertical-align:middle">全部本地运行</span></h2><p>开发、转换器、加密、Web 与日常办公工具，输入内容自动保存草稿</p></div>
+        <span class="flex1"></span>
+        <input class="input" style="width:220px;height:32px" placeholder="搜索工具名称 / 说明" />
+      </div>
+      <div class="tool-cats">
+        <button class="tool-cat on">⌨ 开发</button>
+        <button class="tool-cat" onclick="toast('转换器分类')">⇄ 转换器</button>
+        <button class="tool-cat" onclick="toast('加密分类')">🔐 加密</button>
+        <button class="tool-cat" onclick="toast('Web 分类')">🌐 Web</button>
+        <button class="tool-cat" onclick="toast('日常办公分类')">📋 日常办公</button>
+      </div>
+      <div class="tool-grid">
+        <div class="tool-card tc-emerald"><div class="tool-ic">{ }</div><b>JSON 解析</b><p>格式化、压缩、转义、校验与可折叠树形查看</p><span class="badge b-emerald">常用</span></div>
+        <div class="tool-card tc-sky"><div class="tool-ic">⌕</div><b>正则测试</b><p>实时匹配、高亮结果、查看捕获分组</p><span class="badge b-sky">开发</span></div>
+        <div class="tool-card tc-violet"><div class="tool-ic">⇥</div><b>URL 请求计时</b><p>测量等待响应与内容下载耗时分析</p><span class="badge b-violet">网络</span></div>
+        <div class="tool-card tc-amber"><div class="tool-ic">±</div><b>差异对比</b><p>两段文本逐行对比，高亮新增与删除</p><span class="badge b-amber">文本</span></div>
+        <div class="tool-card tc-pink"><div class="tool-ic">#</div><b>Hash 计算</b><p>MD5 / SHA-1 / SHA-256 / SHA-512</p><span class="badge b-rose">安全</span></div>
+        <div class="tool-card tc-rose"><div class="tool-ic">JWT</div><b>JWT 解析</b><p>解码 Header / Payload 并检查过期时间</p><span class="badge b-rose">安全</span></div>
+        <div class="tool-card tc-indigo"><div class="tool-ic">◷</div><b>时间戳转换</b><p>Unix 秒 / 毫秒与本机时间、ISO、UTC 互转</p><span class="badge b-violet">转换</span></div>
+        <div class="tool-card tc-cyan"><div class="tool-ic">123</div><b>字数统计</b><p>字符、中英文词数、行数、段落与字节数</p><span class="badge b-sky">办公</span></div>
+      </div>
+      <div class="tool-editor">
+        <div class="editor-pane">
+          <div class="pane-head">JSON 输入 <span class="flex1"></span><span class="hint">自动保存草稿</span></div>
+          <textarea class="pane-area" spellcheck="false">{
+  "name": "OpsTool",
+  "version": "0.5.0",
+  "features": ["mysql", "redis", "ssh", "api", "calendar"],
+  "theme": { "accent": "mint", "dark": false }
+}</textarea>
+        </div>
+        <div class="editor-pane">
+          <div class="pane-head">格式化结果 <span class="badge b-emerald">校验通过 · 182 字符</span><span class="flex1"></span><button class="btn btn-sm" onclick="toast('已复制结果')">复制</button></div>
+          <textarea class="pane-area" readonly spellcheck="false">{
+  "name": "OpsTool",
+  "version": "0.5.0",
+  "features": [
+    "mysql",
+    "redis",
+    "ssh",
+    "api",
+    "calendar"
+  ],
+  "theme": {
+    "accent": "mint",
+    "dark": false
+  }
+}</textarea>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 日历 ================= -->
+    <section class="page" id="page-calendar">
+      <div class="page-head">
+        <div><h2>日历与版本 <span class="badge b-rose" style="vertical-align:middle">待办 · 版本 · 需求看板</span></h2><p>月 / 周 / 日视图、工作记录、版本需求与上线注意事项</p></div>
+        <span class="flex1"></span>
+        <div class="pill-tabs"><button class="pill-tab active">📅 日历待办</button><button class="pill-tab" onclick="toast('版本与需求')">🏷️ 版本与需求</button></div>
+      </div>
+      <div class="cal-shell">
+        <aside class="cal-side">
+          <div style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:800">📅 2026 年 12 月 <span class="flex1"></span><button class="btn btn-sm icon-btn" style="width:26px;height:26px">‹</button><button class="btn btn-sm icon-btn" style="width:26px;height:26px">›</button></div>
+          <div class="mini-cal">
+            <b>一</b><b>二</b><b>三</b><b>四</b><b>五</b><b>六</b><b>日</b>
+            <span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span>
+            <span>8</span><span>9</span><span>10</span><span>11</span><span>12</span><span>13</span><span>14</span>
+            <span>15</span><span>16</span><span>17</span><span>18</span><span>19</span><span>20</span><span>21</span>
+            <span>22</span><span>23</span><span>24</span><span>25</span><span>26</span><span>27</span><span>28</span>
+            <span class="today">29</span><span class="on">30</span><span>31</span><span style="color:var(--text-faint)">1</span><span style="color:var(--text-faint)">2</span><span style="color:var(--text-faint)">3</span><span style="color:var(--text-faint)">4</span>
+          </div>
+          <div style="border-top:1px solid var(--border-soft);padding-top:10px;display:flex;flex-direction:column;gap:6px">
+            <div class="hint" style="font-weight:800">今日概览</div>
+            <div style="display:flex;align-items:center;gap:8px;font-size:11.5px"><span class="badge b-emerald">3</span> 待办事项</div>
+            <div style="display:flex;align-items:center;gap:8px;font-size:11.5px"><span class="badge b-violet">1</span> 版本发布</div>
+            <div style="display:flex;align-items:center;gap:8px;font-size:11.5px"><span class="badge b-amber">2</span> 工作记录</div>
+          </div>
+          <div style="border-top:1px solid var(--border-soft);padding-top:10px;display:flex;flex-direction:column;gap:6px">
+            <div class="hint" style="font-weight:800">版本列表</div>
+            <div style="padding:9px;border-radius:10px;border:1px solid rgba(139,92,246,.22);background:rgba(139,92,246,.06)"><b style="font-size:12px">v0.5.0</b> <span class="badge b-amber">开发中</span><div class="hint" style="margin-top:3px">2027-01-05 · 需求 5 个</div></div>
+            <div style="padding:9px;border-radius:10px;border:1px solid var(--border-soft);background:var(--panel)"><b style="font-size:12px">v0.4.7</b> <span class="badge b-emerald">已上线</span><div class="hint" style="margin-top:3px">2026-12-31 · 已发布</div></div>
+          </div>
+        </aside>
+        <div class="cal-main">
+          <div class="cal-top">
+            <button class="btn btn-sm" onclick="toast('新建待办')">＋ 新建待办</button>
+            <button class="btn btn-sm">今天</button>
+            <div class="seg" style="display:flex;gap:3px;background:var(--panel-3);padding:3px;border-radius:8px;border:1px solid var(--border-soft)"><button class="pill-tab active" style="height:24px;font-size:11px">月</button><button class="pill-tab" style="height:24px;font-size:11px">周</button><button class="pill-tab" style="height:24px;font-size:11px">日</button></div>
+            <span class="flex1"></span>
+            <span class="hint">右键日期可快捷操作</span>
+          </div>
+          <div class="cal-grid">
+            <div class="cal-day"><span class="dn">周一 28</span><span class="cal-chip cc-emerald">检查慢查询</span><span class="cal-chip cc-sky">评审接口测试</span></div>
+            <div class="cal-day"><span class="dn">周二 29</span><span class="cal-chip cc-violet">发布 v0.4.7</span><span class="cal-chip cc-amber">备份 Redis</span></div>
+            <div class="cal-day today"><span class="dn">周三 30 · 今天</span><span class="cal-chip cc-rose">版本与需求</span><span class="cal-chip cc-emerald">SQL 审计</span><span class="cal-chip cc-sky">云同步</span></div>
+            <div class="cal-day"><span class="dn">周四 31</span><span class="cal-chip cc-violet">上线 v0.4.7</span><span class="cal-chip cc-amber">跨年聚餐</span></div>
+            <div class="cal-day"><span class="dn">周五 1</span></div>
+            <div class="cal-day"><span class="dn">周六 2</span></div>
+            <div class="cal-day"><span class="dn">周日 3</span></div>
+            <div class="cal-day"><span class="dn">周一 4</span><span class="cal-chip cc-sky">站会 10:00</span></div>
+            <div class="cal-day"><span class="dn">周二 5</span><span class="cal-chip cc-emerald">v0.5.0 发布日</span></div>
+            <div class="cal-day"><span class="dn">周三 6</span></div>
+            <div class="cal-day"><span class="dn">周四 7</span></div>
+            <div class="cal-day"><span class="dn">周五 8</span><span class="cal-chip cc-amber">升级 Redis</span></div>
+            <div class="cal-day"><span class="dn">周六 9</span></div>
+            <div class="cal-day"><span class="dn">周日 10</span></div>
+            <div class="cal-day"><span class="dn">周一 11</span></div>
+            <div class="cal-day"><span class="dn">周二 12</span></div>
+            <div class="cal-day"><span class="dn">周三 13</span></div>
+            <div class="cal-day"><span class="dn">周四 14</span></div>
+            <div class="cal-day"><span class="dn">周五 15</span></div>
+            <div class="cal-day"><span class="dn">周六 16</span></div>
+            <div class="cal-day"><span class="dn">周日 17</span></div>
+            <div class="cal-day"><span class="dn">周一 18</span></div>
+            <div class="cal-day"><span class="dn">周二 19</span></div>
+            <div class="cal-day"><span class="dn">周三 20</span></div>
+            <div class="cal-day"><span class="dn">周四 21</span></div>
+            <div class="cal-day"><span class="dn">周五 22</span></div>
+            <div class="cal-day"><span class="dn">周六 23</span></div>
+            <div class="cal-day"><span class="dn">周日 24</span></div>
+            <div class="cal-day"><span class="dn">周一 25</span><span class="cal-chip cc-rose">圣诞休息</span></div>
+            <div class="cal-day"><span class="dn">周二 26</span></div>
+            <div class="cal-day"><span class="dn">周三 27</span></div>
+            <div class="cal-day"><span class="dn">周四 28</span></div>
+            <div class="cal-day"><span class="dn">周五 29</span></div>
+            <div class="cal-day"><span class="dn">周六 30</span></div>
+            <div class="cal-day"><span class="dn">周日 31</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 设置 ================= -->
+    <section class="page" id="page-settings">
+      <div class="page-head">
+        <div><h2>设置 <span class="badge b-sky" style="vertical-align:middle">主题 · 同步 · AI · 定时任务</span></h2><p>个性化外观、云端同步、AI 助手与自动化任务配置</p></div>
+      </div>
+      <div class="set-layout">
+        <aside class="set-nav">
+          <button class="set-item on">🎨 通用与外观</button>
+          <button class="set-item" onclick="toast('安全与凭据')">🔐 安全与凭据</button>
+          <button class="set-item" onclick="toast('共享与同步')">☁️ 共享与同步</button>
+          <button class="set-item" onclick="toast('AI 助手')">✨ AI 助手</button>
+          <button class="set-item" onclick="toast('定时任务')">⏱ 定时任务</button>
+          <button class="set-item" onclick="toast('关于 OpsTool')">ℹ️ 关于</button>
+        </aside>
+        <div class="set-content">
+          <div class="set-card">
+            <h4>🎨 界面主题</h4>
+            <p>支持浅色 / 深色 / 跟随系统，并可自由切换 5 套强调色主题；所有颜色通过 CSS 变量统一管理。</p>
+            <div class="theme-cards">
+              <div class="theme-card on" onclick="setTheme('light')"><div class="theme-preview tp-light"></div>浅色模式</div>
+              <div class="theme-card" onclick="setTheme('dark')"><div class="theme-preview tp-dark"></div>深色模式</div>
+              <div class="theme-card" onclick="toast('跟随系统')"><div class="theme-preview tp-color"></div>多彩渐变</div>
+            </div>
+          </div>
+          <div class="set-card">
+            <h4>🌈 强调色主题</h4>
+            <p>选择一套喜欢的强调色，按钮、导航选中态、图标与渐变卡片会同步变化。</p>
+            <div class="theme-cards">
+              <div class="theme-card on" data-accent-card="mint" onclick="setAccent('mint')"><div class="theme-preview" style="background:linear-gradient(135deg,#10b981,#06b6d4)"></div>薄荷绿</div>
+              <div class="theme-card" data-accent-card="ocean" onclick="setAccent('ocean')"><div class="theme-preview" style="background:linear-gradient(135deg,#0ea5e9,#2563eb)"></div>海洋蓝</div>
+              <div class="theme-card" data-accent-card="violet" onclick="setAccent('violet')"><div class="theme-preview" style="background:linear-gradient(135deg,#8b5cf6,#d946ef)"></div>紫罗兰</div>
+              <div class="theme-card" data-accent-card="sunset" onclick="setAccent('sunset')"><div class="theme-preview" style="background:linear-gradient(135deg,#f97316,#ec4899)"></div>落日橙</div>
+              <div class="theme-card" data-accent-card="forest" onclick="setAccent('forest')"><div class="theme-preview" style="background:linear-gradient(135deg,#22c55e,#14b8a6)"></div>森林绿</div>
+            </div>
+          </div>
+          <div class="set-card">
+            <h4>☁️ 坚果云自动同步</h4>
+            <p>云笔记、SQL 库、连接信息、API 接口、日历版本、SSH 快捷命令与终端偏好统一同步，合并恢复不会删除本地独有数据。</p>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="badge b-emerald">● 自动同步已开启</span><span class="hint">间隔 5 分钟 · 上次同步 12 分钟前</span><span class="flex1"></span><button class="btn btn-primary btn-sm" onclick="toast('已同步到坚果云')">立即同步</button></div>
+          </div>
+          <div class="set-card">
+            <h4>✨ AI 助手</h4>
+            <p>配置 OpenAI 兼容接口后，可在 SQL 查询页使用 AI 解释、优化和生成 SQL。API Key 使用 AES-GCM 加密保存在本地。</p>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="badge b-violet">OpenAI Compatible</span><span class="hint mono">gpt-4o-mini</span><span class="flex1"></span><button class="btn btn-sm" onclick="toast('打开 AI 配置')">配置</button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<div class="toast" id="toast"><span class="tdot"></span><span id="toastMsg"></span></div>
+
+<script>
+const storageKey = 'opstool_proto_ui_v1'
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t
+  document.getElementById('themeBtn').textContent = t === 'dark' ? '☀' : '☾'
+  document.querySelectorAll('.theme-card').forEach(c => c.classList.remove('on'))
+  document.querySelectorAll('.theme-card')[t === 'dark' ? 1 : 0]?.classList.add('on')
+}
+function toggleTheme() {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'
+  applyTheme(next); save()
+}
+function setTheme(t) { applyTheme(t); save(); toast(t === 'dark' ? '已切换深色模式' : '已切换浅色模式') }
+function setAccent(name) {
+  document.documentElement.dataset.accent = name
+  document.querySelectorAll('.swatch').forEach(s => s.classList.toggle('on', s.dataset.accent === name))
+  document.querySelectorAll('[data-accent-card]').forEach(c => c.classList.toggle('on', c.dataset.accentCard === name))
+  save(); toast('已切换主题色：' + name)
+}
+function go(page) {
+  document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + page))
+  document.querySelectorAll('#topnav button').forEach(b => b.classList.toggle('active', b.dataset.page === page))
+  save()
+}
+function save() {
+  try { localStorage.setItem(storageKey, JSON.stringify({ theme: document.documentElement.dataset.theme, accent: document.documentElement.dataset.accent, page: document.querySelector('.page.active')?.id.replace('page-', '') })) } catch (e) {}
+}
+let toastTimer = null
+function toast(msg) {
+  const el = document.getElementById('toast')
+  document.getElementById('toastMsg').textContent = msg
+  el.classList.add('show')
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => el.classList.remove('show'), 1900)
+}
+document.querySelectorAll('#topnav button').forEach(b => b.addEventListener('click', () => go(b.dataset.page)))
+document.querySelectorAll('.swatch').forEach(s => s.addEventListener('click', () => setAccent(s.dataset.accent)))
+try {
+  const saved = JSON.parse(localStorage.getItem(storageKey) || 'null')
+  if (saved) {
+    if (saved.theme) applyTheme(saved.theme)
+    if (saved.accent) setAccent(saved.accent)
+    if (saved.page) go(saved.page)
+  }
+} catch (e) {}
+window.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); toast('打开全局命令面板 Ctrl+K') }
+})
+</script>
+</body>
+</html>
