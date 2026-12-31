@@ -51,9 +51,16 @@ public class ConnectionStore {
                 connections.clear();
                 connections.addAll(loaded);
                 for (ConnectionConfig c : connections) {
-                    if (c.groupId == null) {
-                        c.groupId = "";
-                    }
+                    if (c.groupId == null) c.groupId = "";
+                    if (c.authType == null || c.authType.isEmpty()) c.authType = "password";
+                    if (c.privateKey == null) c.privateKey = "";
+                    if (c.keyPassEnc == null) c.keyPassEnc = "";
+                    if (c.sslMode == null) c.sslMode = "";
+                    if (c.sslCa == null) c.sslCa = "";
+                    if (c.sslCert == null) c.sslCert = "";
+                    if (c.sslKey == null) c.sslKey = "";
+                    if (c.proxyUrl == null) c.proxyUrl = "";
+                    if (c.sentinelMaster == null) c.sentinelMaster = "";
                 }
             }
         } catch (Exception e) {
@@ -318,6 +325,33 @@ public class ConnectionStore {
         if (creating || passwordProvided) {
             c.passwordEnc = crypto.encrypt(in.password == null ? "" : in.password);
         }
+        if (in.authType != null) c.authType = "key".equalsIgnoreCase(in.authType.trim()) ? "key" : "password";
+        if (in.privateKey != null) c.privateKey = in.privateKey.trim();
+        if (in.keyPass != null && !in.keyPass.isEmpty()) c.keyPassEnc = crypto.encrypt(in.keyPass);
+        if (in.sslMode != null) c.sslMode = in.sslMode.trim();
+        if (in.sslCa != null) c.sslCa = in.sslCa.trim();
+        if (in.sslCert != null) c.sslCert = in.sslCert.trim();
+        if (in.sslKey != null) c.sslKey = in.sslKey.trim();
+        if (in.proxyUrl != null) c.proxyUrl = in.proxyUrl.trim();
+        if (in.sentinelMaster != null) c.sentinelMaster = in.sentinelMaster.trim();
+        if (c.authType == null) c.authType = "password";
+        if (c.privateKey == null) c.privateKey = "";
+        if (c.keyPassEnc == null) c.keyPassEnc = "";
+        if (c.sslMode == null) c.sslMode = "";
+        if (c.sslCa == null) c.sslCa = "";
+        if (c.sslCert == null) c.sslCert = "";
+        if (c.sslKey == null) c.sslKey = "";
+        if (c.proxyUrl == null) c.proxyUrl = "";
+        if (c.sentinelMaster == null) c.sentinelMaster = "";
+    }
+
+    public synchronized String keyPass(ConnectionConfig c) {
+        try {
+            String enc = c == null || c.keyPassEnc == null ? "" : c.keyPassEnc;
+            return enc.isEmpty() ? "" : crypto.decrypt(enc);
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     private static int defaultPort(String type) {
@@ -480,6 +514,14 @@ public class ConnectionStore {
                 n.passwordEnc = pwdUsable ? pwdEnc : "";
                 n.database = r.database == null ? "" : r.database.trim();
                 n.sshTunnelId = r.sshTunnelId == null ? "" : r.sshTunnelId.trim();
+                n.authType = r.authType == null || r.authType.isEmpty() ? "password" : r.authType;
+                n.privateKey = r.privateKey == null ? "" : r.privateKey;
+                n.sslMode = r.sslMode == null ? "" : r.sslMode;
+                n.sslCa = r.sslCa == null ? "" : r.sslCa;
+                n.sslCert = r.sslCert == null ? "" : r.sslCert;
+                n.sslKey = r.sslKey == null ? "" : r.sslKey;
+                n.proxyUrl = r.proxyUrl == null ? "" : r.proxyUrl;
+                n.sentinelMaster = r.sentinelMaster == null ? "" : r.sentinelMaster;
                 String rgid = r.groupId == null ? "" : r.groupId.trim();
                 n.groupId = (rgid.isEmpty() || findGroup(rgid) != null) ? rgid : "";
                 n.createdAt = r.createdAt > 0 ? r.createdAt : System.currentTimeMillis();
@@ -515,6 +557,14 @@ public class ConnectionStore {
                 l.username = r.username == null ? "" : r.username.trim();
                 l.database = r.database == null ? "" : r.database.trim();
                 l.sshTunnelId = r.sshTunnelId == null ? "" : r.sshTunnelId.trim();
+                l.authType = r.authType == null || r.authType.isEmpty() ? "password" : r.authType;
+                l.privateKey = r.privateKey == null ? "" : r.privateKey;
+                l.sslMode = r.sslMode == null ? "" : r.sslMode;
+                l.sslCa = r.sslCa == null ? "" : r.sslCa;
+                l.sslCert = r.sslCert == null ? "" : r.sslCert;
+                l.sslKey = r.sslKey == null ? "" : r.sslKey;
+                l.proxyUrl = r.proxyUrl == null ? "" : r.proxyUrl;
+                l.sentinelMaster = r.sentinelMaster == null ? "" : r.sentinelMaster;
                 if (r.groupId != null && (remoteHasGroups || !r.groupId.trim().isEmpty())) {
                     String rgid = r.groupId.trim();
                     if (rgid.isEmpty() || findGroup(rgid) != null) {
@@ -568,6 +618,11 @@ public class ConnectionStore {
         if (!Objects.equals(l.database == null ? "" : l.database, r.database == null ? "" : r.database.trim())) return true;
         if (!Objects.equals(l.sshTunnelId == null ? "" : l.sshTunnelId, r.sshTunnelId == null ? "" : r.sshTunnelId.trim())) return true;
         if (!Objects.equals(l.groupId == null ? "" : l.groupId, r.groupId == null ? "" : r.groupId.trim())) return true;
+        if (!Objects.equals(l.authType == null ? "" : l.authType, r.authType == null ? "" : r.authType)) return true;
+        if (!Objects.equals(l.privateKey == null ? "" : l.privateKey, r.privateKey == null ? "" : r.privateKey.trim())) return true;
+        if (!Objects.equals(l.sslMode == null ? "" : l.sslMode, r.sslMode == null ? "" : r.sslMode.trim())) return true;
+        if (!Objects.equals(l.proxyUrl == null ? "" : l.proxyUrl, r.proxyUrl == null ? "" : r.proxyUrl.trim())) return true;
+        if (!Objects.equals(l.sentinelMaster == null ? "" : l.sentinelMaster, r.sentinelMaster == null ? "" : r.sentinelMaster.trim())) return true;
         if (pwdDiffers) return true;
         return false;
     }

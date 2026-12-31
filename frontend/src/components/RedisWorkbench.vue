@@ -5,6 +5,8 @@ import { openModal, openCtx } from '../store.js'
 import { toast, fmtTtl, askConfirm, askText, copyText } from '../ui.js'
 import Icon from './Icon.vue'
 import PanelResizer from './PanelResizer.vue'
+import DropSelect from './DropSelect.vue'
+import RedisToolsPanel from './RedisToolsPanel.vue'
 import { usePanelWidth } from '../resize.js'
 
 const props = defineProps({ conn: Object })
@@ -38,6 +40,90 @@ const saving = ref(false)
 const nowMs = ref(Date.now())
 const detailLoadedAt = ref(0)
 const newKey = ref(null)
+const toolsPanel = ref(null)
+const typeFilter = ref('')
+const ttlOnly = ref(false)
+const favOnly = ref(false)
+const favKeys = ref(readFavKeys())
+const viewMode = ref('utf8')
+const decompressPreview = ref('')
+const memoryInfo = ref(null)
+const collectionState = reactive({ cursor: '0', finished: true, search: '', loading: false, size: 0 })
+const TYPE_FILTER_OPTIONS = [
+  { label: '全部类型', value: '' }, { label: 'String', value: 'string' }, { label: 'Hash', value: 'hash' },
+  { label: 'List', value: 'list' }, { label: 'Set', value: 'set' }, { label: 'ZSet', value: 'zset' },
+  { label: 'Stream', value: 'stream' }, { label: 'JSON', value: 'json' }
+]
+const VIEW_MODE_OPTIONS = [
+  { label: 'UTF-8 文本', value: 'utf8' }, { label: 'Hex 十六进制', value: 'hex' },
+  { label: 'Base64', value: 'base64' }, { label: 'JSON 美化', value: 'json' }
+]
+const FAV_KEY = 'ops_redis_fav_' + props.conn.id
+const OPLOG_KEY = 'ops_redis_oplog_' + props.conn.id
+function readFavKeys() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(FAV_KEY) || '[]')
+    return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string') : []
+  } catch (e) { return [] }
+}
+function saveFavKeys() { try { localStorage.setItem(FAV_KEY, JSON.stringify(favKeys.value)) } catch (e) { /* ignore */ } }
+function toggleFavKey(key) {
+  const i = favKeys.value.indexOf(key)
+  if (i >= 0) favKeys.value.splice(i, 1)
+  else favKeys.value.push(key)
+  saveFavKeys()
+  toast(i >= 0 ? '已取消收藏' : '已收藏 Key', 'success', 1500)
+}
+function logRedisOp(action, detail) {
+  try {
+    const arr = JSON.parse(localStorage.getItem(OPLOG_KEY) || '[]')
+    const list = Array.isArray(arr) ? arr : []
+    list.unshift({ at: Date.now(), action, detail: String(detail || '') })
+    localStorage.setItem(OPLOG_KEY, JSON.stringify(list.slice(0, 300)))
+  } catch (e) { /* ignore */ }
+}
+function openTools(tab = 'pubsub') {
+  toolsPanel.value = { tab }
+}
+function bytesToHex(str) {
+  try {
+    const bytes = new TextEncoder().encode(String(str == null ? '' : str))
+    return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join(' ')
+  } catch (e) { return String(str == null ? '' : str) }
+}
+function bytesToBase64(str) {
+  try {
+    const bytes = new TextEncoder().encode(String(str == null ? '' : str))
+    let bin = ''
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000))
+    return btoa(bin)
+  } catch (e) { return String(str == null ? '' : str) }
+}
+function fmtVal(v) {
+  if (v === null || v === undefined) return ''
+  const s = String(v)
+  if (viewMode.value === 'hex') return bytesToHex(s)
+  if (viewMode.value === 'base64') return bytesToBase64(s)
+  if (viewMode.value === 'json') {
+    try { return JSON.stringify(JSON.parse(s), null, 2) } catch (e) { return s }
+  }
+  return s
+}
+async function decompressValue(kind) {
+  const raw = String(editValue.value || '').trim()
+  if (!raw) { decompressPreview.value = '当前值为空'; return }
+  try {
+    const bin = atob(raw)
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0))
+    const ds = new DecompressionStream(kind === 'gzip' ? 'gzip' : 'deflate')
+    const buf = await new Response(new Blob([bytes]).stream().pipeThrough(ds)).arrayBuffer()
+    decompressPreview.value = new TextDecoder('utf-8').decode(buf)
+    toast('解压成功', 'success', 1500)
+  } catch (e) {
+    decompressPreview.value = '解压失败（请确认值为 Base64 编码的 ' + (kind === 'gzip' ? 'gzip' : 'zlib/deflate') + ' 数据）'
+  }
+}
+const isCollectionType = (t) => ['hash', 'list', 'set', 'zset', 'stream'].includes(t)
 const cliInput = ref('')
 const cliLog = ref([])
 const REDIS_UI_KEY = 'ops_redis_ui_' + props.conn.id
@@ -184,7 +270,8 @@ function fmtUptime(i) {
 // ---- key tree: group keys by ':' prefix (RDM-style folders with counts) ----
 const keyTree = computed(() => {
   const root = { name: '', path: '', depth: 0, children: new Map(), keyItem: null }
-  for (const k of keys.value || []) {
+  const source = favOnly.value ? (keys.value || []).filter((k) => favKeys.value.includes(k.key)) : (keys.value || [])
+  for (const k of source) {
     const parts = String(k.key).split(':')
     let node = root
     for (const p of parts) {
@@ -287,11 +374,17 @@ async function scan(reset = false, limit = 200) {
     selectedKey.value = ''
     detail.value = null
     activeRTab.value = 'info'
+    collectionState.cursor = '0'
+    collectionState.finished = true
+    collectionState.search = ''
   }
   const mySeq = ++scanSeq
   loadingKeys.value = true
   try {
-    const res = await api.get(`/api/redis/scan?connId=${encodeURIComponent(connId.value)}&db=${dbIndex.value}&pattern=${encodeURIComponent(pattern.value || '*')}&cursor=${encodeURIComponent(cursor.value)}&limit=${limit}`)
+    let url = `/api/redis/scan?connId=${encodeURIComponent(connId.value)}&db=${dbIndex.value}&pattern=${encodeURIComponent(pattern.value || '*')}&cursor=${encodeURIComponent(cursor.value)}&limit=${limit}`
+    if (typeFilter.value) url += '&type=' + encodeURIComponent(typeFilter.value)
+    if (ttlOnly.value) url += '&ttlOnly=true'
+    const res = await api.get(url)
     if (mySeq !== scanSeq) return false
     const seen = new Set(keys.value.map((k) => k.key))
     for (const item of res.keys || []) {
@@ -470,28 +563,111 @@ function closeKeyTab() {
 async function selectKey(item) {
   await openKeyDetail(item)
 }
-async function openKeyDetail(item) {
+async function fetchCollectionPage(key, cursor, search) {
+  const qs = new URLSearchParams({ connId: connId.value, db: String(dbIndex.value), key, cursor: cursor || '0', limit: '100' })
+  if (search) qs.set('search', search)
+  return api.get('/api/redis/collection?' + qs.toString())
+}
+function pageRowsToValue(rows, type) {
+  if (!Array.isArray(rows)) return []
+  if (type === 'hash') return rows.map((x) => ({ field: x.field, value: x.value }))
+  if (type === 'list') return rows.map((x) => x.value)
+  if (type === 'set') return rows.map((x) => x.member)
+  if (type === 'zset') return rows.map((x) => ({ member: x.member, score: x.score }))
+  return rows
+}
+async function openKeyDetail(item, opts = {}) {
   if (!item || !item.key) return
   const key = item.key
   selKey.value = key
   activeRTab.value = 'key'
   selectedKey.value = key
   loadingDetail.value = true
-  detail.value = null
+  if (!opts.keep) {
+    detail.value = null
+    decompressPreview.value = ''
+    memoryInfo.value = null
+    collectionState.cursor = '0'
+    collectionState.finished = true
+    collectionState.search = opts.search || ''
+    viewMode.value = 'utf8'
+  }
   try {
-    const res = await api.get(`/api/redis/key?connId=${encodeURIComponent(connId.value)}&db=${dbIndex.value}&key=${encodeURIComponent(key)}`)
+    // collection endpoint gives us metadata + first page in one round-trip for all key types
+    const first = await fetchCollectionPage(key, '0', opts.search || '')
     if (selectedKey.value !== key) return
     detailLoadedAt.value = Date.now()
     nowMs.value = detailLoadedAt.value
     expireReloading = false
-    detail.value = res
-    editValue.value = (res.type === 'string' || res.type === 'json') && res.value != null ? res.value : ''
-    resetEditRows(res)
+    if (first.type === 'string' || first.type === 'json' || first.type === 'none') {
+      const res = await api.get(`/api/redis/key?connId=${encodeURIComponent(connId.value)}&db=${dbIndex.value}&key=${encodeURIComponent(key)}`)
+      if (selectedKey.value !== key) return
+      detail.value = res
+      editValue.value = (res.type === 'string' || res.type === 'json') && res.value != null ? res.value : ''
+      resetEditRows(res)
+    } else {
+      const res = {
+        key,
+        type: first.type,
+        exists: true,
+        ttl: first.ttl,
+        size: first.size,
+        value: pageRowsToValue(first.rows, first.type)
+      }
+      detail.value = res
+      editValue.value = ''
+      resetEditRows(res)
+      collectionState.cursor = first.cursor || '0'
+      collectionState.finished = !!first.finished
+      collectionState.size = first.size || 0
+    }
+    api.get(`/api/redis/memory?connId=${encodeURIComponent(connId.value)}&db=${dbIndex.value}&key=${encodeURIComponent(key)}`).then((m) => {
+      if (selectedKey.value === key) memoryInfo.value = m
+    }).catch(() => {})
   } catch (e) {
     toast(e.message, 'error', 5000)
   } finally {
     loadingDetail.value = false
   }
+}
+
+async function loadMoreCollection() {
+  const d = detail.value
+  if (!d || !d.exists || !isCollectionType(d.type) || collectionState.loading || collectionState.finished) return
+  collectionState.loading = true
+  try {
+    const page = await fetchCollectionPage(selectedKey.value, collectionState.cursor, collectionState.search)
+    const pageRows = pageRowsToValue(page.rows, d.type)
+    if (d.type === 'hash') {
+      const existing = new Set(rows.value.map((r) => r.orig).filter(Boolean))
+      for (const r of pageRows) if (!existing.has(r.field)) { rows.value.push({ field: r.field, value: r.value, orig: r.field }); origRows.value.push({ field: r.field, value: r.value, orig: r.field }) }
+    } else if (d.type === 'list') {
+      for (const v of pageRows) {
+        const idx = rows.value.length
+        rows.value.push({ value: v, orig: v, idx })
+        origRows.value.push({ value: v, orig: v, idx })
+      }
+    } else if (d.type === 'set') {
+      const existing = new Set(rows.value.map((r) => r.orig).filter(Boolean))
+      for (const m of pageRows) if (!existing.has(m)) { rows.value.push({ member: m, orig: m }); origRows.value.push({ member: m, orig: m }) }
+    } else if (d.type === 'zset') {
+      const existing = new Set(rows.value.map((r) => r.origMember).filter(Boolean))
+      for (const z of pageRows) if (!existing.has(z.member)) { rows.value.push({ member: z.member, score: String(z.score), origMember: z.member, origScore: String(z.score) }); origRows.value.push({ member: z.member, score: String(z.score), origMember: z.member, origScore: String(z.score) }) }
+    } else {
+      for (const s of pageRows) { rows.value.push({ id: s.id, fields: s.fields || [] }); origRows.value.push({ id: s.id, fields: s.fields || [] }) }
+    }
+    origRowsJson.value = JSON.stringify(origRows.value)
+    collectionState.cursor = page.cursor || '0'
+    collectionState.finished = !!page.finished
+    if (page.size != null) d.size = page.size
+  } catch (e) {
+    toast(e.message, 'error', 5000)
+  } finally {
+    collectionState.loading = false
+  }
+}
+function searchCollection() {
+  if (selectedKey.value) openKeyDetail({ key: selectedKey.value }, { search: collectionState.search })
 }
 
 function reloadKey() {
@@ -515,6 +691,11 @@ function resetEditRows(res) {
   rows.value = r
   origRows.value = JSON.parse(JSON.stringify(r))
   origRowsJson.value = JSON.stringify(r)
+  if (isCollectionType(res.type) && collectionState.finished === true) {
+    collectionState.finished = (rows.value.length || 0) >= (res.size || 0)
+    if (res.type === 'list') collectionState.cursor = String(rows.value.length)
+    else if (!collectionState.cursor || collectionState.cursor === '0') collectionState.cursor = '0'
+  }
 }
 
 function addEditRow() {
@@ -552,11 +733,30 @@ async function streamAddOp() {
   }
 }
 
+function formatJsonEditor() {
+  try {
+    editValue.value = JSON.stringify(JSON.parse(editValue.value), null, 2)
+    toast('已格式化 JSON', 'success', 1500)
+  } catch (e) { toast('JSON 格式错误：' + e.message, 'error', 4000) }
+}
+function compactJsonEditor() {
+  try {
+    editValue.value = JSON.stringify(JSON.parse(editValue.value))
+    toast('已压缩 JSON', 'success', 1500)
+  } catch (e) { toast('JSON 格式错误：' + e.message, 'error', 4000) }
+}
+function validateJsonEditor() {
+  try { JSON.parse(editValue.value); toast('JSON 校验通过', 'success', 1500) }
+  catch (e) { toast('JSON 格式错误：' + e.message, 'error', 4000) }
+}
+
 async function saveJson() {
   if (!selectedKey.value || saving.value) return
   saving.value = true
   try {
     await api.post('/api/redis/json/save', { connId: connId.value, db: String(dbIndex.value), key: selectedKey.value, value: editValue.value })
+    logRedisOp('JSON.SET', selectedKey.value)
+    logRedisOp('SAVE', d.type + ' ' + selectedKey.value)
     toast('已保存', 'success')
     await reloadKey()
   } catch (e) {
@@ -692,6 +892,7 @@ async function submitNewKey() {
       value: m.value, field: m.field, score: m.score, ttl: m.ttl
     })
     newKey.value = null
+    logRedisOp('CREATE', m.type + ' ' + name)
     toast('已创建 Key：' + name, 'success')
     await loadInfo()
     if (!keys.value.some((k) => k.key === name)) keys.value.unshift({ key: name, type: m.type })
@@ -720,6 +921,7 @@ async function renameKeyOp(k) {
       selectedKey.value = target
       await openKeyDetail({ key: target })
     }
+    logRedisOp('RENAME', oldKey + ' -> ' + target)
     toast('已重命名', 'success')
   } catch (e) {
     toast(e.message, 'error', 5000)
@@ -739,6 +941,7 @@ async function editTtlOp(k) {
   }
   try {
     const res = await api.post('/api/redis/expire', { connId: connId.value, db: String(dbIndex.value), key, ttl: Math.trunc(ttl) })
+    logRedisOp('EXPIRE', key + ' => ' + (ttl > 0 ? ttl + 's' : 'persist'))
     toast(ttl > 0 ? '已设置 TTL' : '已设为永久', 'success')
     if (selectedKey.value === key && detail.value) {
       detail.value.ttl = res.ttl
@@ -754,6 +957,7 @@ async function editTtlOp(k) {
 function keyCtx(ev, k) {
   openCtx(ev, [
     { label: '查看详情', icon: '▤', action: () => openKeyDetail(k) },
+    { label: favKeys.value.includes(k.key) ? '取消收藏' : '收藏 Key', icon: '★', action: () => toggleFavKey(k.key) },
     { label: '重命名', icon: '✎', action: () => renameKeyOp(k) },
     { label: '设置 TTL', icon: '◷', action: () => editTtlOp(k) },
     { label: '复制名称', icon: '⎘', action: () => copyText(k.key, 'Key 名称') },
@@ -766,6 +970,7 @@ async function saveString() {
   saving.value = true
   try {
     await api.post('/api/redis/string', { connId: connId.value, db: String(dbIndex.value), key: selectedKey.value, value: editValue.value })
+    logRedisOp('SET', selectedKey.value)
     if (detail.value) {
       detail.value.value = editValue.value
       detail.value.size = new Blob([editValue.value]).size
@@ -787,6 +992,7 @@ async function removeKeyByKey(key) {
   if (!(await askConfirm(`确定删除 key「${key}」吗？`, '删除 Key'))) return
   try {
     await api.post('/api/redis/delete', { connId: connId.value, db: String(dbIndex.value), key })
+    logRedisOp('DEL', key)
     toast('已删除', 'success')
     keys.value = keys.value.filter((k) => k.key !== key)
     if (selKey.value === key) selKey.value = ''
@@ -882,6 +1088,7 @@ async function runBatchDelete() {
   try {
     const res = await api.post('/api/redis/batch-delete', { connId: connId.value, keys, db: dbIndex.value })
     const failed = (res && res.failed) || []
+    logRedisOp('BATCH-DEL', keys.length + ' keys')
     toast(`已删除 ${(res && res.deleted) || 0} 个 key` + (failed.length ? `，失败 ${failed.length} 个` : ''), failed.length ? 'error' : 'success', 4000)
     if ((res && res.deleted) || 0) diag.keysText = ''
     scan(true)
@@ -953,6 +1160,7 @@ watch(() => props.conn.id, () => {
     <div class="wb-top-right">
       <button class="btn btn-sm icon-only" title="刷新" @click="loadInfo(); scan(true)"><Icon name="refresh" /></button>
       <button class="btn btn-sm" title="大 key 扫描 / 慢查询 / 集群节点 / 批量删除" @click="openDiag('bigkeys')">诊断</button>
+      <button class="btn btn-sm" title="发布订阅 / MONITOR / Key 导入导出 / 操作日志 / 连接配置" @click="openTools('pubsub')">工具</button>
       <button class="btn btn-sm" @click="openModal({ type: 'share', connId: conn.id })">分享</button>
       <button class="btn btn-sm" @click="emit('disconnect')">断开</button>
     </div>
@@ -974,6 +1182,11 @@ watch(() => props.conn.id, () => {
         <span class="rd-search-ico">⌕</span>
         <input v-model="pattern" class="input rd-pattern" placeholder="匹配模式，如 user:*" spellcheck="false" @keyup.enter="scan(true)" />
         <button class="btn btn-sm rd-scan-btn" :disabled="loadingKeys" @click="scan(true)">{{ loadingKeys ? '扫描中' : '扫描' }}</button>
+      </div>
+      <div class="rd-filters">
+        <div style="width: 108px"><DropSelect size="xs" :model-value="typeFilter" :options="TYPE_FILTER_OPTIONS" @update:model-value="(v) => { typeFilter = v; scan(true) }" /></div>
+        <label class="rd-ttl-check"><input type="checkbox" :checked="ttlOnly" @change="ttlOnly = $event.target.checked; scan(true)" /> 仅带 TTL</label>
+        <button class="btn btn-ghost btn-sm icon-only rd-fav-filter" :class="{ on: favOnly }" title="仅显示收藏 Key" @click="favOnly = !favOnly">★</button>
       </div>
       <div class="keys-list rd-keys-list">
         <template v-for="row in visibleRows" :key="row.type === 'folder' ? 'f:' + row.path : 'k:' + row.full">
@@ -1001,6 +1214,7 @@ watch(() => props.conn.id, () => {
           >
             <span class="rd-type" :class="'rd-type-' + ((row.item && row.item.type) || 'none')">{{ typeLetter(row.item && row.item.type) }}</span>
             <span class="key-name">{{ row.label }}</span>
+            <span v-if="favKeys.includes(row.full)" class="rd-key-fav">★</span>
           </button>
         </template>
         <div v-if="loadingKeys && !keys.length" class="loading-box"><span class="spin lg"></span><span>正在扫描 Key…</span></div>
@@ -1170,10 +1384,27 @@ watch(() => props.conn.id, () => {
             <button class="btn btn-sm btn-danger" @click="removeKey">删除</button>
           </div>
         </div>
-        <div v-if="detail && detail.exists" class="detail-sub">
+        <div v-if="detail && detail.exists" class="detail-sub rd-detail-toolbar">
           <span>类型: <b>{{ detail.type }}</b></span>
           <span>TTL: <b class="rd-ttl-live">{{ ttlText }}</b></span>
           <span>大小: <b>{{ detail.size }}</b>{{ detail.type === 'string' ? ' 字节' : ' 项' }}</span>
+          <span v-if="memoryInfo && memoryInfo.bytes >= 0">内存: <b>{{ bytesText(memoryInfo.bytes) }}</b></span>
+          <span class="flex1"></span>
+          <span class="hint">查看格式</span>
+          <div style="width: 130px"><DropSelect size="xs" :model-value="viewMode" :options="VIEW_MODE_OPTIONS" @update:model-value="(v) => { viewMode = v; decompressPreview = '' }" /></div>
+        </div>
+        <div v-if="detail && detail.exists && isCollectionType(detail.type)" class="rd-coll-bar">
+          <input v-model="collectionState.search" class="input mono" style="height: 27px; width: 220px; font-size: 11.5px" placeholder="搜索成员 / 字段（回车）" @keyup.enter="searchCollection" />
+          <button class="btn btn-sm" @click="searchCollection">搜索</button>
+          <span class="hint">已加载 {{ rows.length }} / {{ detail.size }} 项</span>
+          <button v-if="!collectionState.finished" class="btn btn-sm btn-primary" :disabled="collectionState.loading" @click="loadMoreCollection">{{ collectionState.loading ? '加载中…' : '加载更多' }}</button>
+          <span v-else class="hint">已加载完</span>
+        </div>
+        <div v-if="detail && (detail.type === 'string' || detail.type === 'json')" class="rd-decode-bar">
+          <button class="btn btn-ghost btn-sm" @click="decompressValue('gzip')">gzip 解压（Base64）</button>
+          <button class="btn btn-ghost btn-sm" @click="decompressValue('zlib')">zlib 解压（Base64）</button>
+          <span v-if="decompressPreview" class="mono rd-decode-preview" :title="decompressPreview">{{ decompressPreview.slice(0, 160) }}</span>
+          <button v-if="decompressPreview" class="btn btn-ghost btn-sm" @click="copyText(decompressPreview, '解压结果')">复制结果</button>
         </div>
         <div class="detail-body">
           <div v-if="loadingDetail" class="redis-placeholder"><span class="spin lg"></span></div>
@@ -1181,7 +1412,8 @@ watch(() => props.conn.id, () => {
           <div v-else-if="!detail.exists" class="redis-placeholder">键不存在或已过期</div>
 
           <div v-else-if="detail.type === 'string'" class="string-editor">
-            <textarea v-model="editValue" spellcheck="false" placeholder="空字符串"></textarea>
+            <pre v-if="viewMode !== 'utf8'" class="rd-format-pre mono">{{ fmtVal(editValue) }}</pre>
+            <textarea v-else v-model="editValue" spellcheck="false" placeholder="空字符串"></textarea>
             <div style="display: flex; justify-content: flex-end; gap: 8px">
               <button class="btn btn-ghost btn-sm" @click="reloadKey">重置</button>
               <button class="btn btn-primary btn-sm" :disabled="saving" @click="saveString">{{ saving ? '保存中…' : '保存' }}</button>
@@ -1203,8 +1435,8 @@ watch(() => props.conn.id, () => {
                 <tbody>
                   <tr v-for="(r, i) in rows" :key="i" :class="{ 'row-sel': rowSel[i] }" @click="toggleRowSel(i)">
                     <td class="idx">{{ i + 1 }}</td>
-                    <td class="field"><input class="input rd-cell-input" v-model="r.field" placeholder="field" @click.stop /></td>
-                    <td><input class="input rd-cell-input" v-model="r.value" placeholder="value" @click.stop /></td>
+                    <td class="field"><input class="input rd-cell-input" v-model="r.field" placeholder="field" :readonly="viewMode !== 'utf8'" @click.stop /></td>
+                    <td><input class="input rd-cell-input" :value="viewMode === 'utf8' ? r.value : fmtVal(r.value)" placeholder="value" :readonly="viewMode !== 'utf8'" @input="r.value = $event.target.value" @click.stop /></td>
                   </tr>
                   <tr v-if="!rows.length"><td colspan="3" class="rd-edit-empty">暂无字段，点击「新增字段」添加</td></tr>
                 </tbody>
@@ -1228,7 +1460,7 @@ watch(() => props.conn.id, () => {
                 <tbody>
                   <tr v-for="(r, i) in rows" :key="i" :class="{ 'row-sel': rowSel[i] }" @click="toggleRowSel(i)">
                     <td class="idx">{{ r.idx }}</td>
-                    <td><input class="input rd-cell-input" v-model="r.value" placeholder="value" @click.stop /></td>
+                    <td><input class="input rd-cell-input" :value="viewMode === 'utf8' ? r.value : fmtVal(r.value)" placeholder="value" :readonly="viewMode !== 'utf8'" @input="r.value = $event.target.value" @click.stop /></td>
                   </tr>
                   <tr v-if="!rows.length"><td colspan="2" class="rd-edit-empty">列表为空，点击「左侧插入」或「右侧插入」添加元素</td></tr>
                 </tbody>
@@ -1251,7 +1483,7 @@ watch(() => props.conn.id, () => {
                 <tbody>
                   <tr v-for="(r, i) in rows" :key="i" :class="{ 'row-sel': rowSel[i] }" @click="toggleRowSel(i)">
                     <td class="idx">{{ i + 1 }}</td>
-                    <td><input class="input rd-cell-input" v-model="r.member" placeholder="member" @click.stop /></td>
+                    <td><input class="input rd-cell-input" :value="viewMode === 'utf8' ? r.member : fmtVal(r.member)" placeholder="member" :readonly="viewMode !== 'utf8'" @input="r.member = $event.target.value" @click.stop /></td>
                   </tr>
                   <tr v-if="!rows.length"><td colspan="2" class="rd-edit-empty">集合为空，点击「新增成员」添加</td></tr>
                 </tbody>
@@ -1274,7 +1506,7 @@ watch(() => props.conn.id, () => {
                 <tbody>
                   <tr v-for="(r, i) in rows" :key="i" :class="{ 'row-sel': rowSel[i] }" @click="toggleRowSel(i)">
                     <td class="idx">{{ i + 1 }}</td>
-                    <td><input class="input rd-cell-input" v-model="r.member" placeholder="member" @click.stop /></td>
+                    <td><input class="input rd-cell-input" :value="viewMode === 'utf8' ? r.member : fmtVal(r.member)" placeholder="member" :readonly="viewMode !== 'utf8'" @input="r.member = $event.target.value" @click.stop /></td>
                     <td style="width: 160px"><input class="input rd-cell-input mono" v-model="r.score" placeholder="0" @click.stop /></td>
                   </tr>
                   <tr v-if="!rows.length"><td colspan="3" class="rd-edit-empty">暂无成员，点击「新增成员」添加</td></tr>
@@ -1308,6 +1540,9 @@ watch(() => props.conn.id, () => {
           <div v-else-if="detail.type === 'json'" class="rd-edit">
             <div class="rd-edit-bar">
               <span class="hint">JSON 类型（RedisJSON）· 编辑 JSON 内容后点击保存</span>
+              <button class="btn btn-sm" @click="formatJsonEditor">格式化</button>
+              <button class="btn btn-sm" @click="compactJsonEditor">压缩</button>
+              <button class="btn btn-sm" @click="validateJsonEditor">校验</button>
               <span class="flex1"></span>
               <button class="btn btn-ghost btn-sm" :disabled="saving" @click="reloadKey">重置</button>
               <button class="btn btn-primary btn-sm" :disabled="saving" @click="saveJson">{{ saving ? '保存中…' : '保存' }}</button>
@@ -1470,4 +1705,17 @@ watch(() => props.conn.id, () => {
       </div>
     </div>
   </div>
+
+  <RedisToolsPanel
+    v-if="toolsPanel"
+    :conn-id="connId"
+    :conn="conn"
+    :db="dbIndex"
+    :selected-key="selectedKey"
+    :keys="keys"
+    :pattern="pattern"
+    :initial-tab="toolsPanel.tab"
+    @close="toolsPanel = null"
+    @refresh="loadInfo(); scan(true)"
+  />
 </template>

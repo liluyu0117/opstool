@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { api } from '../api.js'
 import { store, openModal, loadConnections } from '../store.js'
 import { toast, askConfirm, fmtTime, copyText } from '../ui.js'
@@ -12,6 +12,8 @@ const tabs = [
   ['general', '通用'],
   ['security', '安全与凭据'],
   ['share', '共享与同步'],
+  ['ai', 'AI 助手'],
+  ['tasks', '定时任务'],
   ['about', '关于']
 ]
 
@@ -24,6 +26,70 @@ const dataDir = ref('')
 const logFile = ref('')
 const backups = ref([])
 const backupBusy = ref(false)
+
+// ---------- AI ----------
+const aiCfg = reactive({ url: 'https://api.openai.com/v1', model: 'gpt-4o-mini', apiKey: '', hasKey: false, busy: false })
+async function loadAiCfg() {
+  try {
+    const c = await api.get('/api/ai/config')
+    aiCfg.url = c.url || aiCfg.url
+    aiCfg.model = c.model || aiCfg.model
+    aiCfg.hasKey = !!c.hasKey
+  } catch (e) { /* ignore */ }
+}
+async function saveAiCfg() {
+  if (!aiCfg.url.trim()) return toast('请填写 AI 接口地址', 'error')
+  aiCfg.busy = true
+  try {
+    const c = await api.put('/api/ai/config', { url: aiCfg.url.trim(), model: aiCfg.model.trim(), apiKey: aiCfg.apiKey.trim() })
+    aiCfg.hasKey = !!c.hasKey
+    aiCfg.apiKey = ''
+    toast('AI 配置已保存', 'success')
+  } catch (e) { toast(e.message, 'error', 6000) } finally { aiCfg.busy = false }
+}
+
+// ---------- Scheduled tasks ----------
+const tasks = ref([])
+const tasksLoading = ref(false)
+const taskForm = reactive({ name: '', type: 'mysql-dump', intervalMin: 60, connId: '', database: '', table: '', sql: '', command: '', mode: 'all' })
+const taskConnOptions = computed(() => (store.connections || []).map((c) => ({ label: c.name + ' (' + c.type + ' ' + c.host + ')', value: c.id })))
+const taskDbs = ref([])
+async function loadTasks() {
+  tasksLoading.value = true
+  try { tasks.value = (await api.get('/api/tasks')) || [] } catch (e) { tasks.value = [] } finally { tasksLoading.value = false }
+}
+async function loadTaskDbs() {
+  const c = (store.connections || []).find((x) => x.id === taskForm.connId)
+  taskDbs.value = []
+  if (!c || c.type !== 'MYSQL') return
+  try { taskDbs.value = ((await api.get('/api/mysql/databases?connId=' + encodeURIComponent(c.id))) || []).map((d) => ({ label: d.name || d, value: d.name || d })) } catch (e) { /* ignore */ }
+}
+function onTaskConnChange(v) { taskForm.connId = v; taskForm.database = ''; loadTaskDbs() }
+async function saveTask() {
+  if (!taskForm.name.trim()) return toast('请输入任务名称', 'error')
+  if (!taskForm.connId) return toast('请选择连接', 'error')
+  const cfg = {}
+  if (taskForm.type === 'mysql-dump') { cfg.connId = taskForm.connId; cfg.database = taskForm.database; cfg.mode = taskForm.mode }
+  else if (taskForm.type === 'mysql-sql') { cfg.connId = taskForm.connId; cfg.database = taskForm.database; cfg.sql = taskForm.sql }
+  else { cfg.connId = taskForm.connId; cfg.command = taskForm.command }
+  if (!cfg.connId) return toast('请选择连接', 'error')
+  if (taskForm.type === 'mysql-dump' && !cfg.database) return toast('请选择数据库', 'error')
+  if (taskForm.type === 'mysql-sql' && !cfg.sql.trim()) return toast('请输入要执行的 SQL', 'error')
+  if (taskForm.type === 'ssh-exec' && !cfg.command.trim()) return toast('请输入要执行的命令', 'error')
+  try {
+    await api.post('/api/tasks', { name: taskForm.name.trim(), type: taskForm.type, intervalMin: Number(taskForm.intervalMin) || 60, enabled: true, config: cfg })
+    toast('定时任务已保存', 'success')
+    taskForm.name = ''; taskForm.sql = ''; taskForm.command = ''
+    loadTasks()
+  } catch (e) { toast(e.message, 'error', 6000) }
+}
+async function runTask(t) {
+  try { const r = await api.post('/api/tasks/' + encodeURIComponent(t.id) + '/run'); toast(r.ok ? '执行成功：' + (r.message || '') : '执行失败：' + (r.message || ''), r.ok ? 'success' : 'error', 4500); loadTasks() } catch (e) { toast(e.message, 'error', 6000) }
+}
+async function removeTask(t) {
+  if (!(await askConfirm('确定删除定时任务「' + t.name + '」吗？', '删除任务'))) return
+  try { await api.del('/api/tasks/' + encodeURIComponent(t.id)); toast('已删除', 'success'); loadTasks() } catch (e) { toast(e.message, 'error') }
+}
 
 // ---------- 自动更新 ----------
 const updateStatus = ref({ state: 'idle', message: '尚未检查更新', version: '', percent: 0 })
@@ -204,6 +270,9 @@ async function loadSyncStatus() {
 onMounted(async () => {
   loadSyncConfig()
   loadSyncStatus()
+  loadAiCfg()
+  loadTasks()
+  watch(() => taskForm.connId, () => { loadTaskDbs() })
   if (syncStatusTimer) clearInterval(syncStatusTimer)
   syncStatusTimer = setInterval(loadSyncStatus, 8000)
   loadBackups()
@@ -543,6 +612,58 @@ function reportRows(report) {
               <div class="sync-result-title">✕ 操作失败</div>
               <div class="sync-err-msg">{{ syncResult.message }}</div>
             </template>
+          </div>
+        </div>
+      </template>
+
+      <template v-else-if="tab === 'ai'">
+        <div class="set-card">
+          <h4>AI 助手（OpenAI 兼容接口）</h4>
+          <div class="set-desc">配置兼容 OpenAI Chat Completions 的接口地址与 API Key 后，可在 MySQL 查询编辑器的「SQL 助手」中使用 AI 解释 / 优化 / 生成 SQL。API Key 使用 AES-GCM 加密保存在本机 <code>data/ai.json</code>，请求由本地后端转发。</div>
+          <div class="sync-form">
+            <div class="sync-row"><label>接口地址</label><input v-model="aiCfg.url" class="input mono" placeholder="https://api.openai.com/v1" /></div>
+            <div class="sync-row"><label>模型</label><input v-model="aiCfg.model" class="input mono" placeholder="gpt-4o-mini" /></div>
+            <div class="sync-row"><label>API Key</label><input v-model="aiCfg.apiKey" class="input" type="password" :placeholder="aiCfg.hasKey ? '已保存（留空不修改）' : 'sk-...'" autocomplete="new-password" /></div>
+          </div>
+          <div class="sync-actions">
+            <button class="btn btn-primary btn-sm" :disabled="aiCfg.busy" @click="saveAiCfg">{{ aiCfg.busy ? '保存中…' : '保存 AI 配置' }}</button>
+            <span class="badge" :class="aiCfg.hasKey ? 'badge-emerald' : 'badge-gray'">{{ aiCfg.hasKey ? '已配置 API Key' : '尚未配置' }}</span>
+            <span class="hint">也支持 DeepSeek / 通义 / 自建 One-API 等 OpenAI 兼容服务，地址通常以 /v1 结尾。</span>
+          </div>
+        </div>
+      </template>
+
+      <template v-else-if="tab === 'tasks'">
+        <div class="set-card">
+          <h4>新建定时任务</h4>
+          <div class="set-desc">支持定时导出 MySQL 数据库 SQL、定时执行 SQL、定时在 SSH 服务器上执行命令。任务保存在 <code>data/tasks.json</code>，由本地后端每 20 秒检查一次；导出的 SQL 文件保存在 <code>data/backups/scheduled/</code>。</div>
+          <div class="sync-form">
+            <div class="sync-row"><label>任务名称</label><input v-model="taskForm.name" class="input" placeholder="如 每日备份核心库" /></div>
+            <div class="sync-row"><label>任务类型</label><DropSelect :model-value="taskForm.type" :options="[{ label: 'MySQL 定时导出 SQL', value: 'mysql-dump' }, { label: 'MySQL 定时执行 SQL', value: 'mysql-sql' }, { label: 'SSH 定时执行命令', value: 'ssh-exec' }]" @update:model-value="(v) => (taskForm.type = v)" /></div>
+            <div class="sync-row"><label>连接</label><DropSelect :model-value="taskForm.connId" :options="taskConnOptions" searchable @update:model-value="onTaskConnChange" /></div>
+            <div class="sync-row"><label>间隔（分钟）</label><input v-model.number="taskForm.intervalMin" class="input mono" type="number" min="1" max="1440" /></div>
+            <div v-if="taskForm.type !== 'ssh-exec'" class="sync-row"><label>数据库</label><DropSelect :model-value="taskForm.database" :options="taskDbs" searchable @update:model-value="(v) => (taskForm.database = v)" /></div>
+            <div v-if="taskForm.type === 'mysql-dump'" class="sync-row"><label>导出内容</label><DropSelect :model-value="taskForm.mode" :options="[{ label: '结构和数据', value: 'all' }, { label: '仅结构', value: 'structure' }]" @update:model-value="(v) => (taskForm.mode = v)" /></div>
+          </div>
+          <div v-if="taskForm.type === 'mysql-sql'" class="sync-row" style="margin-top: 8px"><label>SQL</label><textarea v-model="taskForm.sql" class="map-textarea mono" style="height: 80px" spellcheck="false" placeholder="定时执行的 SQL"></textarea></div>
+          <div v-if="taskForm.type === 'ssh-exec'" class="sync-row" style="margin-top: 8px"><label>命令</label><textarea v-model="taskForm.command" class="map-textarea mono" style="height: 70px" spellcheck="false" placeholder="定时执行的 Shell 命令"></textarea></div>
+          <div class="sync-actions" style="margin-top: 8px"><button class="btn btn-primary btn-sm" @click="saveTask">保存定时任务</button></div>
+        </div>
+        <div class="set-card">
+          <h4>任务列表 <span class="hint">· {{ tasks.length }} 个</span></h4>
+          <div class="sync-actions" style="margin-bottom: 8px"><button class="btn btn-sm" :disabled="tasksLoading" @click="loadTasks">{{ tasksLoading ? '刷新中…' : '刷新' }}</button></div>
+          <div v-if="!tasks.length" class="hint">还没有定时任务</div>
+          <div v-for="t in tasks" :key="t.id" class="task-row">
+            <div class="task-main">
+              <b>{{ t.name }}</b>
+              <span class="badge badge-gray">{{ t.type }}</span>
+              <span class="hint">每 {{ t.intervalMin }} 分钟</span>
+              <span v-if="t.lastStatus" class="badge" :class="t.lastStatus === 'ok' ? 'badge-emerald' : 'badge-red'">{{ t.lastStatus === 'ok' ? '上次成功' : '上次失败' }}</span>
+              <span class="hint">{{ t.lastRunAt ? fmtTime(t.lastRunAt) : '尚未执行' }}</span>
+              <div v-if="t.lastMessage" class="hint" style="max-width: 560px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap" :title="t.lastMessage">{{ t.lastMessage }}</div>
+            </div>
+            <button class="btn btn-sm" @click="runTask(t)">立即执行</button>
+            <button class="btn btn-danger btn-sm" @click="removeTask(t)">删除</button>
           </div>
         </div>
       </template>

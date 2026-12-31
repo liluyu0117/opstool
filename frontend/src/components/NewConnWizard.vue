@@ -71,7 +71,7 @@ function next() {
   m.step = 2
   m.tab = 'basic'
   const x = DEFAULTS[t]
-  m.form = { name: x.name, host: x.host, port: String(x.port), username: x.user, password: '', database: x.db, sslMode: '关闭', sshTunnelId: '', authMode: '密码认证', httpUrl: '' }
+  m.form = { name: x.name, host: x.host, port: String(x.port), username: x.user, password: '', database: x.db, sslMode: '关闭', sslCa: '', sslCert: '', sslKey: '', sshTunnelId: '', authMode: '密码认证', privateKey: '', keyPass: '', httpUrl: '', sentinelMaster: '' }
 }
 
 function back() {
@@ -100,7 +100,16 @@ async function save() {
     username: (f.username || '').trim(),
     password: f.password || '',
     database: type === 'MYSQL' ? (f.database || '').trim() : type === 'REDIS' ? (String(f.database || '0').trim() || '0') : '',
-    sshTunnelId: type === 'SSH' ? '' : (f.sshTunnelId || '')
+    sshTunnelId: type === 'SSH' ? '' : (f.sshTunnelId || ''),
+    authType: f.authMode === '私钥认证' ? 'key' : 'password',
+    privateKey: type === 'SSH' ? (f.privateKey || '').trim() : '',
+    keyPass: type === 'SSH' ? (f.keyPass || '') : '',
+    sslMode: type === 'SSH' ? '' : (f.sslMode === '关闭' ? '' : (f.sslMode || '')),
+    sslCa: (f.sslCa || '').trim(),
+    sslCert: (f.sslCert || '').trim(),
+    sslKey: (f.sslKey || '').trim(),
+    proxyUrl: (f.httpUrl || '').trim(),
+    sentinelMaster: type === 'REDIS' ? (f.sentinelMaster || '').trim() : ''
   }
   try {
     const created = await api.post('/api/connections', payload)
@@ -190,13 +199,18 @@ async function save() {
             <div class="field"><label>名称</label><input v-model="m.form.name" class="input" :placeholder="d.label" /></div>
             <div class="field">
               <label>{{ m.connType === 'REDIS' ? 'DB 序号' : (m.connType === 'MYSQL' ? '默认库（可选）' : '认证方式') }}</label>
-              <DropSelect v-if="m.connType === 'SSH'" v-model="m.form.authMode" :options="['密码认证', '私钥认证（规划中）']" />
+              <DropSelect v-if="m.connType === 'SSH'" v-model="m.form.authMode" :options="['密码认证', '私钥认证']" />
               <input v-else v-model="m.form.database" class="input" :placeholder="m.connType === 'MYSQL' ? '可留空，连接后选择' : '0'" />
             </div>
             <div class="field"><label>主机 <span class="req">*</span></label><input v-model="m.form.host" class="input mono" placeholder="127.0.0.1 或域名" /></div>
             <div class="field"><label>端口</label><input v-model="m.form.port" class="input mono" type="number" /></div>
             <div class="field"><label>{{ m.connType === 'REDIS' ? '用户名（ACL，可选）' : '用户名' }}</label><input v-model="m.form.username" class="input" :placeholder="m.connType === 'REDIS' ? 'default（可选）' : 'root'" /></div>
             <div class="field"><label>密码</label><input v-model="m.form.password" class="input" type="password" placeholder="连接密码" autocomplete="new-password" /></div>
+            <template v-if="m.connType === 'SSH' && m.form.authMode === '私钥认证'">
+              <div class="field"><label>私钥文件路径</label><input v-model="m.form.privateKey" class="input mono" placeholder="/path/to/id_rsa" /></div>
+              <div class="field"><label>私钥口令（可选）</label><input v-model="m.form.keyPass" class="input" type="password" autocomplete="new-password" /></div>
+            </template>
+            <div v-if="m.connType === 'REDIS'" class="field"><label>Sentinel Master 名称（可选）</label><input v-model="m.form.sentinelMaster" class="input mono" placeholder="如 mymaster" /></div>
           </div>
 
           <template v-else-if="m.tab === 'ssl'">
@@ -205,11 +219,11 @@ async function save() {
               <DropSelect v-model="m.form.sslMode" :options="SSL_MODES" />
             </div>
             <div class="form-grid">
-              <div class="field"><label>CA 证书路径</label><input class="input mono" placeholder="/path/to/ca.pem" /></div>
-              <div class="field"><label>客户端证书</label><input class="input mono" placeholder="/path/to/client-cert.pem" /></div>
-              <div class="field"><label>客户端私钥</label><input class="input mono" placeholder="/path/to/client-key.pem" /></div>
+              <div class="field"><label>CA 证书路径</label><input v-model="m.form.sslCa" class="input mono" placeholder="/path/to/ca.pem" /></div>
+              <div class="field"><label>客户端证书</label><input v-model="m.form.sslCert" class="input mono" placeholder="/path/to/client-cert.pem" /></div>
+              <div class="field"><label>客户端私钥</label><input v-model="m.form.sslKey" class="input mono" placeholder="/path/to/client-key.pem" /></div>
             </div>
-            <div class="hint">SSL 证书配置将在后续版本接入连接参数。</div>
+            <div class="hint">Redis / MySQL 将启用 SSL/TLS 连接；双向验证需填写客户端证书和私钥路径。</div>
           </template>
 
           <template v-else-if="m.tab === 'ssh'">
@@ -222,8 +236,8 @@ async function save() {
           </template>
 
           <template v-else>
-            <div class="hint">通过 HTTP 代理连接数据库（规划中，仅保留入口）。</div>
-            <div class="field"><label>代理 URL</label><input v-model="m.form.httpUrl" class="input mono" placeholder="https://proxy.example.com" /></div>
+            <div class="hint">SSH 连接支持 HTTP / SOCKS5 代理；代理地址保存到连接配置。</div>
+            <div class="field"><label>代理 URL</label><input v-model="m.form.httpUrl" class="input mono" placeholder="http://127.0.0.1:8080 或 socks5://127.0.0.1:1080" /></div>
           </template>
         </div>
         <div class="wiz-foot">

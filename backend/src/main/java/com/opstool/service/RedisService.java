@@ -9,6 +9,8 @@ import redis.clients.jedis.DefaultJedisClientConfig;
 import redis.clients.jedis.HostAndPort;
 import redis.clients.jedis.Jedis;
 import redis.clients.jedis.JedisCluster;
+import redis.clients.jedis.JedisMonitor;
+import redis.clients.jedis.JedisPubSub;
 import redis.clients.jedis.Pipeline;
 import redis.clients.jedis.PipelineBase;
 import redis.clients.jedis.Response;
@@ -199,10 +201,16 @@ public class RedisService {
         }
     }
 
+    private static boolean sslOn(ConnectionConfig c) {
+        String m = c == null || c.sslMode == null ? "" : c.sslMode.trim().toLowerCase();
+        return !m.isEmpty() && !"关闭".equals(m) && !"off".equals(m) && !"false".equals(m) && !"none".equals(m);
+    }
+
     private DefaultJedisClientConfig.Builder baseConfig(ConnectionConfig c) {
         DefaultJedisClientConfig.Builder b = DefaultJedisClientConfig.builder()
                 .connectionTimeoutMillis(5000)
-                .socketTimeoutMillis(10000);
+                .socketTimeoutMillis(10000)
+                .ssl(sslOn(c));
         String pwd = store.password(c);
         if (pwd != null && !pwd.isEmpty()) {
             b.password(pwd);
@@ -217,7 +225,38 @@ public class RedisService {
         return open(c, null);
     }
 
+    private HostAndPort sentinelMasterEndpoint(ConnectionConfig c) {
+        String master = c.sentinelMaster == null ? "" : c.sentinelMaster.trim();
+        if (master.isEmpty()) return null;
+        for (HostAndPort seed : seedsOf(c)) {
+            try (Jedis sj = new Jedis(seed, baseConfig(c).database(0).build())) {
+                List<String> addr = sj.sentinelGetMasterAddrByName(master);
+                if (addr != null && addr.size() >= 2) {
+                    return new HostAndPort(addr.get(0), Integer.parseInt(addr.get(1)));
+                }
+            } catch (Exception ignore) {
+                // try next sentinel
+            }
+        }
+        throw new ApiException("Redis Sentinel 无法获取主节点地址（master=" + master + "）");
+    }
+
     private UnifiedJedis open(ConnectionConfig c, Integer dbOverride) throws Exception {
+        HostAndPort sentinelMaster = sentinelMasterEndpoint(c);
+        if (sentinelMaster != null) {
+            int db = 0;
+            if (dbOverride != null && dbOverride >= 0) db = dbOverride;
+            else if (c.database != null && !c.database.isBlank()) {
+                try { db = Integer.parseInt(c.database.trim()); } catch (Exception e) { db = 0; }
+            }
+            Object[] ep = sshService.endpoint(c);
+            // if SSH tunnel is configured, forward to the sentinel-resolved master instead
+            HostAndPort hp = sentinelMaster;
+            if (c.sshTunnelId != null && !c.sshTunnelId.isBlank()) {
+                hp = new HostAndPort(String.valueOf(ep[0]), (Integer) ep[1]);
+            }
+            return new UnifiedJedis(hp, baseConfig(c).database(db).build());
+        }
         List<HostAndPort> seeds = seedsOf(c);
         if (isCluster(c)) {
             // Redis Cluster: multiple seeds, or a single cloud cluster endpoint / hostname that resolves to cluster nodes
@@ -452,12 +491,16 @@ public class RedisService {
     }
 
     public Map<String, Object> scan(String connId, String pattern, String cursor, int limit, Integer db) {
+        return scan(connId, pattern, cursor, limit, db, null, false);
+    }
+
+    public Map<String, Object> scan(String connId, String pattern, String cursor, int limit, Integer db, String typeFilter, boolean ttlOnly) {
         ConnectionConfig c = redisConn(connId);
         String pat = (pattern == null || pattern.isEmpty()) ? "*" : pattern;
         String cur = (cursor == null || cursor.isEmpty()) ? "0" : cursor;
         int target = Math.max(1, Math.min(limit, 2000));
         if (isCluster(c)) {
-            return clusterScan(c, pat, cur, target);
+            return clusterScan(c, pat, cur, target, typeFilter, ttlOnly);
         }
         try (UnifiedJedis j = open(c, db)) {
             ScanParams params = new ScanParams().match(pat).count(Math.max(100, target));
@@ -487,7 +530,7 @@ public class RedisService {
                 }
             }
             Map<String, Object> out = new LinkedHashMap<>();
-            out.put("keys", items);
+            out.put("keys", filterScanItems(j, items, typeFilter, ttlOnly));
             out.put("cursor", next);
             out.put("finished", "0".equals(next));
             return out;
@@ -498,10 +541,31 @@ public class RedisService {
         }
     }
 
+    private List<Map<String, Object>> filterScanItems(UnifiedJedis j, List<Map<String, Object>> items, String typeFilter, boolean ttlOnly) {
+        String tf = typeFilter == null ? "" : typeFilter.trim().toLowerCase();
+        if (tf.isEmpty() && !ttlOnly) return items;
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> item : items) {
+            String t = String.valueOf(item.get("type") == null ? "" : item.get("type")).toLowerCase();
+            if (!tf.isEmpty() && !tf.equals(t)) continue;
+            if (ttlOnly) {
+                try {
+                    long ttl = j.ttl(String.valueOf(item.get("key")));
+                    item.put("ttl", ttl);
+                    if (ttl < 0) continue;
+                } catch (Exception e) {
+                    continue;
+                }
+            }
+            out.add(item);
+        }
+        return out;
+    }
+
     /**
      * Scan every master of a Redis Cluster. The opaque cursor is "<masterIndex>:<nodeCursor>".
      */
-    private Map<String, Object> clusterScan(ConnectionConfig c, String pat, String cur, int target) {
+    private Map<String, Object> clusterScan(ConnectionConfig c, String pat, String cur, int target, String typeFilter, boolean ttlOnly) {
         List<HostAndPort> masters;
         try (UnifiedJedis jc = open(c, 0)) {
             masters = clusterMasters(c, jc);
@@ -579,7 +643,15 @@ public class RedisService {
             finished = true;
         }
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("keys", items);
+        List<Map<String, Object>> filtered = items;
+        if ((typeFilter != null && !typeFilter.trim().isEmpty()) || ttlOnly) {
+            try (UnifiedJedis jf = open(c, 0)) {
+                filtered = filterScanItems(jf, items, typeFilter, ttlOnly);
+            } catch (Exception ignore) {
+                filtered = items;
+            }
+        }
+        out.put("keys", filtered);
         out.put("cursor", finished ? "0" : (nodeIdx + ":" + nodeCur));
         out.put("finished", finished);
         out.put("cluster", true);
@@ -1337,4 +1409,541 @@ public class RedisService {
         }
         return map;
     }
+
+    // ==================== 分段加载 / 内存 / 导入导出 / PubSub / Monitor ====================
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> collectionPage(String connId, String key, Integer db, String type, String cursor,
+                                              String search, int limit) {
+        ConnectionConfig c = redisConn(connId);
+        int safeLimit = Math.max(1, Math.min(limit <= 0 ? 100 : limit, 500));
+        String cur = cursor == null || cursor.isEmpty() ? "0" : cursor;
+        String kw = search == null ? "" : search.trim().replace("*", "\\*").replace("?", "\\?");
+        try (UnifiedJedis j = open(c, db)) {
+            String t = (type == null || type.isBlank()) ? normalizeType(j.type(key)) : type.toLowerCase();
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("key", key);
+            out.put("type", t);
+            out.put("ttl", j.ttl(key));
+            ScanParams sp = new ScanParams().count(Math.max(100, safeLimit * 2));
+            if (!kw.isEmpty()) sp.match("*" + kw + "*");
+            switch (t) {
+                case "hash" -> {
+                    ScanResult<Map.Entry<String, String>> res = j.hscan(key, cur, sp);
+                    List<Map<String, Object>> rows = new ArrayList<>();
+                    for (Map.Entry<String, String> e : res.getResult()) {
+                        Map<String, Object> row = new LinkedHashMap<>();
+                        row.put("field", e.getKey());
+                        row.put("value", e.getValue());
+                        rows.add(row);
+                    }
+                    out.put("size", j.hlen(key));
+                    out.put("rows", rows);
+                    out.put("cursor", res.getCursor());
+                    out.put("finished", "0".equals(res.getCursor()));
+                }
+                case "set" -> {
+                    ScanResult<String> res = j.sscan(key, cur, sp);
+                    List<Map<String, Object>> rows = new ArrayList<>();
+                    for (String m : res.getResult()) {
+                        Map<String, Object> row = new LinkedHashMap<>();
+                        row.put("member", m);
+                        rows.add(row);
+                    }
+                    out.put("size", j.scard(key));
+                    out.put("rows", rows);
+                    out.put("cursor", res.getCursor());
+                    out.put("finished", "0".equals(res.getCursor()));
+                }
+                case "zset" -> {
+                    ScanResult<Tuple> res = j.zscan(key, cur, sp);
+                    List<Map<String, Object>> rows = new ArrayList<>();
+                    for (Tuple tp : res.getResult()) {
+                        Map<String, Object> row = new LinkedHashMap<>();
+                        row.put("member", tp.getElement());
+                        row.put("score", tp.getScore());
+                        rows.add(row);
+                    }
+                    out.put("size", j.zcard(key));
+                    out.put("rows", rows);
+                    out.put("cursor", res.getCursor());
+                    out.put("finished", "0".equals(res.getCursor()));
+                }
+                case "list" -> {
+                    int offset = 0;
+                    try { offset = Math.max(0, Integer.parseInt(cur)); } catch (Exception ignore) { offset = 0; }
+                    long size = j.llen(key);
+                    List<String> vals;
+                    if (!kw.isEmpty()) {
+                        List<String> all = j.lrange(key, 0, 4999);
+                        vals = new ArrayList<>();
+                        for (String v : all) if (v != null && v.toLowerCase().contains(kw.toLowerCase())) vals.add(v);
+                        int from = Math.min(offset, vals.size());
+                        int to = Math.min(vals.size(), from + safeLimit);
+                        List<Map<String, Object>> rows = new ArrayList<>();
+                        for (int i = from; i < to; i++) {
+                            Map<String, Object> row = new LinkedHashMap<>();
+                            row.put("index", i);
+                            row.put("value", vals.get(i));
+                            rows.add(row);
+                        }
+                        out.put("size", vals.size());
+                        out.put("rows", rows);
+                        out.put("cursor", String.valueOf(to));
+                        out.put("finished", to >= vals.size());
+                    } else {
+                        vals = j.lrange(key, offset, offset + safeLimit - 1);
+                        List<Map<String, Object>> rows = new ArrayList<>();
+                        for (int i = 0; i < vals.size(); i++) {
+                            Map<String, Object> row = new LinkedHashMap<>();
+                            row.put("index", offset + i);
+                            row.put("value", vals.get(i));
+                            rows.add(row);
+                        }
+                        out.put("size", size);
+                        out.put("rows", rows);
+                        out.put("cursor", String.valueOf(offset + vals.size()));
+                        out.put("finished", offset + vals.size() >= size || vals.isEmpty());
+                    }
+                }
+                case "stream" -> {
+                    String start = "-";
+                    if (!"0".equals(cur) && !cur.isEmpty()) start = "(" + cur;
+                    long size = j.xlen(key);
+                    List<StreamEntry> entries;
+                    try {
+                        entries = j.xrange(key, start, "+", safeLimit);
+                    } catch (Exception ex) {
+                        entries = j.xrange(key, "-", "+", Math.min(500, safeLimit * 2));
+                    }
+                    List<Map<String, Object>> rows = new ArrayList<>();
+                    String lastId = cur;
+                    for (StreamEntry e : entries) {
+                        if (!kw.isEmpty()) {
+                            String all = e.getFields() == null ? "" : e.getFields().toString();
+                            if (!all.toLowerCase().contains(kw.toLowerCase())) continue;
+                        }
+                        Map<String, Object> row = new LinkedHashMap<>();
+                        String id = e.getID() == null ? "" : e.getID().toString();
+                        lastId = id;
+                        row.put("id", id);
+                        List<Map<String, String>> fields = new ArrayList<>();
+                        if (e.getFields() != null) {
+                            for (Map.Entry<String, String> f : e.getFields().entrySet()) {
+                                Map<String, String> fv = new LinkedHashMap<>();
+                                fv.put("field", f.getKey());
+                                fv.put("value", f.getValue());
+                                fields.add(fv);
+                            }
+                        }
+                        row.put("fields", fields);
+                        rows.add(row);
+                    }
+                    out.put("size", size);
+                    out.put("rows", rows);
+                    out.put("cursor", lastId);
+                    out.put("finished", rows.size() < safeLimit || "0".equals(cur));
+                }
+                default -> {
+                    Map<String, Object> d = detail(connId, key, db);
+                    out.put("rows", d.get("value"));
+                    out.put("size", d.get("size"));
+                    out.put("finished", true);
+                    out.put("cursor", "0");
+                }
+            }
+            return out;
+        } catch (ApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ApiException("分段读取集合失败: " + redisErr(e));
+        }
+    }
+
+    public Map<String, Object> keyMemory(String connId, String key, Integer db) {
+        ConnectionConfig c = redisConn(connId);
+        try (UnifiedJedis j = open(c, db)) {
+            String type = normalizeType(j.type(key));
+            long ttl = j.ttl(key);
+            long bytes = -1;
+            try {
+                Object raw = j.sendCommand(() -> SafeEncoder.encode("MEMORY"), "USAGE", key);
+                if (raw instanceof Number n) bytes = n.longValue();
+                else if (raw != null) bytes = Long.parseLong(String.valueOf(raw).trim());
+            } catch (Exception ignore) { /* fallback below */ }
+            if (bytes < 0) {
+                try {
+                    switch (type) {
+                        case "string" -> bytes = j.strlen(key);
+                        case "hash" -> bytes = j.hlen(key);
+                        case "list" -> bytes = j.llen(key);
+                        case "set" -> bytes = j.scard(key);
+                        case "zset" -> bytes = j.zcard(key);
+                        case "stream" -> bytes = j.xlen(key);
+                        default -> bytes = -1;
+                    }
+                } catch (Exception ignore) { bytes = -1; }
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("key", key);
+            out.put("type", type);
+            out.put("ttl", ttl);
+            out.put("bytes", bytes);
+            return out;
+        } catch (ApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ApiException("读取 Key 内存占用失败: " + redisErr(e));
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> exportKeys(String connId, Integer db, List<String> keys) {
+        List<Map<String, Object>> items = new ArrayList<>();
+        int missing = 0;
+        for (String k : keys == null ? List.<String>of() : keys) {
+            if (k == null || k.isBlank()) continue;
+            try {
+                Map<String, Object> d = detail(connId, k, db);
+                if (!Boolean.TRUE.equals(d.get("exists"))) { missing++; continue; }
+                items.add(d);
+            } catch (Exception e) {
+                Map<String, Object> err = new LinkedHashMap<>();
+                err.put("key", k);
+                err.put("error", redisErr(e));
+                items.add(err);
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("count", items.size());
+        out.put("missing", missing);
+        out.put("db", db == null ? 0 : db);
+        out.put("exportedAt", System.currentTimeMillis());
+        out.put("items", items);
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> importKeys(String connId, Integer db, List<Map<String, Object>> items, boolean overwrite) {
+        ConnectionConfig c = redisConn(connId);
+        int imported = 0;
+        int skipped = 0;
+        List<Map<String, Object>> errors = new ArrayList<>();
+        try (UnifiedJedis j = open(c, db)) {
+            for (Map<String, Object> it : items == null ? List.<Map<String, Object>>of() : items) {
+                if (it == null) continue;
+                String key = it.get("key") == null ? "" : String.valueOf(it.get("key")).trim();
+                if (key.isEmpty()) continue;
+                String type = normalizeType(it.get("type") == null ? "string" : String.valueOf(it.get("type")));
+                try {
+                    if (j.exists(key)) {
+                        if (!overwrite) { skipped++; continue; }
+                        j.del(key);
+                    }
+                    Object val = it.get("value");
+                    switch (type) {
+                        case "string" -> j.set(key, val == null ? "" : String.valueOf(val));
+                        case "hash" -> {
+                            if (val instanceof List<?> list) {
+                                for (Object o : list) {
+                                    if (o instanceof Map<?, ?> m) {
+                                        Map<String, Object> mm = stringKeyMap(m);
+                                        j.hset(key, str(mm.get("field")), str(mm.get("value")));
+                                    }
+                                }
+                            }
+                        }
+                        case "list" -> {
+                            if (val instanceof List<?> list) {
+                                for (Object o : list) if (o != null) j.rpush(key, String.valueOf(o));
+                            }
+                        }
+                        case "set" -> {
+                            if (val instanceof List<?> list) {
+                                List<String> members = new ArrayList<>();
+                                for (Object o : list) if (o != null) members.add(String.valueOf(o));
+                                if (!members.isEmpty()) j.sadd(key, members.toArray(new String[0]));
+                            }
+                        }
+                        case "zset" -> {
+                            if (val instanceof List<?> list) {
+                                for (Object o : list) {
+                                    if (o instanceof Map<?, ?> m) {
+                                        Map<String, Object> mm = stringKeyMap(m);
+                                        String member = str(mm.get("member"));
+                                        double score = 0;
+                                        try { score = Double.parseDouble(str(mm.get("score"))); } catch (Exception ignore) { score = 0; }
+                                        if (!member.isEmpty()) j.zadd(key, score, member);
+                                    }
+                                }
+                            }
+                        }
+                        case "stream" -> {
+                            if (val instanceof List<?> list) {
+                                for (Object o : list) {
+                                    if (o instanceof Map<?, ?> m) {
+                                        Map<String, Object> mm = stringKeyMap(m);
+                                        Object fs = mm.get("fields");
+                                        Map<String, String> fmap = new LinkedHashMap<>();
+                                        if (fs instanceof List<?> fl) {
+                                            for (Object fo : fl) {
+                                                if (fo instanceof Map<?, ?> fm) {
+                                                    Map<String, Object> fmm = stringKeyMap(fm);
+                                                    fmap.put(str(fmm.get("field")), str(fmm.get("value")));
+                                                }
+                                            }
+                                        }
+                                        if (!fmap.isEmpty()) j.xadd(key, StreamEntryID.NEW_ENTRY, fmap);
+                                    }
+                                }
+                            }
+                        }
+                        case "json" -> j.sendCommand(JSON_SET, key, "$", val == null ? "{}" : String.valueOf(val));
+                        default -> {
+                            // unknown type: treat as string if scalar
+                            if (val != null && !(val instanceof List<?>) && !(val instanceof Map<?, ?>)) j.set(key, String.valueOf(val));
+                        }
+                    }
+                    long ttl = 0;
+                    try { ttl = Long.parseLong(str(it.get("ttl")).trim()); } catch (Exception ignore) { ttl = 0; }
+                    if (ttl > 0) j.expire(key, ttl);
+                    imported++;
+                } catch (Exception ex) {
+                    Map<String, Object> err = new LinkedHashMap<>();
+                    err.put("key", key);
+                    err.put("error", redisErr(ex));
+                    errors.add(err);
+                }
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", errors.isEmpty());
+            out.put("imported", imported);
+            out.put("skipped", skipped);
+            out.put("errors", errors);
+            return out;
+        } catch (ApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ApiException("导入 Key 失败: " + redisErr(e));
+        }
+    }
+
+    // ---------- Pub/Sub ----------
+    private static final class PubSubState {
+        Jedis jedis;
+        JedisPubSub sub;
+        volatile boolean running;
+        volatile String error = "";
+        final List<Map<String, Object>> messages = java.util.Collections.synchronizedList(new ArrayList<>());
+        String mode = "";
+    }
+
+    private final java.util.concurrent.ConcurrentHashMap<String, PubSubState> pubsubMap = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private Jedis directJedis(ConnectionConfig c) throws Exception {
+        Object[] endpoint = sshService.endpoint(c);
+        HostAndPort hp = new HostAndPort(String.valueOf(endpoint[0]), (Integer) endpoint[1]);
+        Jedis j = new Jedis(hp, baseConfig(c).database(0).build());
+        j.connect();
+        return j;
+    }
+
+    private static Map<String, Object> pubSubStatus(PubSubState st, String connId) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("connId", connId);
+        out.put("running", st != null && st.running);
+        out.put("error", st == null ? "" : st.error);
+        out.put("mode", st == null ? "" : st.mode);
+        out.put("messages", st == null ? new ArrayList<>() : new ArrayList<>(st.messages));
+        out.put("count", st == null ? 0 : st.messages.size());
+        return out;
+    }
+
+    public Map<String, Object> pubsubStart(String connId, List<String> channels, List<String> patterns) {
+        ConnectionConfig c = redisConn(connId);
+        pubsubStop(connId);
+        List<String> chs = new ArrayList<>();
+        if (channels != null) for (String s : channels) if (s != null && !s.trim().isEmpty()) chs.add(s.trim());
+        List<String> pats = new ArrayList<>();
+        if (patterns != null) for (String s : patterns) if (s != null && !s.trim().isEmpty()) pats.add(s.trim());
+        if (chs.isEmpty() && pats.isEmpty()) throw new ApiException("请填写订阅频道或频道模式");
+        try {
+            Jedis j = directJedis(c);
+            PubSubState st = new PubSubState();
+            st.jedis = j;
+            st.running = true;
+            st.mode = !pats.isEmpty() ? "pattern" : "channel";
+            st.sub = new JedisPubSub() {
+                private void add(String type, String channel, String message, String pattern) {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("at", System.currentTimeMillis());
+                    m.put("type", type);
+                    m.put("channel", channel);
+                    m.put("pattern", pattern == null ? "" : pattern);
+                    m.put("message", message == null ? "" : message);
+                    synchronized (st.messages) {
+                        st.messages.add(m);
+                        while (st.messages.size() > 500) st.messages.remove(0);
+                    }
+                }
+                @Override public void onMessage(String channel, String message) { add("message", channel, message, ""); }
+                @Override public void onPMessage(String pattern, String channel, String message) { add("pmessage", channel, message, pattern); }
+                @Override public void onSubscribe(String channel, int subscribedChannels) { add("subscribe", channel, "subscribed=" + subscribedChannels, ""); }
+                @Override public void onUnsubscribe(String channel, int subscribedChannels) { add("unsubscribe", channel, "subscribed=" + subscribedChannels, ""); }
+                @Override public void onPSubscribe(String pattern, int subscribedChannels) { add("psubscribe", pattern, "subscribed=" + subscribedChannels, ""); }
+                @Override public void onPUnsubscribe(String pattern, int subscribedChannels) { add("punsubscribe", pattern, "subscribed=" + subscribedChannels, ""); }
+            };
+            pubsubMap.put(connId, st);
+            Thread th = new Thread(() -> {
+                try {
+                    if (!pats.isEmpty()) j.psubscribe(st.sub, pats.toArray(new String[0]));
+                    else j.subscribe(st.sub, chs.toArray(new String[0]));
+                } catch (Exception e) {
+                    st.error = redisErr(e);
+                } finally {
+                    st.running = false;
+                    try { j.close(); } catch (Exception ignore) { /* ignore */ }
+                }
+            }, "opstool-redis-pubsub-" + connId);
+            th.setDaemon(true);
+            th.start();
+            return pubSubStatus(st, connId);
+        } catch (ApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ApiException("启动订阅失败: " + redisErr(e));
+        }
+    }
+
+    public Map<String, Object> pubsubStatus(String connId) {
+        return pubSubStatus(pubsubMap.get(connId), connId);
+    }
+
+    public Map<String, Object> pubsubStop(String connId) {
+        PubSubState st = pubsubMap.remove(connId);
+        if (st != null) {
+            st.running = false;
+            try { st.sub.unsubscribe(); } catch (Exception ignore) { /* ignore */ }
+            try { st.sub.punsubscribe(); } catch (Exception ignore) { /* ignore */ }
+            try { st.jedis.close(); } catch (Exception ignore) { /* ignore */ }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("running", false);
+        return out;
+    }
+
+    public Map<String, Object> pubsubPublish(String connId, Integer db, String channel, String message) {
+        ConnectionConfig c = redisConn(connId);
+        if (channel == null || channel.isBlank()) throw new ApiException("请填写频道名称");
+        try (UnifiedJedis j = open(c, db)) {
+            long receivers = j.publish(channel.trim(), message == null ? "" : message);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", true);
+            out.put("receivers", receivers);
+            return out;
+        } catch (Exception e) {
+            throw new ApiException("发布消息失败: " + redisErr(e));
+        }
+    }
+
+    // ---------- MONITOR ----------
+    private static final class MonitorState {
+        Jedis jedis;
+        volatile boolean running;
+        volatile String error = "";
+        volatile long seq = 0;
+        final List<Map<String, Object>> lines = java.util.Collections.synchronizedList(new ArrayList<>());
+    }
+
+    private final java.util.concurrent.ConcurrentHashMap<String, MonitorState> monitorMap = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public Map<String, Object> monitorStart(String connId) {
+        ConnectionConfig c = redisConn(connId);
+        monitorStop(connId);
+        try {
+            Jedis j = directJedis(c);
+            MonitorState st = new MonitorState();
+            st.jedis = j;
+            st.running = true;
+            monitorMap.put(connId, st);
+            Thread th = new Thread(() -> {
+                try {
+                    j.monitor(new JedisMonitor() {
+                        @Override public void onCommand(String command) {
+                            Map<String, Object> row = new LinkedHashMap<>();
+                            row.put("seq", ++st.seq);
+                            row.put("at", System.currentTimeMillis());
+                            row.put("command", command);
+                            synchronized (st.lines) {
+                                st.lines.add(row);
+                                while (st.lines.size() > 1000) st.lines.remove(0);
+                            }
+                        }
+                    });
+                } catch (Exception e) {
+                    st.error = redisErr(e);
+                } finally {
+                    st.running = false;
+                    try { j.close(); } catch (Exception ignore) { /* ignore */ }
+                }
+            }, "opstool-redis-monitor-" + connId);
+            th.setDaemon(true);
+            th.start();
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", true);
+            out.put("running", true);
+            out.put("error", "");
+            return out;
+        } catch (ApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ApiException("启动 MONITOR 失败: " + redisErr(e));
+        }
+    }
+
+    public Map<String, Object> monitorPoll(String connId, long since) {
+        MonitorState st = monitorMap.get(connId);
+        List<Map<String, Object>> outLines = new ArrayList<>();
+        long maxSeq = since;
+        if (st != null) {
+            synchronized (st.lines) {
+                for (Map<String, Object> row : st.lines) {
+                    long seq = row.get("seq") instanceof Number n ? n.longValue() : 0;
+                    if (seq > since) outLines.add(new LinkedHashMap<>(row));
+                    if (seq > maxSeq) maxSeq = seq;
+                }
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("running", st != null && st.running);
+        out.put("error", st == null ? "" : st.error);
+        out.put("lines", outLines);
+        out.put("seq", maxSeq);
+        return out;
+    }
+
+    public Map<String, Object> monitorStop(String connId) {
+        MonitorState st = monitorMap.remove(connId);
+        if (st != null) {
+            st.running = false;
+            try { st.jedis.close(); } catch (Exception ignore) { /* ignore */ }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("running", false);
+        return out;
+    }
+
+    private static Map<String, Object> stringKeyMap(Map<?, ?> m) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> e : m.entrySet()) out.put(String.valueOf(e.getKey()), e.getValue());
+        return out;
+    }
+
+    private static String str(Object o) { return o == null ? "" : String.valueOf(o); }
+
 }

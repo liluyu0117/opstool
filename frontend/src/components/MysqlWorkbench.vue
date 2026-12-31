@@ -5,6 +5,9 @@ import { store, openModal, openCtx } from '../store.js'
 import { toast, copyText, fmtTime, askText, askConfirm } from '../ui.js'
 import Icon from './Icon.vue'
 import TableDesign from './TableDesign.vue'
+import MysqlAdminPanel from './MysqlAdminPanel.vue'
+import QueryChartModal from './QueryChartModal.vue'
+import MysqlSmartModal from './MysqlSmartModal.vue'
 import DropSelect from './DropSelect.vue'
 import DateTimePicker from './DateTimePicker.vue'
 import OptionPicker from './OptionPicker.vue'
@@ -92,6 +95,22 @@ async function withExec(text, fn) {
   }
 }
 const dbModal = ref(null)
+const adminPanel = ref(null)
+const chartModal = ref(null)
+const smartModal = ref(null)
+function insertSmartSql(sql) {
+  const q = activeQuery.value
+  if (!q) return
+  const text = String(sql || '').trim()
+  if (!text) return
+  q.sql = q.sql && q.sql.trim() ? q.sql.replace(/\s+$/, '') + String.fromCharCode(10, 10) + text : text
+  toast('已插入到查询编辑器', 'success', 1600)
+  nextTick(() => { if (sqlInputRef.value) sqlInputRef.value.focus() })
+}
+function openAdmin(tab = 'export', table = '', db = '') {
+  adminPanel.value = { tab, table: table || '', db: db || selectedDb.value || props.conn.database || dbs.value[0] || '' }
+}
+const adminDb = computed(() => (adminPanel.value && adminPanel.value.db) || selectedDb.value || props.conn.database || dbs.value[0] || '')
 const dbModalCollations = computed(() => {
   const m = dbModal.value
   if (!m) return []
@@ -176,6 +195,7 @@ function resetQueryEditorH() {
 
 const activeTab = computed(() => tabs.value.find((t) => t.key === activeKey.value) || null)
 const activeQuery = computed(() => (activeTab.value && activeTab.value.kind === 'query' ? activeTab.value : null))
+const tableNameForChart = computed(() => (activeQuery.value && activeQuery.value.title) || 'query_result')
 const activeTable = computed(() => (activeTab.value && activeTab.value.kind === 'table' ? activeTab.value : null))
 const activeDesign = computed(() => (activeTab.value && activeTab.value.kind === 'design' ? activeTab.value : null))
 const designTabs = computed(() => tabs.value.filter((t) => t.kind === 'design'))
@@ -870,6 +890,9 @@ function tableCtx(ev, db, t) {
   openCtx(ev, [
     { label: '打开表', icon: '▦', cls: 'load', action: () => openTable(db, t.name) },
     { label: '设计表', icon: '✎', action: () => openDesigner(db, t.name) },
+    { label: '导出数据…', icon: '⤓', action: () => openAdmin('export', t.name, db) },
+    { label: '导入数据…', icon: '⤒', action: () => openAdmin('import', t.name, db) },
+    { label: '生成测试数据…', icon: '✦', action: () => openAdmin('generate', t.name, db) },
     { sep: true },
     { label: '重命名表', icon: '✎', action: () => renameTableOp(db, t.name) },
     { label: '清空表', icon: '⌫', action: () => emptyOp(db, t.name) },
@@ -898,7 +921,12 @@ function dbCtx(ev, db) {
     { label: '打开数据库', icon: '▤', cls: 'load', action: () => openDbObjects(db, 'tables') },
     { label: '新建查询', icon: '⌕', action: () => newQuery(db) },
     { label: '新建表', icon: '＋', action: () => openDesigner(db, '') },
+    { label: '数据库工具…', icon: '⚙', action: () => openAdmin('export', '', db) },
+    { label: '数据字典…', icon: '▤', action: () => openAdmin('dict', '', db) },
+    { label: '对比同步…', icon: '⇄', action: () => openAdmin('sync', '', db) },
+    { label: 'ER 关系图…', icon: '◈', action: () => openAdmin('er', '', db) },
     { label: '执行 SQL 文件…', icon: '▶', action: () => pickScript(db) },
+    { label: 'SQL 恢复向导…', icon: '↺', action: () => openAdmin('restore', '', db) },
     { label: '转储 SQL 文件', icon: '⤓', submenu: [
       { label: '仅结构', action: () => exportDbSql(db, 'structure') },
       { label: '结构和数据', action: () => exportDbSql(db, 'all') }
@@ -926,7 +954,7 @@ function newQuery(db, sql = '', title = null) {
   const key = 'q-' + n
   const tab = {
     key, kind: 'query', title: title || '无标题 ' + n, connId, db: db || props.conn.database || dbs.value[0] || '',
-    sql, saved: false, savedId: null, libId: null, result: null, message: '', error: '', resultTab: 'result', selCell: { r: 0, c: 0 }, loading: false, explaining: false, execStart: null
+    sql, saved: false, savedId: null, libId: null, result: null, message: '', error: '', resultTab: 'result', selCell: { r: 0, c: 0 }, loading: false, explaining: false, execStart: null, maskResult: false
   }
   tabs.value.push(tab)
   activeKey.value = key
@@ -1092,7 +1120,7 @@ function openSavedQuery(q) {
   if (!tabs.value.some((t) => t.key === key)) {
     tabs.value.push({
       key, kind: 'query', title: q.name, connId, db: q.db, sql: q.sql, saved: true, savedId: q.id,
-      result: null, message: '', error: '', resultTab: 'result', selCell: { r: 0, c: 0 }, loading: false, explaining: false, execStart: null
+      result: null, message: '', error: '', resultTab: 'result', selCell: { r: 0, c: 0 }, loading: false, explaining: false, execStart: null, maskResult: false
     })
   }
   activeKey.value = key
@@ -2455,12 +2483,41 @@ const cellEditor = ref(null)
 function openCellEditor(tab, ri, ci) {
   if (!tab || !tab.data) return
   const v = effectiveRowValue(tab, ri, ci)
+  const colMeta = tab.data.columns[ci] || {}
   cellEditor.value = {
-    tab, ri, ci, col: tab.data.columns[ci].label,
+    tab, ri, ci, col: colMeta.label, type: colMeta.type || '',
     isNull: v === null || v === undefined,
     value: v === null || v === undefined ? '' : String(v),
-    editable: !!tab.editable && !tab.deleted[ri]
+    editable: !!tab.editable && !tab.deleted[ri],
+    fk: null, fkLoading: false, preview: '', previewMode: ''
   }
+  const ed = cellEditor.value
+  api.get(`/api/mysql/fk-values?connId=${encodeURIComponent(connId)}&database=${encodeURIComponent(tab.db)}&table=${encodeURIComponent(tab.table)}&column=${encodeURIComponent(colMeta.label)}`).then((res) => {
+    if (cellEditor.value !== ed) return
+    if (res && res.found) ed.fk = res
+  }).catch(() => { /* ignore */ })
+}
+function cellEditorPreview(mode) {
+  const ed = cellEditor.value
+  if (!ed) return
+  const raw = String(ed.value == null ? '' : ed.value)
+  ed.previewMode = mode
+  try {
+    if (mode === 'json') ed.preview = JSON.stringify(JSON.parse(raw), null, 2)
+    else if (mode === 'hex') {
+      const bytes = new TextEncoder().encode(raw)
+      ed.preview = Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join(' ')
+    } else if (mode === 'base64') {
+      const bytes = new TextEncoder().encode(raw)
+      let bin = ''
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000))
+      ed.preview = btoa(bin)
+    }
+  } catch (e) { ed.preview = '转换失败：' + e.message }
+}
+function cellEditorIsImage() {
+  const ed = cellEditor.value
+  return !!(ed && /^(data:image\/|https?:\/\/)/i.test(String(ed.value || '').trim()))
 }
 
 function applyCellEditor() {
@@ -2768,6 +2825,19 @@ function exportTableCsv(tab) {
   if (!tab || !tab.data || !tab.data.rows.length) return
   downloadCsv(tab.table + '.csv', tab.data.columns.map((c) => c.label), tab.data.rows)
   toast('已导出 CSV', 'success')
+}
+
+function maskDisplay(v) {
+  const q = activeQuery.value
+  if (!q || !q.maskResult) return v
+  const s = String(v == null ? '' : v)
+  if (/^1[3-9]\d{9}$/.test(s)) return s.slice(0, 3) + '****' + s.slice(-4)
+  if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s)) {
+    const i = s.indexOf('@')
+    return s.slice(0, Math.min(2, i)) + '***' + s.slice(i)
+  }
+  if (/^\d{17}[\dXx]$/.test(s)) return s.slice(0, 4) + '**********' + s.slice(-4)
+  return v
 }
 
 // ---------- query execution ----------
@@ -3459,6 +3529,7 @@ onBeforeUnmount(() => {
     <div class="wb-top-right">
       <button class="toggle icon-only" :class="{ on: readOnly }" :title="readOnly ? '只读模式已开启（点击关闭）' : '只读模式已关闭（点击开启）'" @click="readOnly = !readOnly; toast(readOnly ? '只读模式已开启' : '只读模式已关闭')"><Icon :name="readOnly ? 'lock' : 'unlock'" /></button>
       <button class="btn btn-sm icon-only" title="刷新数据库对象" @click="refreshSchema"><Icon name="refresh" /></button>
+      <button class="btn btn-sm" title="数据导出 / 导入 / 数据字典 / 服务器会话 / 对象 / SQL 恢复 / 对比同步 / 用户 / 测试数据 / ER 图" @click="openAdmin('export')">工具</button>
       <button class="btn btn-sm icon-only" title="分享连接" @click="openModal({ type: 'share', connId: conn.id })"><Icon name="share" /></button>
       <button class="btn btn-sm icon-only" title="断开连接" @click="emit('disconnect')"><Icon name="power" /></button>
     </div>
@@ -3633,6 +3704,7 @@ onBeforeUnmount(() => {
             <button class="qt-btn icon-only" title="保存查询" @click="saveQuery"><Icon name="save" /></button>
             <button class="qt-btn icon-only" title="另存为" @click="saveQueryAs"><Icon name="saveAs" /></button>
             <button class="qt-btn icon-only" title="保存到 SQL 库" @click="saveSqlToLibrary"><Icon name="star" /></button>
+            <button class="qt-btn icon-only" title="SQL 片段 / 查询构建 / AI 助手" @click="smartModal = { tab: 'snippets' }"><Icon name="star" :size="14" /></button>
             <button class="qt-btn icon-only" title="查询记录" @click="historyOpen = true"><Icon name="history" /></button>
             <button class="qt-btn icon-only" title="从 SQL 库打开" @click="openSqlLibPicker"><Icon name="sql" /></button>
             <span class="flex1"></span>
@@ -3749,7 +3821,7 @@ onBeforeUnmount(() => {
                             @click="selectCell(ri, ci)"
                           >
                             <span v-if="v === null || v === undefined" class="null-cell">NULL</span>
-                            <template v-else>{{ v }}</template>
+                            <template v-else>{{ maskDisplay(v) }}</template>
                           </td>
                         </tr>
                       </tbody>
@@ -3760,6 +3832,8 @@ onBeforeUnmount(() => {
                     <span>{{ activeQuery.result.rows.length }} 条记录（共 {{ activeQuery.result.rows.length }} 条{{ activeQuery.result.truncated ? '，已截断' : '' }}）</span>
                     <span class="foot-actions">
                       <button class="btn btn-ghost btn-sm" title="把当前 SQL 保存到 SQL 库" @click="saveSqlToLibrary"><Icon name="star" :size="13" /> 保存到 SQL 库</button>
+                      <button class="btn btn-ghost btn-sm" title="把查询结果渲染成图表" @click="chartModal = activeQuery.result"><Icon name="chart" :size="13" /> 图表</button>
+                      <button class="btn btn-ghost btn-sm" :class="{ 'btn-active': activeQuery.maskResult }" title="脱敏显示手机号 / 邮箱 / 身份证等敏感字段" @click="activeQuery.maskResult = !activeQuery.maskResult">脱敏</button>
                       <button class="btn btn-ghost btn-sm" title="导出查询结果（CSV / Excel / JSON / SQL）" @click="openQueryExportMenu($event)"><Icon name="download" :size="13" /> 导出</button>
                     </span>
                   </div>
@@ -4307,6 +4381,26 @@ onBeforeUnmount(() => {
 
   <input ref="scriptInput" type="file" accept=".sql,.txt" style="display: none" @change="onScriptFile" />
 
+  <MysqlAdminPanel
+    v-if="adminPanel"
+    :conn-id="connId"
+    :database="adminDb"
+    :table="adminPanel.table"
+    :initial-tab="adminPanel.tab"
+    @close="adminPanel = null"
+    @refresh="refreshSchema"
+  />
+  <QueryChartModal v-if="chartModal" :result="chartModal" :table-name="tableNameForChart" @close="chartModal = null" />
+  <MysqlSmartModal
+    v-if="smartModal"
+    :conn-id="connId"
+    :database="(activeQuery && activeQuery.db) || selectedDb || ''"
+    :current-sql="(activeQuery && activeQuery.sql) || ''"
+    :initial-tab="smartModal.tab"
+    @close="smartModal = null"
+    @insert="insertSmartSql"
+  />
+
   <!-- 新建数据库 -->
   <div v-if="dbModal" class="modal-mask" @click.self="dbModal = null">
     <div class="modal" style="width: 540px">
@@ -4353,6 +4447,16 @@ onBeforeUnmount(() => {
         <label class="hint" style="display: inline-flex; align-items: center; gap: 6px; color: var(--text)">
           <input type="checkbox" v-model="cellEditor.isNull" :disabled="!cellEditor.editable" /> 设为 NULL
         </label>
+        <div class="ce-tools">
+          <span class="hint">{{ cellEditor.type || '文本' }}</span>
+          <button type="button" class="btn btn-sm" @click="cellEditorPreview('json')">格式化 JSON</button>
+          <button type="button" class="btn btn-sm" @click="cellEditorPreview('hex')">HEX</button>
+          <button type="button" class="btn btn-sm" @click="cellEditorPreview('base64')">Base64</button>
+          <button v-if="cellEditorPreview" type="button" class="btn btn-ghost btn-sm" @click="cellEditor.preview = ''; cellEditor.previewMode = ''">关闭预览</button>
+          <span class="flex1"></span>
+          <button type="button" class="btn btn-ghost btn-sm" @click="copyText(String(cellEditor.value || ''), '单元格内容')">复制</button>
+        </div>
+        <img v-if="cellEditorIsImage()" :src="cellEditor.value" class="ce-image-preview" alt="图片预览" />
         <textarea
           class="input td-textarea"
           style="height: 220px; padding: 8px 10px; font-family: var(--mono); font-size: 12.5px; resize: vertical; line-height: 1.6"
@@ -4360,6 +4464,17 @@ onBeforeUnmount(() => {
           :disabled="cellEditor.isNull || !cellEditor.editable"
           @input="cellEditor.value = $event.target.value"
         ></textarea>
+        <div v-if="cellEditor.preview" class="ce-preview-box">
+          <div class="hint">{{ cellEditor.previewMode === 'json' ? 'JSON 格式化预览' : cellEditor.previewMode === 'hex' ? 'HEX 十六进制' : 'Base64 编码' }}</div>
+          <pre class="ce-preview-pre mono">{{ cellEditor.preview }}</pre>
+          <button type="button" class="btn btn-sm" @click="copyText(cellEditor.preview, '预览内容')">复制预览结果</button>
+        </div>
+        <div v-if="cellEditor.fk && cellEditor.fk.values && cellEditor.fk.values.length" class="ce-fk-box">
+          <div class="hint">外键参考：{{ cellEditor.fk.refTable }}.{{ cellEditor.fk.refColumn }}（点击填入）</div>
+          <div class="ce-fk-values">
+            <button v-for="v in cellEditor.fk.values.slice(0, 80)" :key="v" type="button" class="ce-fk-chip mono" :class="{ on: String(cellEditor.value) === String(v) }" @click="cellEditor.value = String(v); cellEditor.isNull = false">{{ v }}</button>
+          </div>
+        </div>
         <div v-if="!cellEditor.editable" class="hint" style="color: var(--warn)">该行已标记删除，或当前对象不支持行内编辑</div>
       </div>
       <div class="modal-foot">

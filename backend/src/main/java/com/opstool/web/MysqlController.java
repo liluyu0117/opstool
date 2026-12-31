@@ -186,4 +186,118 @@ public class MysqlController {
         }
         return mysqlService.execute(body.get("connId"), body.get("database"), body.get("sql"), source.trim());
     }
+
+    // ---------- 数据导出 / 导入 / 数据字典 ----------
+    @GetMapping("/export-rows")
+    public Map<String, Object> exportRows(@RequestParam String connId, @RequestParam String database, @RequestParam String table,
+                                          @RequestParam(required = false) String columns,
+                                          @RequestParam(required = false) String filter,
+                                          @RequestParam(defaultValue = "10000") int limit) {
+        return mysqlService.exportRows(connId, database, table, columns, filter, limit);
+    }
+
+    @PostMapping("/import-rows")
+    public Map<String, Object> importRows(@RequestBody Map<String, Object> body) {
+        return mysqlService.importRows(String.valueOf(body.get("connId")), body);
+    }
+
+    @GetMapping("/data-dictionary")
+    public Map<String, Object> dataDictionary(@RequestParam String connId, @RequestParam String database,
+                                              @RequestParam(required = false) String table) {
+        return mysqlService.dataDictionary(connId, database, table);
+    }
+
+    // ---------- 服务器会话 / 状态 ----------
+    @GetMapping("/processlist")
+    public List<Map<String, Object>> processList(@RequestParam String connId) {
+        return mysqlService.processList(connId);
+    }
+
+    @GetMapping("/server-info")
+    public Map<String, Object> serverInfo(@RequestParam String connId) {
+        return mysqlService.serverInfo(connId);
+    }
+
+    @PostMapping("/kill")
+    public Map<String, Object> kill(@RequestBody Map<String, Object> body) {
+        long id;
+        try { id = Long.parseLong(String.valueOf(body.get("id")).trim()); } catch (Exception e) { throw new com.opstool.util.ApiException("会话 ID 无效"); }
+        return mysqlService.killProcess(String.valueOf(body.get("connId")), id);
+    }
+
+    // ---------- 视图 / 存储过程 / 函数 / 触发器 / 事件 ----------
+    @GetMapping("/object-list")
+    public List<Map<String, Object>> objectList(@RequestParam String connId, @RequestParam String database, @RequestParam String kind) {
+        return mysqlService.objectList(connId, database, kind);
+    }
+
+    @GetMapping("/object-ddl")
+    public Map<String, Object> objectDdl(@RequestParam String connId, @RequestParam String database, @RequestParam String kind, @RequestParam String name) {
+        return mysqlService.objectDdl(connId, database, kind, name);
+    }
+
+    // ---------- SQL 文件恢复 ----------
+    @PostMapping("/restore-sql")
+    public Map<String, Object> restoreSql(@RequestBody Map<String, Object> body) {
+        boolean stop = Boolean.TRUE.equals(body.get("stopOnError"));
+        return mysqlService.restoreScript(String.valueOf(body.get("connId")),
+                body.get("database") == null ? "" : String.valueOf(body.get("database")),
+                body.get("sql") == null ? "" : String.valueOf(body.get("sql")), stop);
+    }
+
+    // ---------- 结构 / 数据对比同步 ----------
+    @PostMapping("/schema-compare")
+    public Map<String, Object> schemaCompare(@RequestBody Map<String, Object> body) {
+        return mysqlService.schemaCompare(str(body.get("sourceConnId")), str(body.get("sourceDatabase")),
+                str(body.get("targetConnId")), str(body.get("targetDatabase")));
+    }
+
+    @PostMapping("/data-compare")
+    public Map<String, Object> dataCompare(@RequestBody Map<String, Object> body) {
+        return mysqlService.dataCompare(str(body.get("sourceConnId")), str(body.get("sourceDatabase")), str(body.get("sourceTable")),
+                str(body.get("targetConnId")), str(body.get("targetDatabase")), str(body.get("targetTable")));
+    }
+
+    @PostMapping("/apply-statements")
+    @SuppressWarnings("unchecked")
+    public List<Map<String, Object>> applyStatements(@RequestBody Map<String, Object> body) {
+        java.util.List<String> stmts = new java.util.ArrayList<>();
+        if (body.get("statements") instanceof List<?> l) for (Object o : l) if (o != null) stmts.add(String.valueOf(o));
+        return mysqlService.applyStatements(str(body.get("connId")), str(body.get("database")), stmts, !Boolean.FALSE.equals(body.get("stopOnError")));
+    }
+
+    // ---------- 用户 / 权限 ----------
+    @GetMapping("/users")
+    public List<Map<String, Object>> users(@RequestParam String connId) {
+        return mysqlService.listUsers(connId);
+    }
+
+    @PostMapping("/users")
+    public Map<String, Object> createUser(@RequestBody Map<String, Object> body) {
+        return mysqlService.createUser(str(body.get("connId")), body);
+    }
+
+    @PostMapping("/user-privilege")
+    public Map<String, Object> userPrivilege(@RequestBody Map<String, Object> body) {
+        return mysqlService.userPrivilege(str(body.get("connId")), body);
+    }
+
+    // ---------- 数据生成 / ER / 外键参考 ----------
+    @PostMapping("/generate-data")
+    public Map<String, Object> generateData(@RequestBody Map<String, Object> body) {
+        return mysqlService.generateData(str(body.get("connId")), body);
+    }
+
+    @GetMapping("/er-diagram")
+    public Map<String, Object> erDiagram(@RequestParam String connId, @RequestParam String database) {
+        return mysqlService.erDiagram(connId, database);
+    }
+
+    @GetMapping("/fk-values")
+    public Map<String, Object> fkValues(@RequestParam String connId, @RequestParam String database, @RequestParam String table, @RequestParam String column) {
+        return mysqlService.foreignKeyValues(connId, database, table, column);
+    }
+
+    private static String str(Object o) { return o == null ? "" : String.valueOf(o); }
+
 }

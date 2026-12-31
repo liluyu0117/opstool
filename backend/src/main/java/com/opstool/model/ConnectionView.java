@@ -15,6 +15,15 @@ public class ConnectionView {
     public String sshTunnelId;
     public String sshTunnelName;
     public String groupId;
+    public String authType;
+    public String privateKey;
+    public boolean hasKeyPass;
+    public String sslMode;
+    public String sslCa;
+    public String sslCert;
+    public String sslKey;
+    public String proxyUrl;
+    public String sentinelMaster;
     public long createdAt;
 
     public static ConnectionView from(ConnectionConfig c, String tunnelName) {
@@ -30,6 +39,15 @@ public class ConnectionView {
         v.sshTunnelId = c.sshTunnelId;
         v.sshTunnelName = tunnelName;
         v.groupId = c.groupId == null ? "" : c.groupId;
+        v.authType = c.authType == null || c.authType.isEmpty() ? "password" : c.authType;
+        v.privateKey = c.privateKey == null ? "" : c.privateKey;
+        v.hasKeyPass = c.keyPassEnc != null && !c.keyPassEnc.isEmpty();
+        v.sslMode = c.sslMode == null ? "" : c.sslMode;
+        v.sslCa = c.sslCa == null ? "" : c.sslCa;
+        v.sslCert = c.sslCert == null ? "" : c.sslCert;
+        v.sslKey = c.sslKey == null ? "" : c.sslKey;
+        v.proxyUrl = c.proxyUrl == null ? "" : c.proxyUrl;
+        v.sentinelMaster = c.sentinelMaster == null ? "" : c.sentinelMaster;
         v.createdAt = c.createdAt;
         return v;
     }

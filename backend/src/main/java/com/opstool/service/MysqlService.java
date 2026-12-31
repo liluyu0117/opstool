@@ -1,5 +1,6 @@
 package com.opstool.service;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opstool.model.ConnectionConfig;
@@ -2978,6 +2979,1164 @@ public class MysqlService {
             q.add(quoteId(n));
         }
         return String.join(", ", q);
+    }
+
+
+    // ==================== 数据导出 / 导入 / 数据字典 ====================
+
+    public Map<String, Object> exportRows(String connId, String database, String table, String columnsJson,
+                                          String filter, int limit) {
+        ConnectionConfig c = mysqlConn(connId);
+        int safeLimit = Math.max(1, Math.min(limit <= 0 ? 10000 : limit, 100000));
+        long t0 = System.currentTimeMillis();
+        try (Connection conn = open(c, database)) {
+            TableInfo info = tableInfo(conn, c, database, table);
+            if (info.cols.isEmpty()) {
+                throw new ApiException("表不存在: " + table);
+            }
+            List<String> picked = new ArrayList<>();
+            if (columnsJson != null && !columnsJson.isBlank()) {
+                try {
+                    List<String> wanted = new ObjectMapper().readValue(columnsJson, new TypeReference<List<String>>() {});
+                    for (String w : wanted) {
+                        if (info.cols.contains(w)) {
+                            picked.add(w);
+                        }
+                    }
+                } catch (Exception ignore) {
+                    // fall through to all columns
+                }
+            }
+            if (picked.isEmpty()) {
+                picked.addAll(info.cols);
+            }
+            StringBuilder colSql = new StringBuilder();
+            for (String col : picked) {
+                if (colSql.length() > 0) colSql.append(", ");
+                colSql.append(quoteId(col));
+            }
+            String where = (filter == null || filter.isBlank()) ? "" : " WHERE " + filter.trim();
+            String sql = "SELECT " + colSql + " FROM " + quoteId(database) + "." + quoteId(table) + where + " LIMIT ?";
+            AuditResult ar = new AuditResult();
+            List<Map<String, Object>> cols = new ArrayList<>();
+            List<List<String>> rows = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setInt(1, safeLimit);
+                ps.setQueryTimeout(60);
+                try (ResultSet rs = ps.executeQuery()) {
+                    ResultSetMetaData md = rs.getMetaData();
+                    for (int i = 1; i <= md.getColumnCount(); i++) {
+                        Map<String, Object> m = new LinkedHashMap<>();
+                        m.put("label", md.getColumnLabel(i));
+                        m.put("type", md.getColumnTypeName(i));
+                        m.put("comment", info.comments.getOrDefault(md.getColumnLabel(i), ""));
+                        cols.add(m);
+                    }
+                    while (rs.next()) {
+                        List<String> row = new ArrayList<>();
+                        for (int i = 1; i <= md.getColumnCount(); i++) {
+                            row.add(rs.getString(i));
+                        }
+                        rows.add(row);
+                    }
+                }
+            }
+            audit("表数据-导出", c, database, renderSql(sql, List.of(safeLimit)), t0, true, rows.size(), 0, "");
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("columns", cols);
+            out.put("rows", rows);
+            out.put("count", rows.size());
+            out.put("elapsedMs", System.currentTimeMillis() - t0);
+            return out;
+        } catch (ApiException e) {
+            audit("表数据-导出", c, database, "EXPORT " + table, t0, false, 0, 0, e.getMessage());
+            throw e;
+        } catch (Exception e) {
+            audit("表数据-导出", c, database, "EXPORT " + table, t0, false, 0, 0, auditErr(e));
+            throw dbFail("导出表数据失败", e);
+        }
+    }
+
+    private static final class AuditResult {}
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> importRows(String connId, Map<String, Object> body) {
+        ConnectionConfig c = mysqlConn(connId);
+        String database = str(body.get("database")).trim();
+        String table = str(body.get("table")).trim();
+        String mode = str(body.get("mode")).trim().toLowerCase();
+        if (!List.of("insert", "skip", "replace", "upsert").contains(mode)) {
+            mode = "insert";
+        }
+        List<String> columns = new ArrayList<>();
+        if (body.get("columns") instanceof List<?> cl) {
+            for (Object o : cl) {
+                String col = str(o).trim();
+                if (!col.isEmpty()) columns.add(col);
+            }
+        }
+        List<List<Object>> dataRows = new ArrayList<>();
+        if (body.get("rows") instanceof List<?> rl) {
+            for (Object ro : rl) {
+                if (ro instanceof List<?> rr) {
+                    List<Object> row = new ArrayList<>();
+                    for (Object v : rr) row.add(v);
+                    dataRows.add(row);
+                }
+            }
+        }
+        if (columns.isEmpty()) throw new ApiException("没有可导入的字段");
+        if (dataRows.isEmpty()) throw new ApiException("没有可导入的数据");
+        if (dataRows.size() > 10000) throw new ApiException("单次最多导入 10000 行，请分批导入");
+        long t0 = System.currentTimeMillis();
+        int success = 0;
+        List<String> errors = new ArrayList<>();
+        try (Connection conn = open(c, database)) {
+            TableInfo info = tableInfo(conn, c, database, table);
+            if (info.cols.isEmpty()) throw new ApiException("目标表不存在: " + table);
+            List<String> cols = new ArrayList<>();
+            for (String col : columns) {
+                if (info.cols.contains(col)) cols.add(col);
+            }
+            if (cols.isEmpty()) throw new ApiException("字段均不存在于目标表");
+            String sql;
+            if ("skip".equals(mode)) {
+                sql = "INSERT IGNORE INTO " + quoteId(database) + "." + quoteId(table) + " (" + quoteIdList(cols) + ") VALUES (" + placeholders(cols.size()) + ")";
+            } else if ("replace".equals(mode)) {
+                sql = "REPLACE INTO " + quoteId(database) + "." + quoteId(table) + " (" + quoteIdList(cols) + ") VALUES (" + placeholders(cols.size()) + ")";
+            } else {
+                sql = "INSERT INTO " + quoteId(database) + "." + quoteId(table) + " (" + quoteIdList(cols) + ") VALUES (" + placeholders(cols.size()) + ")";
+                if ("upsert".equals(mode)) {
+                    StringBuilder sb = new StringBuilder(sql);
+                    sb.append(" ON DUPLICATE KEY UPDATE ");
+                    for (int i = 0; i < cols.size(); i++) {
+                        if (i > 0) sb.append(", ");
+                        sb.append(quoteId(cols.get(i))).append(" = VALUES(").append(quoteId(cols.get(i))).append(")");
+                    }
+                    sql = sb.toString();
+                }
+            }
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                for (int r = 0; r < dataRows.size(); r++) {
+                    List<Object> row = dataRows.get(r);
+                    try {
+                        for (int i = 0; i < cols.size(); i++) {
+                            Object v = i < row.size() ? row.get(i) : null;
+                            if (v != null && v instanceof String sv && "NULL".equalsIgnoreCase(sv.trim())) {
+                                v = null;
+                            }
+                            ps.setObject(i + 1, v);
+                        }
+                        ps.executeUpdate();
+                        success++;
+                    } catch (Exception rowErr) {
+                        errors.add("第 " + (r + 1) + " 行: " + auditErr(rowErr));
+                        if (errors.size() >= 50) break;
+                    }
+                }
+            }
+            audit("表数据-导入", c, database, "IMPORT " + table + " (" + success + " rows, mode=" + mode + ")", t0, errors.isEmpty(), success, success, errors.isEmpty() ? "" : errors.get(0));
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", errors.isEmpty());
+            out.put("success", success);
+            out.put("failed", dataRows.size() - success);
+            out.put("errors", errors);
+            out.put("elapsedMs", System.currentTimeMillis() - t0);
+            return out;
+        } catch (ApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw dbFail("导入表数据失败", e);
+        }
+    }
+
+    private static String placeholders(int n) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < n; i++) {
+            if (i > 0) sb.append(", ");
+            sb.append('?');
+        }
+        return sb.toString();
+    }
+
+    public Map<String, Object> dataDictionary(String connId, String database, String table) {
+        ConnectionConfig c = mysqlConn(connId);
+        try (Connection conn = open(c, database)) {
+            List<Map<String, Object>> tables = new ArrayList<>();
+            String tSql = "SELECT table_name, table_comment, engine, table_collation, table_rows FROM information_schema.tables WHERE table_schema = ?";
+            if (table != null && !table.isBlank()) tSql += " AND table_name = ?";
+            tSql += " ORDER BY table_name";
+            try (PreparedStatement ps = conn.prepareStatement(tSql)) {
+                ps.setString(1, database);
+                if (table != null && !table.isBlank()) ps.setString(2, table);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        Map<String, Object> t = new LinkedHashMap<>();
+                        t.put("name", rs.getString(1));
+                        t.put("comment", rs.getString(2) == null ? "" : rs.getString(2));
+                        t.put("engine", rs.getString(3));
+                        t.put("collation", rs.getString(4));
+                        t.put("rows", rs.getLong(5));
+                        tables.add(t);
+                    }
+                }
+            }
+            List<Map<String, Object>> cols = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement("SELECT table_name, column_name, column_type, is_nullable, column_default, column_key, extra, column_comment FROM information_schema.columns WHERE table_schema = ? ORDER BY table_name, ordinal_position")) {
+                ps.setString(1, database);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        if (table != null && !table.isBlank() && !table.equals(rs.getString(1))) continue;
+                        Map<String, Object> m = new LinkedHashMap<>();
+                        m.put("table", rs.getString(1));
+                        m.put("name", rs.getString(2));
+                        m.put("type", rs.getString(3));
+                        m.put("nullable", rs.getString(4));
+                        m.put("default", rs.getString(5));
+                        m.put("key", rs.getString(6));
+                        m.put("extra", rs.getString(7));
+                        m.put("comment", rs.getString(8) == null ? "" : rs.getString(8));
+                        cols.add(m);
+                    }
+                }
+            }
+            List<Map<String, Object>> idxs = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement("SELECT table_name, index_name, non_unique, GROUP_CONCAT(column_name ORDER BY seq_in_index) cols FROM information_schema.statistics WHERE table_schema = ? GROUP BY table_name, index_name, non_unique ORDER BY table_name, index_name")) {
+                ps.setString(1, database);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        if (table != null && !table.isBlank() && !table.equals(rs.getString(1))) continue;
+                        Map<String, Object> m = new LinkedHashMap<>();
+                        m.put("table", rs.getString(1));
+                        m.put("name", rs.getString(2));
+                        m.put("unique", rs.getInt(3) == 0);
+                        m.put("columns", rs.getString(4));
+                        idxs.add(m);
+                    }
+                }
+            }
+            StringBuilder md = new StringBuilder();
+            md.append("# ").append(database).append(" 数据字典\n\n");
+            if (table != null && !table.isBlank()) md.append("> 表：").append(table).append("\n\n");
+            for (Map<String, Object> t : tables) {
+                String tn = str(t.get("name"));
+                md.append("## ").append(tn);
+                if (!str(t.get("comment")).isBlank()) md.append(" — ").append(t.get("comment"));
+                md.append("\n\n");
+                md.append("- 引擎：").append(str(t.get("engine"))).append(" · 排序规则：").append(str(t.get("collation"))).append(" · 估算行数：").append(t.get("rows")).append("\n\n");
+                md.append("| 字段 | 类型 | NULL | 默认值 | 键 | 额外 | 注释 |\n| --- | --- | --- | --- | --- | --- | --- |\n");
+                for (Map<String, Object> col : cols) {
+                    if (!tn.equals(str(col.get("table")))) continue;
+                    md.append("| `").append(col.get("name")).append("` | ").append(col.get("type")).append(" | ")
+                            .append("YES".equals(str(col.get("nullable"))) ? "✓" : "") .append(" | ")
+                            .append(col.get("default") == null ? "" : String.valueOf(col.get("default")).replace("|", "\\|")).append(" | ")
+                            .append(str(col.get("key"))).append(" | ").append(str(col.get("extra"))).append(" | ")
+                            .append(str(col.get("comment")).replace("|", "\\|")).append(" |\n");
+                }
+                md.append("\n");
+                List<Map<String, Object>> tIdx = new ArrayList<>();
+                for (Map<String, Object> ix : idxs) if (tn.equals(str(ix.get("table")))) tIdx.add(ix);
+                if (!tIdx.isEmpty()) {
+                    md.append("索引：");
+                    for (Map<String, Object> ix : tIdx) {
+                        md.append(" `").append(ix.get("name")).append("`(").append(ix.get("columns")).append(")").append(Boolean.TRUE.equals(ix.get("unique")) ? " UNIQUE" : "").append("；");
+                    }
+                    md.append("\n\n");
+                }
+            }
+            String markdown = md.toString();
+            StringBuilder html = new StringBuilder();
+            html.append("<!doctype html><html><head><meta charset=\"utf-8\"><title>").append(escHtml(database)).append(" 数据字典</title><style>body{font-family:-apple-system,Segoe UI,Arial,sans-serif;margin:30px;color:#1f2937}h1{font-size:24px}h2{margin-top:26px;border-bottom:1px solid #e5e7eb;padding-bottom:6px}table{border-collapse:collapse;width:100%;margin:10px 0 20px}th,td{border:1px solid #e5e7eb;padding:6px 9px;font-size:12.5px;text-align:left}th{background:#f8fafc}code{background:#f3f4f6;padding:1px 4px;border-radius:4px}.muted{color:#6b7280}</style></head><body>");
+            html.append("<h1>").append(escHtml(database)).append(" 数据字典</h1>");
+            for (Map<String, Object> t : tables) {
+                String tn = str(t.get("name"));
+                html.append("<h2>").append(escHtml(tn));
+                if (!str(t.get("comment")).isBlank()) html.append(" <span class=\"muted\">— ").append(escHtml(str(t.get("comment")))).append("</span>");
+                html.append("</h2><div class=\"muted\">引擎：").append(escHtml(str(t.get("engine")))).append(" · 排序规则：").append(escHtml(str(t.get("collation")))).append(" · 估算行数：").append(t.get("rows")).append("</div>");
+                html.append("<table><thead><tr><th>字段</th><th>类型</th><th>NULL</th><th>默认值</th><th>键</th><th>额外</th><th>注释</th></tr></thead><tbody>");
+                for (Map<String, Object> col : cols) {
+                    if (!tn.equals(str(col.get("table")))) continue;
+                    html.append("<tr><td><code>").append(escHtml(str(col.get("name")))).append("</code></td><td>").append(escHtml(str(col.get("type"))))
+                            .append("</td><td>").append("YES".equals(str(col.get("nullable"))) ? "✓" : "")
+                            .append("</td><td>").append(escHtml(col.get("default") == null ? "" : String.valueOf(col.get("default"))))
+                            .append("</td><td>").append(escHtml(str(col.get("key")))).append("</td><td>").append(escHtml(str(col.get("extra"))))
+                            .append("</td><td>").append(escHtml(str(col.get("comment")))).append("</td></tr>");
+                }
+                html.append("</tbody></table>");
+            }
+            html.append("</body></html>");
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("database", database);
+            out.put("tableCount", tables.size());
+            out.put("markdown", markdown);
+            out.put("html", html.toString());
+            out.put("filename", database + (table != null && !table.isBlank() ? "." + table : "") + "-数据字典");
+            return out;
+        } catch (ApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw dbFail("生成数据字典失败", e);
+        }
+    }
+
+    private static String escHtml(String s) {
+        return s == null ? "" : s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
+    }
+
+    // ==================== 服务器会话 / 状态 / 变量 ====================
+
+    public List<Map<String, Object>> processList(String connId) {
+        ConnectionConfig c = mysqlConn(connId);
+        try (Connection conn = open(c, ""); Statement st = conn.createStatement()) {
+            List<Map<String, Object>> out = new ArrayList<>();
+            try (ResultSet rs = st.executeQuery("SHOW FULL PROCESSLIST")) {
+                ResultSetMetaData md = rs.getMetaData();
+                while (rs.next()) {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    for (int i = 1; i <= md.getColumnCount(); i++) {
+                        row.put(md.getColumnLabel(i), rs.getObject(i));
+                    }
+                    out.add(row);
+                }
+            }
+            return out;
+        } catch (Exception e) {
+            throw dbFail("查看会话列表失败", e);
+        }
+    }
+
+    public Map<String, Object> serverInfo(String connId) {
+        ConnectionConfig c = mysqlConn(connId);
+        try (Connection conn = open(c, ""); Statement st = conn.createStatement()) {
+            List<Map<String, Object>> sessions = new ArrayList<>();
+            try (ResultSet rs = st.executeQuery("SHOW FULL PROCESSLIST")) {
+                ResultSetMetaData md = rs.getMetaData();
+                while (rs.next()) {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    for (int i = 1; i <= md.getColumnCount(); i++) row.put(md.getColumnLabel(i), rs.getObject(i));
+                    sessions.add(row);
+                }
+            }
+            List<Map<String, Object>> status = new ArrayList<>();
+            try (ResultSet rs = st.executeQuery("SHOW GLOBAL STATUS")) {
+                while (rs.next()) {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("name", rs.getString(1));
+                    m.put("value", rs.getString(2));
+                    status.add(m);
+                }
+            }
+            List<Map<String, Object>> vars = new ArrayList<>();
+            try (ResultSet rs = st.executeQuery("SHOW GLOBAL VARIABLES")) {
+                while (rs.next()) {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("name", rs.getString(1));
+                    m.put("value", rs.getString(2));
+                    vars.add(m);
+                }
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("processes", sessions);
+            out.put("status", status);
+            out.put("variables", vars);
+            return out;
+        } catch (Exception e) {
+            throw dbFail("读取服务器状态失败", e);
+        }
+    }
+
+    public Map<String, Object> killProcess(String connId, long processId) {
+        ConnectionConfig c = mysqlConn(connId);
+        try (Connection conn = open(c, ""); Statement st = conn.createStatement()) {
+            st.execute("KILL " + processId);
+            audit("服务器-结束会话", c, "", "KILL " + processId, System.currentTimeMillis(), true, 0, 0, "");
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", true);
+            return out;
+        } catch (Exception e) {
+            throw dbFail("结束会话失败", e);
+        }
+    }
+
+    // ==================== 对象（视图 / 存储过程 / 函数 / 触发器 / 事件） ====================
+
+    public List<Map<String, Object>> objectList(String connId, String database, String kind) {
+        ConnectionConfig c = mysqlConn(connId);
+        String k = kind == null ? "" : kind.toLowerCase();
+        try (Connection conn = open(c, database)) {
+            List<Map<String, Object>> out = new ArrayList<>();
+            String sql;
+            switch (k) {
+                case "views" -> sql = "SELECT table_name name, definer, security_type, is_updatable, view_definition definition FROM information_schema.views WHERE table_schema = ? ORDER BY table_name";
+                case "procedures" -> sql = "SELECT routine_name name, definer, created, last_altered, routine_comment comment FROM information_schema.routines WHERE routine_schema = ? AND routine_type = 'PROCEDURE' ORDER BY routine_name";
+                case "functions" -> sql = "SELECT routine_name name, definer, created, last_altered, routine_comment comment FROM information_schema.routines WHERE routine_schema = ? AND routine_type = 'FUNCTION' ORDER BY routine_name";
+                case "triggers" -> sql = "SELECT trigger_name name, event_object_table table_name, event_manipulation event, action_timing timing, action_statement definition FROM information_schema.triggers WHERE trigger_schema = ? ORDER BY trigger_name";
+                case "events" -> sql = "SELECT event_name name, definer, status, event_type, interval_value, interval_field, last_executed, event_definition definition FROM information_schema.events WHERE event_schema = ? ORDER BY event_name";
+                default -> throw new ApiException("不支持的对象类型: " + kind);
+            }
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setString(1, database);
+                try (ResultSet rs = ps.executeQuery()) {
+                    ResultSetMetaData md = rs.getMetaData();
+                    while (rs.next()) {
+                        Map<String, Object> row = new LinkedHashMap<>();
+                        for (int i = 1; i <= md.getColumnCount(); i++) {
+                            Object v = rs.getObject(i);
+                            if (v instanceof java.sql.Timestamp ts) v = ts.toString();
+                            row.put(md.getColumnLabel(i), v == null ? "" : v);
+                        }
+                        out.add(row);
+                    }
+                }
+            }
+            return out;
+        } catch (ApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw dbFail("读取对象列表失败", e);
+        }
+    }
+
+    public Map<String, Object> objectDdl(String connId, String database, String kind, String name) {
+        ConnectionConfig c = mysqlConn(connId);
+        String k = kind == null ? "" : kind.toLowerCase();
+        String cmd;
+        switch (k) {
+            case "views", "view" -> cmd = "SHOW CREATE VIEW ";
+            case "procedures", "procedure" -> cmd = "SHOW CREATE PROCEDURE ";
+            case "functions", "function" -> cmd = "SHOW CREATE FUNCTION ";
+            case "triggers", "trigger" -> cmd = "SHOW CREATE TRIGGER ";
+            case "events", "event" -> cmd = "SHOW CREATE EVENT ";
+            case "tables", "table" -> cmd = "SHOW CREATE TABLE ";
+            default -> throw new ApiException("不支持的对象类型: " + kind);
+        }
+        try (Connection conn = open(c, database); Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery(cmd + quoteId(database) + "." + quoteId(name))) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            if (rs.next()) {
+                out.put("name", name);
+                out.put("kind", k);
+                out.put("ddl", rs.getString(2));
+                out.put("createSql", rs.getString(2));
+            } else {
+                throw new ApiException("对象定义不存在: " + name);
+            }
+            return out;
+        } catch (ApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw dbFail("读取对象定义失败", e);
+        }
+    }
+
+    // ==================== SQL 文件恢复向导 ====================
+
+    public Map<String, Object> restoreScript(String connId, String database, String sql, boolean stopOnError) {
+        ConnectionConfig c = mysqlConn(connId);
+        List<String> stmts = splitSqlStatements(sql == null ? "" : sql);
+        List<Map<String, Object>> results = new ArrayList<>();
+        long totalStart = System.currentTimeMillis();
+        int okCount = 0;
+        int failCount = 0;
+        try (Connection conn = open(c, database, true)) {
+            for (int i = 0; i < stmts.size(); i++) {
+                String st = stmts.get(i);
+                if (st == null || st.isBlank()) continue;
+                long t0 = System.currentTimeMillis();
+                Map<String, Object> r = new LinkedHashMap<>();
+                r.put("index", i + 1);
+                r.put("sql", st.length() > 300 ? st.substring(0, 300) + "…" : st);
+                try (Statement stat = conn.createStatement()) {
+                    boolean has = stat.execute(st);
+                    r.put("ok", true);
+                    r.put("rows", has ? 0 : Math.max(0, stat.getUpdateCount()));
+                    okCount++;
+                } catch (Exception e) {
+                    failCount++;
+                    r.put("ok", false);
+                    r.put("error", auditErr(e));
+                    results.add(r);
+                    if (stopOnError) {
+                        break;
+                    }
+                    continue;
+                }
+                r.put("elapsedMs", System.currentTimeMillis() - t0);
+                results.add(r);
+            }
+        } catch (Exception e) {
+            throw dbFail("执行 SQL 失败", e);
+        }
+        audit("SQL文件恢复", c, database, "RESTORE " + stmts.size() + " statements", totalStart, failCount == 0, okCount, okCount, failCount > 0 ? failCount + " statements failed" : "");
+        if (failCount == 0) clearTableInfoCache(connId);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", failCount == 0);
+        out.put("total", stmts.size());
+        out.put("success", okCount);
+        out.put("failed", failCount);
+        out.put("results", results);
+        out.put("elapsedMs", System.currentTimeMillis() - totalStart);
+        return out;
+    }
+
+    // ==================== 结构 / 数据对比同步 ====================
+
+    public Map<String, Object> schemaCompare(String sourceConnId, String sourceDb, String targetConnId, String targetDb) {
+        ConnectionConfig sc = mysqlConn(sourceConnId);
+        ConnectionConfig tc = mysqlConn(targetConnId);
+        List<String> statements = new ArrayList<>();
+        List<Map<String, Object>> details = new ArrayList<>();
+        try (Connection sconn = open(sc, sourceDb); Connection tconn = open(tc, targetDb)) {
+            Map<String, String> srcTables = tableNames(sconn, sourceDb);
+            Map<String, String> tgtTables = tableNames(tconn, targetDb);
+            Map<String, Map<String, String>> allSrcCols = bulkColumnDefs(sconn, sourceDb);
+            Map<String, Map<String, String>> allTgtCols = bulkColumnDefs(tconn, targetDb);
+            Map<String, Map<String, String>> allSrcIdx = bulkIndexDefs(sconn, sourceDb);
+            Map<String, Map<String, String>> allTgtIdx = bulkIndexDefs(tconn, targetDb);
+            for (Map.Entry<String, String> e : srcTables.entrySet()) {
+                String t = e.getKey();
+                if (!tgtTables.containsKey(t)) {
+                    String create = showCreate(sconn, "TABLE", sourceDb, t);
+                    if (create != null && !create.isBlank()) {
+                        statements.add(create.endsWith(";") ? create : create + ";");
+                        Map<String, Object> d = new LinkedHashMap<>();
+                        d.put("table", t); d.put("action", "CREATE TABLE"); d.put("summary", "目标库缺少表，将创建");
+                        details.add(d);
+                    }
+                    continue;
+                }
+                Map<String, String> scol = allSrcCols.getOrDefault(t, new LinkedHashMap<>());
+                Map<String, String> tcol = allTgtCols.getOrDefault(t, new LinkedHashMap<>());
+                List<String> alters = new ArrayList<>();
+                for (Map.Entry<String, String> ce : scol.entrySet()) {
+                    if (!tcol.containsKey(ce.getKey())) {
+                        alters.add("ADD COLUMN `" + ce.getKey().replace("`", "``") + "` " + ce.getValue());
+                    } else if (!ce.getValue().equals(tcol.get(ce.getKey()))) {
+                        alters.add("MODIFY COLUMN `" + ce.getKey().replace("`", "``") + "` " + ce.getValue());
+                    }
+                }
+                for (String cn : tcol.keySet()) {
+                    if (!scol.containsKey(cn)) alters.add("DROP COLUMN `" + cn.replace("`", "``") + "`");
+                }
+                Map<String, String> six = allSrcIdx.getOrDefault(t, new LinkedHashMap<>());
+                Map<String, String> tix = allTgtIdx.getOrDefault(t, new LinkedHashMap<>());
+                for (Map.Entry<String, String> ie : six.entrySet()) {
+                    if (!tix.containsKey(ie.getKey())) {
+                        String v = ie.getValue();
+                        if (v.startsWith("PRIMARY")) {
+                            alters.add("ADD PRIMARY KEY (" + v.substring(v.indexOf('(')));
+                        } else {
+                            boolean unique = v.startsWith("UNIQUE ");
+                            String body = unique ? v.substring("UNIQUE ".length()) : v;
+                            alters.add("ADD " + (unique ? "UNIQUE " : "") + "INDEX `" + ie.getKey().replace("`", "``") + "` " + body.substring(body.indexOf('(')));
+                        }
+                    }
+                }
+                for (String ix : tix.keySet()) {
+                    if (!six.containsKey(ix)) {
+                        alters.add(("PRIMARY".equals(ix) ? "DROP PRIMARY KEY" : "DROP INDEX `" + ix.replace("`", "``") + "`"));
+                    }
+                }
+                if (!alters.isEmpty()) {
+                    String safeTable = t.replace("`", "``");
+                    statements.add("ALTER TABLE `" + safeTable + "`\n  " + String.join(",\n  ", alters) + ";");
+                    Map<String, Object> d = new LinkedHashMap<>();
+                    d.put("table", t); d.put("action", "ALTER TABLE"); d.put("summary", String.join("; ", alters));
+                    details.add(d);
+                }
+            }
+            for (String t : tgtTables.keySet()) {
+                if (!srcTables.containsKey(t)) {
+                    statements.add("DROP TABLE `" + t.replace("`", "``") + "`;");
+                    Map<String, Object> d = new LinkedHashMap<>();
+                    d.put("table", t); d.put("action", "DROP TABLE"); d.put("summary", "目标库多出的表，将删除");
+                    details.add(d);
+                }
+            }
+        } catch (ApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw dbFail("结构对比失败", e);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("sourceDatabase", sourceDb);
+        out.put("targetDatabase", targetDb);
+        out.put("statements", statements);
+        out.put("details", details);
+        out.put("count", statements.size());
+        return out;
+    }
+
+    private Map<String, String> tableNames(Connection conn, String db) throws Exception {
+        Map<String, String> out = new LinkedHashMap<>();
+        try (PreparedStatement ps = conn.prepareStatement("SELECT table_name, table_comment FROM information_schema.tables WHERE table_schema = ? AND table_type = 'BASE TABLE' ORDER BY table_name")) {
+            ps.setString(1, db);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) out.put(rs.getString(1), rs.getString(2) == null ? "" : rs.getString(2));
+            }
+        }
+        return out;
+    }
+
+    private String showCreate(Connection conn, String type, String db, String table) throws Exception {
+        try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery("SHOW CREATE " + type + " " + quoteId(db) + "." + quoteId(table))) {
+            if (rs.next()) return rs.getString(2);
+        }
+        return null;
+    }
+
+    private Map<String, Map<String, String>> bulkColumnDefs(Connection conn, String db) throws Exception {
+        Map<String, Map<String, String>> out = new LinkedHashMap<>();
+        try (PreparedStatement ps = conn.prepareStatement("SELECT table_name, column_name, column_type, is_nullable, column_default, extra, column_comment, character_set_name, collation_name FROM information_schema.columns WHERE table_schema = ? ORDER BY table_name, ordinal_position")) {
+            ps.setString(1, db);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String table = rs.getString(1);
+                    String name = rs.getString(2);
+                    StringBuilder d = new StringBuilder(rs.getString(3));
+                    if (rs.getString(8) != null && !rs.getString(8).isEmpty()) d.append(" CHARACTER SET ").append(rs.getString(8));
+                    if (rs.getString(9) != null && !rs.getString(9).isEmpty()) d.append(" COLLATE ").append(rs.getString(9));
+                    d.append("YES".equalsIgnoreCase(rs.getString(4)) ? " NULL" : " NOT NULL");
+                    String def = rs.getString(5);
+                    if (def != null) d.append(" DEFAULT '").append(def.replace("'", "''")).append("'");
+                    String extra = rs.getString(6);
+                    if (extra != null && !extra.isBlank()) d.append(" ").append(extra);
+                    String comment = rs.getString(7);
+                    if (comment != null && !comment.isEmpty()) d.append(" COMMENT '").append(comment.replace("'", "''")).append("'");
+                    out.computeIfAbsent(table, k -> new LinkedHashMap<>()).put(name, d.toString());
+                }
+            }
+        }
+        return out;
+    }
+
+    private Map<String, Map<String, String>> bulkIndexDefs(Connection conn, String db) throws Exception {
+        Map<String, Map<String, List<String>>> cols = new LinkedHashMap<>();
+        Map<String, Map<String, Boolean>> uniq = new LinkedHashMap<>();
+        try (PreparedStatement ps = conn.prepareStatement("SELECT table_name, index_name, non_unique, column_name FROM information_schema.statistics WHERE table_schema = ? ORDER BY table_name, index_name, seq_in_index")) {
+            ps.setString(1, db);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String table = rs.getString(1);
+                    String name = rs.getString(2);
+                    uniq.computeIfAbsent(table, k -> new LinkedHashMap<>()).putIfAbsent(name, rs.getInt(3) == 0);
+                    cols.computeIfAbsent(table, k -> new LinkedHashMap<>()).computeIfAbsent(name, k -> new ArrayList<>()).add("`" + rs.getString(4).replace("`", "``") + "`");
+                }
+            }
+        }
+        Map<String, Map<String, String>> out = new LinkedHashMap<>();
+        for (Map.Entry<String, Map<String, List<String>>> te : cols.entrySet()) {
+            Map<String, String> m = new LinkedHashMap<>();
+            for (Map.Entry<String, List<String>> e : te.getValue().entrySet()) {
+                String list = "(" + String.join(", ", e.getValue()) + ")";
+                String v = "PRIMARY".equals(e.getKey()) ? "PRIMARY " + list : (uniq.getOrDefault(te.getKey(), new LinkedHashMap<>()).getOrDefault(e.getKey(), false) ? "UNIQUE " : "") + "INDEX " + list;
+                m.put(e.getKey(), v);
+            }
+            out.put(te.getKey(), m);
+        }
+        return out;
+    }
+
+    private Map<String, String> columnDefs(Connection conn, String db, String table) throws Exception {
+        Map<String, String> out = new LinkedHashMap<>();
+        try (PreparedStatement ps = conn.prepareStatement("SELECT column_name, column_type, is_nullable, column_default, extra, column_comment, character_set_name, collation_name FROM information_schema.columns WHERE table_schema = ? AND table_name = ? ORDER BY ordinal_position")) {
+            ps.setString(1, db);
+            ps.setString(2, table);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String name = rs.getString(1);
+                    StringBuilder d = new StringBuilder(rs.getString(2));
+                    if (rs.getString(7) != null && !rs.getString(7).isEmpty()) d.append(" CHARACTER SET ").append(rs.getString(7));
+                    if (rs.getString(8) != null && !rs.getString(8).isEmpty()) d.append(" COLLATE ").append(rs.getString(8));
+                    d.append("NULL".equalsIgnoreCase(rs.getString(3)) ? " NULL" : " NOT NULL");
+                    String def = rs.getString(4);
+                    if (def != null) d.append(" DEFAULT '").append(def.replace("'", "''")).append("'");
+                    String extra = rs.getString(5);
+                    if (extra != null && !extra.isBlank()) d.append(" ").append(extra);
+                    String comment = rs.getString(6);
+                    if (comment != null && !comment.isEmpty()) d.append(" COMMENT '").append(comment.replace("'", "''")).append("'");
+                    out.put(name, d.toString());
+                }
+            }
+        }
+        return out;
+    }
+
+    private Map<String, String> indexDefs(Connection conn, String db, String table) throws Exception {
+        Map<String, String> out = new LinkedHashMap<>();
+        Map<String, List<String>> cols = new LinkedHashMap<>();
+        Map<String, Boolean> uniq = new LinkedHashMap<>();
+        try (PreparedStatement ps = conn.prepareStatement("SELECT index_name, non_unique, column_name FROM information_schema.statistics WHERE table_schema = ? AND table_name = ? ORDER BY index_name, seq_in_index")) {
+            ps.setString(1, db);
+            ps.setString(2, table);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String name = rs.getString(1);
+                    uniq.putIfAbsent(name, rs.getInt(2) == 0);
+                    cols.computeIfAbsent(name, k -> new ArrayList<>()).add("`" + rs.getString(3).replace("`", "``") + "`");
+                }
+            }
+        }
+        for (Map.Entry<String, List<String>> e : cols.entrySet()) {
+            String list = "(" + String.join(", ", e.getValue()) + ")";
+            String v = "PRIMARY".equals(e.getKey()) ? "PRIMARY " + list : (uniq.getOrDefault(e.getKey(), false) ? "UNIQUE " : "") + "INDEX " + list;
+            out.put(e.getKey(), v);
+        }
+        return out;
+    }
+
+    public Map<String, Object> dataCompare(String sourceConnId, String sourceDb, String sourceTable,
+                                           String targetConnId, String targetDb, String targetTable) {
+        ConnectionConfig sc = mysqlConn(sourceConnId);
+        ConnectionConfig tc = mysqlConn(targetConnId);
+        List<String> statements = new ArrayList<>();
+        int added = 0, updated = 0, deleted = 0, same = 0;
+        try (Connection sconn = open(sc, sourceDb); Connection tconn = open(tc, targetDb)) {
+            List<String> pks = primaryKeys(sconn, sourceDb, sourceTable);
+            List<String> cols = new ArrayList<>();
+            Map<String, String> stype = new LinkedHashMap<>();
+            try (PreparedStatement ps = sconn.prepareStatement("SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = ? AND table_name = ? ORDER BY ordinal_position")) {
+                ps.setString(1, sourceDb);
+                ps.setString(2, sourceTable);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) { cols.add(rs.getString(1)); stype.put(rs.getString(1), rs.getString(2)); }
+                }
+            }
+            if (cols.isEmpty()) throw new ApiException("源表不存在或没有字段: " + sourceTable);
+            if (pks.isEmpty()) pks.addAll(cols);
+            String select = "SELECT " + quoteIdList(cols) + " FROM " + quoteId(sourceDb) + "." + quoteId(sourceTable) + " LIMIT 5000";
+            Map<String, Map<String, Object>> src = new LinkedHashMap<>();
+            try (Statement st = sconn.createStatement(); ResultSet rs = st.executeQuery(select)) {
+                while (rs.next()) {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    for (String col : cols) row.put(col, rs.getString(col));
+                    src.put(pkKey(row, pks), row);
+                }
+            }
+            Map<String, Map<String, Object>> dst = new LinkedHashMap<>();
+            String tselect = "SELECT " + quoteIdList(cols) + " FROM " + quoteId(targetDb) + "." + quoteId(targetTable) + " LIMIT 5000";
+            try (Statement st = tconn.createStatement(); ResultSet rs = st.executeQuery(tselect)) {
+                while (rs.next()) {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    for (String col : cols) row.put(col, rs.getString(col));
+                    dst.put(pkKey(row, pks), row);
+                }
+            } catch (Exception e) {
+                // target table may not exist; all rows become inserts
+            }
+            String qtable = quoteId(targetDb) + "." + quoteId(targetTable);
+            for (Map.Entry<String, Map<String, Object>> e : src.entrySet()) {
+                Map<String, Object> srow = e.getValue();
+                Map<String, Object> drow = dst.get(e.getKey());
+                if (drow == null) {
+                    StringBuilder sb = new StringBuilder("INSERT INTO ").append(qtable).append(" (").append(quoteIdList(cols)).append(") VALUES (");
+                    for (int i = 0; i < cols.size(); i++) {
+                        if (i > 0) sb.append(", ");
+                        sb.append(sqlLiteral(srow.get(cols.get(i)), stype.get(cols.get(i))));
+                    }
+                    sb.append(");");
+                    statements.add(sb.toString());
+                    added++;
+                } else if (!rowsEqual(srow, drow, cols)) {
+                    StringBuilder sb = new StringBuilder("UPDATE ").append(qtable).append(" SET ");
+                    boolean first = true;
+                    for (String col : cols) {
+                        if (pks.contains(col)) continue;
+                        if (!first) sb.append(", ");
+                        first = false;
+                        sb.append(quoteId(col)).append(" = ").append(sqlLiteral(srow.get(col), stype.get(col)));
+                    }
+                    if (first) continue;
+                    sb.append(" WHERE ").append(pkWhere(srow, pks, stype)).append(";");
+                    statements.add(sb.toString());
+                    updated++;
+                } else same++;
+            }
+            for (Map.Entry<String, Map<String, Object>> e : dst.entrySet()) {
+                if (!src.containsKey(e.getKey())) {
+                    statements.add("DELETE FROM " + qtable + " WHERE " + pkWhere(e.getValue(), pks, stype) + ";");
+                    deleted++;
+                }
+            }
+        } catch (ApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw dbFail("数据对比失败", e);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("sourceTable", sourceTable);
+        out.put("targetTable", targetTable);
+        out.put("statements", statements);
+        out.put("added", added);
+        out.put("updated", updated);
+        out.put("deleted", deleted);
+        out.put("same", same);
+        out.put("count", statements.size());
+        return out;
+    }
+
+    private List<String> primaryKeys(Connection conn, String db, String table) throws Exception {
+        List<String> out = new ArrayList<>();
+        try (PreparedStatement ps = conn.prepareStatement("SELECT column_name FROM information_schema.key_column_usage WHERE table_schema = ? AND table_name = ? AND constraint_name = 'PRIMARY' ORDER BY ordinal_position")) {
+            ps.setString(1, db);
+            ps.setString(2, table);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) out.add(rs.getString(1));
+            }
+        }
+        return out;
+    }
+
+    private static String pkKey(Map<String, Object> row, List<String> pks) {
+        StringBuilder sb = new StringBuilder();
+        for (String pk : pks) {
+            Object v = row.get(pk);
+            sb.append(v == null ? "\u0000NULL" : String.valueOf(v)).append('\u0001');
+        }
+        return sb.toString();
+    }
+
+    private static boolean rowsEqual(Map<String, Object> a, Map<String, Object> b, List<String> cols) {
+        for (String col : cols) {
+            String x = a.get(col) == null ? null : String.valueOf(a.get(col));
+            String y = b.get(col) == null ? null : String.valueOf(b.get(col));
+            if (!java.util.Objects.equals(x, y)) return false;
+        }
+        return true;
+    }
+
+    private static String sqlLiteral(Object v, String type) {
+        if (v == null) return "NULL";
+        String s = String.valueOf(v);
+        String t = type == null ? "" : type.toLowerCase();
+        if (List.of("tinyint", "smallint", "mediumint", "int", "integer", "bigint", "decimal", "numeric", "float", "double", "real", "bit").contains(t) && s.matches("-?\\d+(\\.\\d+)?")) {
+            return s;
+        }
+        return "'" + s.replace("\\", "\\\\").replace("'", "''").replace("\n", "\\n").replace("\r", "\\r") + "'";
+    }
+
+    private static String pkWhere(Map<String, Object> row, List<String> pks, Map<String, String> types) {
+        List<String> parts = new ArrayList<>();
+        for (String pk : pks) {
+            Object v = row.get(pk);
+            if (v == null) parts.add(quoteId(pk) + " IS NULL");
+            else parts.add(quoteId(pk) + " = " + sqlLiteral(v, types.get(pk)));
+        }
+        return String.join(" AND ", parts);
+    }
+
+    public List<Map<String, Object>> applyStatements(String connId, String database, List<String> statements, boolean stopOnError) {
+        ConnectionConfig c = mysqlConn(connId);
+        List<Map<String, Object>> results = new ArrayList<>();
+        long t0 = System.currentTimeMillis();
+        try (Connection conn = open(c, database, true)) {
+            int idx = 0;
+            for (String sql : statements) {
+                idx++;
+                if (sql == null || sql.isBlank()) continue;
+                Map<String, Object> r = new LinkedHashMap<>();
+                r.put("index", idx);
+                r.put("sql", sql);
+                try (Statement st = conn.createStatement()) {
+                    st.execute(sql);
+                    r.put("ok", true);
+                } catch (Exception e) {
+                    r.put("ok", false);
+                    r.put("error", auditErr(e));
+                    results.add(r);
+                    if (stopOnError) break;
+                    continue;
+                }
+                results.add(r);
+            }
+            clearTableInfoCache(connId);
+            audit("同步执行", c, database, "SYNC " + statements.size() + " statements", t0, true, 0, results.size(), "");
+            return results;
+        } catch (ApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw dbFail("执行同步 SQL 失败", e);
+        }
+    }
+
+    // ==================== 用户 / 权限 ====================
+
+    public List<Map<String, Object>> listUsers(String connId) {
+        ConnectionConfig c = mysqlConn(connId);
+        try (Connection conn = open(c, ""); Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT user, host FROM mysql.user ORDER BY user, host")) {
+            List<Map<String, Object>> out = new ArrayList<>();
+            while (rs.next()) {
+                String u = rs.getString(1);
+                String h = rs.getString(2);
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("user", u);
+                row.put("host", h);
+                List<String> grants = new ArrayList<>();
+                try (Statement gs = conn.createStatement(); ResultSet gr = gs.executeQuery("SHOW GRANTS FOR '" + u.replace("'", "''") + "'@'" + h.replace("'", "''") + "'")) {
+                    while (gr.next()) grants.add(gr.getString(1));
+                } catch (Exception ignore) { /* ignore individual grant errors */ }
+                row.put("grants", grants);
+                out.add(row);
+            }
+            return out;
+        } catch (Exception e) {
+            throw dbFail("读取用户列表失败", e);
+        }
+    }
+
+    public Map<String, Object> createUser(String connId, Map<String, Object> body) {
+        String user = str(body.get("user")).trim();
+        String host = str(body.get("host")).trim();
+        String password = str(body.get("password"));
+        if (host.isEmpty()) host = "%";
+        if (user.isEmpty()) throw new ApiException("用户名不能为空");
+        String sql = "CREATE USER '" + user.replace("'", "''") + "'@'" + host.replace("'", "''") + "' IDENTIFIED BY '" + password.replace("'", "''") + "'";
+        return executeDdl(connId, "", sql, "创建用户");
+    }
+
+    public Map<String, Object> userPrivilege(String connId, Map<String, Object> body) {
+        String action = str(body.get("action")).trim();
+        String user = str(body.get("user")).trim();
+        String host = str(body.get("host")).trim();
+        String db = str(body.get("database")).trim();
+        String privileges = str(body.get("privileges")).trim();
+        if (host.isEmpty()) host = "%";
+        String who = "'" + user.replace("'", "''") + "'@'" + host.replace("'", "''") + "'";
+        String sql;
+        if ("drop".equalsIgnoreCase(action)) {
+            sql = "DROP USER " + who;
+        } else if ("grant".equalsIgnoreCase(action)) {
+            if (!privileges.matches("[A-Za-z0-9_,\\s*]+")) throw new ApiException("权限格式不合法");
+            String scope = db.isEmpty() ? "*.*" : "`" + db.replace("`", "``") + "`.*";
+            sql = "GRANT " + privileges.toUpperCase() + " ON " + scope + " TO " + who;
+        } else if ("revoke".equalsIgnoreCase(action)) {
+            if (!privileges.matches("[A-Za-z0-9_,\\s*]+")) throw new ApiException("权限格式不合法");
+            String scope = db.isEmpty() ? "*.*" : "`" + db.replace("`", "``") + "`.*";
+            sql = "REVOKE " + privileges.toUpperCase() + " ON " + scope + " FROM " + who;
+        } else {
+            throw new ApiException("不支持的操作: " + action);
+        }
+        if (!"drop".equalsIgnoreCase(action)) {
+            // common safe path: if grant called without privileges, default common privileges
+            if (privileges.isEmpty()) throw new ApiException("请填写权限，如 SELECT,INSERT,UPDATE,DELETE");
+        }
+        executeDdl(connId, "", sql, "用户权限");
+        return Map.of("ok", true, "sql", sql);
+    }
+
+    // ==================== 数据生成 ====================
+
+    public Map<String, Object> generateData(String connId, Map<String, Object> body) {
+        ConnectionConfig c = mysqlConn(connId);
+        String database = str(body.get("database")).trim();
+        String table = str(body.get("table")).trim();
+        int count = 0;
+        try { count = Math.max(1, Math.min(1000, Integer.parseInt(str(body.get("count")).trim()))); } catch (Exception e) { count = 10; }
+        Map<String, Object> overrides = body.get("overrides") instanceof Map<?, ?> om ? castMap(om) : new LinkedHashMap<>();
+        long t0 = System.currentTimeMillis();
+        int inserted = 0;
+        try (Connection conn = open(c, database)) {
+            List<Map<String, Object>> cols = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement("SELECT column_name, data_type, column_type, is_nullable, column_key, extra, column_default FROM information_schema.columns WHERE table_schema = ? AND table_name = ? ORDER BY ordinal_position")) {
+                ps.setString(1, database);
+                ps.setString(2, table);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        Map<String, Object> m = new LinkedHashMap<>();
+                        m.put("name", rs.getString(1));
+                        m.put("type", rs.getString(2));
+                        m.put("columnType", rs.getString(3));
+                        m.put("nullable", rs.getString(4));
+                        m.put("key", rs.getString(5));
+                        m.put("extra", rs.getString(6));
+                        m.put("default", rs.getString(7));
+                        cols.add(m);
+                    }
+                }
+            }
+            if (cols.isEmpty()) throw new ApiException("表不存在: " + table);
+            List<Map<String, Object>> insertCols = new ArrayList<>();
+            for (Map<String, Object> col : cols) {
+                String extra = str(col.get("extra")).toLowerCase();
+                if (extra.contains("auto_increment") || extra.contains("generated")) continue;
+                insertCols.add(col);
+            }
+            if (insertCols.isEmpty()) throw new ApiException("没有可写入的非自增字段");
+            List<String> names = new ArrayList<>();
+            for (Map<String, Object> col : insertCols) names.add(str(col.get("name")));
+            String sql = "INSERT INTO " + quoteId(database) + "." + quoteId(table) + " (" + quoteIdList(names) + ") VALUES (" + placeholders(names.size()) + ")";
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                for (int i = 0; i < count; i++) {
+                    for (int j = 0; j < insertCols.size(); j++) {
+                        Map<String, Object> col = insertCols.get(j);
+                        String cn = str(col.get("name"));
+                        Object v;
+                        if (overrides.containsKey(cn)) {
+                            v = overrides.get(cn);
+                        } else {
+                            v = randomValue(str(col.get("type")), str(col.get("columnType")), cn, i);
+                        }
+                        ps.setObject(j + 1, v);
+                    }
+                    ps.executeUpdate();
+                    inserted++;
+                }
+            }
+            audit("数据生成", c, database, "GENERATE " + table + " " + inserted + " rows", t0, true, inserted, inserted, "");
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", true);
+            out.put("inserted", inserted);
+            out.put("elapsedMs", System.currentTimeMillis() - t0);
+            return out;
+        } catch (ApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw dbFail("生成测试数据失败", e);
+        }
+    }
+
+    private Map<String, Object> castMap(Map<?, ?> m) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> e : m.entrySet()) out.put(String.valueOf(e.getKey()), e.getValue());
+        return out;
+    }
+
+    private static Object randomValue(String type, String columnType, String name, int rowIndex) {
+        String t = type == null ? "" : type.toLowerCase();
+        String lname = name == null ? "" : name.toLowerCase();
+        java.util.Random rnd = new java.util.Random();
+        if (t.contains("int")) return rnd.nextInt(1000) + 1;
+        if (t.contains("decimal") || t.contains("double") || t.contains("float")) return Math.round(rnd.nextDouble() * 10000) / 100.0;
+        if (t.equals("date")) return new java.sql.Date(System.currentTimeMillis() - rnd.nextInt(365 * 3) * 86400000L).toString();
+        if (t.contains("datetime") || t.contains("timestamp")) return new java.sql.Timestamp(System.currentTimeMillis() - rnd.nextInt(90) * 86400000L);
+        if (t.equals("time")) return String.format("%02d:%02d:%02d", rnd.nextInt(24), rnd.nextInt(60), rnd.nextInt(60));
+        if (t.equals("year")) return String.valueOf(2020 + rnd.nextInt(7));
+        if (t.equals("json")) return "{\"demo\":" + rowIndex + "}";
+        if (t.contains("enum") || t.contains("set")) {
+            String[] options = parseEnumOptions(columnType);
+            if (options.length > 0) return options[rnd.nextInt(options.length)];
+        }
+        if (t.equals("bit")) return rnd.nextBoolean() ? 1 : 0;
+        if (lname.contains("email")) return "user" + rowIndex + "@example.com";
+        if (lname.contains("phone") || lname.contains("mobile") || lname.contains("tel")) return "138" + String.format("%08d", rnd.nextInt(100000000));
+        if (lname.contains("name")) return "测试用户" + rowIndex;
+        if (lname.contains("code") || lname.contains("no")) return "T" + System.currentTimeMillis() % 100000 + rowIndex;
+        if (lname.contains("address")) return "测试地址" + rowIndex + "号";
+        if (t.equals("char") || t.contains("text") || t.contains("varchar")) return "示例_" + name + "_" + rowIndex;
+        if (t.contains("blob") || t.contains("binary")) return new byte[]{1, 2, 3};
+        return "value_" + rowIndex;
+    }
+
+    private static String[] parseEnumOptions(String columnType) {
+        if (columnType == null) return new String[0];
+        int l = columnType.indexOf('(');
+        int r = columnType.lastIndexOf(')');
+        if (l < 0 || r <= l) return new String[0];
+        String inner = columnType.substring(l + 1, r);
+        List<String> out = new ArrayList<>();
+        for (String p : inner.split(",")) {
+            String v = p.trim();
+            if (v.startsWith("'") && v.endsWith("'") && v.length() >= 2) v = v.substring(1, v.length() - 1);
+            out.add(v.replace("''", "'"));
+        }
+        return out.toArray(new String[0]);
+    }
+
+    // ==================== ER 关系图 / 外键参考 ====================
+
+    public Map<String, Object> erDiagram(String connId, String database) {
+        ConnectionConfig c = mysqlConn(connId);
+        try (Connection conn = open(c, database)) {
+            List<Map<String, Object>> tables = new ArrayList<>();
+            Map<String, Map<String, Object>> tableMap = new LinkedHashMap<>();
+            try (PreparedStatement ps = conn.prepareStatement("SELECT table_name, table_comment FROM information_schema.tables WHERE table_schema = ? AND table_type = 'BASE TABLE' ORDER BY table_name")) {
+                ps.setString(1, database);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        Map<String, Object> t = new LinkedHashMap<>();
+                        t.put("name", rs.getString(1));
+                        t.put("comment", rs.getString(2) == null ? "" : rs.getString(2));
+                        t.put("columns", new ArrayList<Map<String, Object>>());
+                        tables.add(t);
+                        tableMap.put(t.get("name").toString(), t);
+                    }
+                }
+            }
+            try (PreparedStatement ps = conn.prepareStatement("SELECT table_name, column_name, column_type, column_key, column_comment FROM information_schema.columns WHERE table_schema = ? ORDER BY table_name, ordinal_position")) {
+                ps.setString(1, database);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        Map<String, Object> t = tableMap.get(rs.getString(1));
+                        if (t == null) continue;
+                        Map<String, Object> col = new LinkedHashMap<>();
+                        col.put("name", rs.getString(2));
+                        col.put("type", rs.getString(3));
+                        col.put("key", rs.getString(4));
+                        col.put("comment", rs.getString(5) == null ? "" : rs.getString(5));
+                        ((List<Map<String, Object>>) t.get("columns")).add(col);
+                    }
+                }
+            }
+            List<Map<String, Object>> edges = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement("SELECT table_name, column_name, constraint_name, referenced_table_name, referenced_column_name FROM information_schema.key_column_usage WHERE table_schema = ? AND referenced_table_name IS NOT NULL ORDER BY table_name, constraint_name, ordinal_position")) {
+                ps.setString(1, database);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        Map<String, Object> e = new LinkedHashMap<>();
+                        e.put("from", rs.getString(1));
+                        e.put("fromColumn", rs.getString(2));
+                        e.put("name", rs.getString(3));
+                        e.put("to", rs.getString(4));
+                        e.put("toColumn", rs.getString(5));
+                        edges.add(e);
+                    }
+                }
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("database", database);
+            out.put("tables", tables);
+            out.put("edges", edges);
+            return out;
+        } catch (Exception e) {
+            throw dbFail("生成 ER 图失败", e);
+        }
+    }
+
+    public Map<String, Object> foreignKeyValues(String connId, String database, String table, String column) {
+        ConnectionConfig c = mysqlConn(connId);
+        try (Connection conn = open(c, database)) {
+            String refTable = null;
+            String refColumn = null;
+            try (PreparedStatement ps = conn.prepareStatement("SELECT referenced_table_schema, referenced_table_name, referenced_column_name FROM information_schema.key_column_usage WHERE table_schema = ? AND table_name = ? AND column_name = ? AND referenced_table_name IS NOT NULL LIMIT 1")) {
+                ps.setString(1, database);
+                ps.setString(2, table);
+                ps.setString(3, column);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        refTable = rs.getString(2);
+                        refColumn = rs.getString(3);
+                    }
+                }
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            if (refTable == null) {
+                out.put("found", false);
+                out.put("values", new ArrayList<>());
+                return out;
+            }
+            List<String> values = new ArrayList<>();
+            try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery("SELECT DISTINCT " + quoteId(refColumn) + " FROM " + quoteId(database) + "." + quoteId(refTable) + " WHERE " + quoteId(refColumn) + " IS NOT NULL LIMIT 300")) {
+                while (rs.next()) values.add(rs.getString(1));
+            }
+            out.put("found", true);
+            out.put("refTable", refTable);
+            out.put("refColumn", refColumn);
+            out.put("values", values);
+            return out;
+        } catch (Exception e) {
+            throw dbFail("读取外键参考值失败", e);
+        }
     }
 
 }

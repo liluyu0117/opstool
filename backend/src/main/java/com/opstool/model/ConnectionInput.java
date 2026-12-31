@@ -13,4 +13,13 @@ public class ConnectionInput {
     public String database;
     public String sshTunnelId;
     public String groupId;
+    public String authType;
+    public String privateKey;
+    public String keyPass;
+    public String sslMode;
+    public String sslCa;
+    public String sslCert;
+    public String sslKey;
+    public String proxyUrl;
+    public String sentinelMaster;
 }

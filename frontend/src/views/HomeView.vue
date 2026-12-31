@@ -1,8 +1,8 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { api } from '../api.js'
 import {
-  store, loadConnections, findConn, openModal, openCtx, markStatus, openConn,
+  store, loadConnections, findConn, openModal, openCtx, markStatus, openConn, go,
   createConnGroup, renameConnGroup, deleteConnGroup, moveConnToGroup
 } from '../store.js'
 import { toast, TYPE_META, copyText, askConfirm, askText } from '../ui.js'
@@ -239,8 +239,37 @@ const tunnelName = (c) => {
   return t ? t.name : '（已删除）'
 }
 
+const dash = ref({ todos: 0, todoDone: 0, sql: 0, api: 0, audit: 0, versions: 0, requirements: 0, loading: false })
+async function loadDashboard() {
+  dash.value.loading = true
+  try {
+    const [plan, sql, apiRes, audit] = await Promise.all([
+      api.get('/api/plan').catch(() => null),
+      api.get('/api/sql-library').catch(() => null),
+      api.get('/api/api-request/saved').catch(() => null),
+      api.get('/api/sql-audit?limit=500').catch(() => null)
+    ])
+    const todos = (plan && plan.todos) || []
+    const versions = (plan && plan.versions) || []
+    let reqCount = ((plan && plan.backlog) || []).length
+    for (const v of versions) reqCount += ((v.requirements) || []).length
+    dash.value.todos = todos.length
+    dash.value.todoDone = todos.filter((t) => t.done).length
+    dash.value.versions = versions.length
+    dash.value.requirements = reqCount
+    dash.value.sql = (sql && sql.scripts && sql.scripts.length) || 0
+    dash.value.api = (apiRes && apiRes.items && apiRes.items.length) || 0
+    const auditList = (audit && (audit.records || audit.items)) || []
+    dash.value.audit = (audit && (audit.total != null ? audit.total : auditList.length)) || 0
+  } finally { dash.value.loading = false }
+}
+
 onMounted(() => {
   loadConnections().catch((e) => toast(e.message, 'error'))
+  loadDashboard()
+})
+watch(() => store.page, (p) => {
+  if (p === 'home') loadDashboard()
 })
 </script>
 
@@ -306,6 +335,22 @@ onMounted(() => {
       <PanelResizer v-model="listW" :min="220" :max="600" :default-width="300" />
 
       <section class="main-panel" style="overflow: auto">
+        <div class="home-dash">
+          <div class="home-dash-head">
+            <b>运维概览</b>
+            <span class="hint">连接 {{ store.connections.length }} 个 · 在线 {{ activeCount }} 个</span>
+            <span class="flex1"></span>
+            <button class="btn btn-sm" :disabled="dash.loading" @click="loadDashboard">{{ dash.loading ? '刷新中…' : '刷新' }}</button>
+          </div>
+          <div class="home-dash-grid">
+            <button class="home-dash-card" @click="go('ops')"><span class="k">在线 / 全部连接</span><b>{{ activeCount }} / {{ store.connections.length }}</b><span class="hint">SSH · MySQL · Redis</span></button>
+            <button class="home-dash-card" @click="go('calendar')"><span class="k">待办事项</span><b>{{ dash.todoDone }} / {{ dash.todos }}</b><span class="hint">已完成 / 全部</span></button>
+            <button class="home-dash-card" @click="go('calendar')"><span class="k">版本 / 需求</span><b>{{ dash.versions }} / {{ dash.requirements }}</b><span class="hint">版本数 / 需求数</span></button>
+            <button class="home-dash-card" @click="go('dev')"><span class="k">SQL 库脚本</span><b>{{ dash.sql }}</b><span class="hint">可复用 SQL 脚本</span></button>
+            <button class="home-dash-card" @click="go('test')"><span class="k">API 接口</span><b>{{ dash.api }}</b><span class="hint">已保存接口数</span></button>
+            <button class="home-dash-card" @click="go('dev')"><span class="k">SQL 审计记录</span><b>{{ dash.audit }}</b><span class="hint">已记录 SQL 执行</span></button>
+          </div>
+        </div>
         <template v-if="selected">
           <div class="detail-head">
             <div class="dh-left">

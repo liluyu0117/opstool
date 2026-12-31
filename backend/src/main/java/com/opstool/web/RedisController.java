@@ -31,8 +31,10 @@ public class RedisController {
                                     @RequestParam(required = false) String pattern,
                                     @RequestParam(required = false) String cursor,
                                     @RequestParam(defaultValue = "200") int limit,
-                                    @RequestParam(required = false) Integer db) {
-        return redisService.scan(connId, pattern, cursor, limit, db);
+                                    @RequestParam(required = false) Integer db,
+                                    @RequestParam(required = false) String type,
+                                    @RequestParam(defaultValue = "false") boolean ttlOnly) {
+        return redisService.scan(connId, pattern, cursor, limit, db, type, ttlOnly);
     }
 
     @GetMapping("/key")
@@ -201,4 +203,86 @@ public class RedisController {
         out.put("ok", true);
         return out;
     }
+
+    @GetMapping("/collection")
+    public Map<String, Object> collection(@RequestParam String connId, @RequestParam String key,
+                                          @RequestParam(required = false) Integer db,
+                                          @RequestParam(required = false) String type,
+                                          @RequestParam(required = false) String cursor,
+                                          @RequestParam(required = false) String search,
+                                          @RequestParam(defaultValue = "100") int limit) {
+        return redisService.collectionPage(connId, key, db, type, cursor, search, limit);
+    }
+
+    @GetMapping("/memory")
+    public Map<String, Object> memory(@RequestParam String connId, @RequestParam String key, @RequestParam(required = false) Integer db) {
+        return redisService.keyMemory(connId, key, db);
+    }
+
+    @PostMapping("/export-keys")
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> exportKeys(@RequestBody Map<String, Object> body) {
+        java.util.List<String> keys = new java.util.ArrayList<>();
+        if (body.get("keys") instanceof java.util.List<?> l) for (Object o : l) if (o != null) keys.add(String.valueOf(o));
+        Integer db = body.get("db") == null || String.valueOf(body.get("db")).isEmpty() ? null : parseInt(String.valueOf(body.get("db")));
+        return redisService.exportKeys(str(body.get("connId")), db, keys);
+    }
+
+    @PostMapping("/import-keys")
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> importKeys(@RequestBody Map<String, Object> body) {
+        java.util.List<Map<String, Object>> items = new java.util.ArrayList<>();
+        if (body.get("items") instanceof java.util.List<?> l) {
+            for (Object o : l) if (o instanceof Map<?, ?> m) {
+                Map<String, Object> mm = new LinkedHashMap<>();
+                for (Map.Entry<?, ?> e : m.entrySet()) mm.put(String.valueOf(e.getKey()), e.getValue());
+                items.add(mm);
+            }
+        }
+        Integer db = body.get("db") == null || String.valueOf(body.get("db")).isEmpty() ? null : parseInt(String.valueOf(body.get("db")));
+        boolean overwrite = Boolean.TRUE.equals(body.get("overwrite"));
+        return redisService.importKeys(str(body.get("connId")), db, items, overwrite);
+    }
+
+    @PostMapping("/pubsub/start")
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> pubsubStart(@RequestBody Map<String, Object> body) {
+        java.util.List<String> channels = new java.util.ArrayList<>();
+        java.util.List<String> patterns = new java.util.ArrayList<>();
+        if (body.get("channels") instanceof java.util.List<?> l) for (Object o : l) if (o != null) channels.add(String.valueOf(o));
+        if (body.get("patterns") instanceof java.util.List<?> l) for (Object o : l) if (o != null) patterns.add(String.valueOf(o));
+        return redisService.pubsubStart(str(body.get("connId")), channels, patterns);
+    }
+
+    @GetMapping("/pubsub/status")
+    public Map<String, Object> pubsubStatus(@RequestParam String connId) {
+        return redisService.pubsubStatus(connId);
+    }
+
+    @PostMapping("/pubsub/stop")
+    public Map<String, Object> pubsubStop(@RequestBody Map<String, Object> body) {
+        return redisService.pubsubStop(str(body.get("connId")));
+    }
+
+    @PostMapping("/pubsub/publish")
+    public Map<String, Object> pubsubPublish(@RequestBody Map<String, Object> body) {
+        Integer db = body.get("db") == null || String.valueOf(body.get("db")).isEmpty() ? null : parseInt(String.valueOf(body.get("db")));
+        return redisService.pubsubPublish(str(body.get("connId")), db, str(body.get("channel")), str(body.get("message")));
+    }
+
+    @PostMapping("/monitor/start")
+    public Map<String, Object> monitorStart(@RequestBody Map<String, Object> body) {
+        return redisService.monitorStart(str(body.get("connId")));
+    }
+
+    @GetMapping("/monitor/poll")
+    public Map<String, Object> monitorPoll(@RequestParam String connId, @RequestParam(defaultValue = "0") long since) {
+        return redisService.monitorPoll(connId, since);
+    }
+
+    @PostMapping("/monitor/stop")
+    public Map<String, Object> monitorStop(@RequestBody Map<String, Object> body) {
+        return redisService.monitorStop(str(body.get("connId")));
+    }
+
 }

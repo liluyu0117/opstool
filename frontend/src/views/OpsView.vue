@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { api } from '../api.js'
 import { store, loadConnections, findConn, openModal, openCtx, markStatus } from '../store.js'
 import { toast, copyText, TYPE_META, askConfirm } from '../ui.js'
@@ -7,6 +7,7 @@ import TerminalWorkspace from '../components/TerminalWorkspace.vue'
 import SftpPanel from '../components/SftpPanel.vue'
 import DockerPanel from '../components/DockerPanel.vue'
 import PanelResizer from '../components/PanelResizer.vue'
+import DropSelect from '../components/DropSelect.vue'
 import { usePanelWidth } from '../resize.js'
 
 const filesW = usePanelWidth('ops-files-list', 300, 220, 600)
@@ -26,6 +27,27 @@ const tunnelConns = computed(() => store.connections.filter((c) => c.sshTunnelId
 
 function setTab(t) {
   store.opsTab = t
+  if (t === 'tunnels') loadAdTunnels()
+}
+
+const adTunnels = ref([])
+const adLoading = ref(false)
+const tunnelForm = reactive({ connId: '', type: 'local', localPort: '', remoteHost: '127.0.0.1', remotePort: '' })
+const sshOptions = computed(() => sshList.value.map((c) => ({ label: c.name + ' (' + c.host + ':' + c.port + ')', value: c.id })))
+async function loadAdTunnels() {
+  try { adTunnels.value = (await api.get('/api/ssh/tunnels')) || [] } catch (e) { /* ignore */ }
+}
+async function createAdTunnel() {
+  if (!tunnelForm.connId) return toast('请选择 SSH 服务器', 'error')
+  adLoading.value = true
+  try {
+    await api.post('/api/ssh/tunnels', { connId: tunnelForm.connId, type: tunnelForm.type, localPort: Number(tunnelForm.localPort) || 0, remoteHost: tunnelForm.remoteHost.trim(), remotePort: Number(tunnelForm.remotePort) || 0 })
+    toast('隧道已创建', 'success')
+    await loadAdTunnels()
+  } catch (e) { toast(e.message, 'error', 6000) } finally { adLoading.value = false }
+}
+async function stopAdTunnel(t) {
+  try { await api.del('/api/ssh/tunnels/' + encodeURIComponent(t.id)); toast('隧道已停止', 'info'); await loadAdTunnels() } catch (e) { toast(e.message, 'error', 5000) }
 }
 
 function openTerminal(c) {
@@ -77,6 +99,8 @@ onMounted(async () => {
   if (!store.connections.length) await loadConnections().catch((e) => toast(e.message, 'error'))
   if (!fileConnId.value && sshList.value.length) fileConnId.value = sshList.value[0].id
   if (store.opsTab === 'files' && !fileConnId.value && sshList.value.length) fileConnId.value = sshList.value[0].id
+  if (!tunnelForm.connId && sshList.value.length) tunnelForm.connId = sshList.value[0].id
+  if (store.opsTab === 'tunnels') loadAdTunnels()
 })
 </script>
 
@@ -168,9 +192,57 @@ onMounted(async () => {
     <template v-else>
       <div class="sec-block">
         <div>
-          <h2>端口转发 <span class="muted">{{ tunnelConns.length }} 个连接配置了 SSH 隧道</span></h2>
-          <p>在新建 / 编辑数据库或 Redis 连接时选择 SSH 跳板机，连接时会自动建立本地端口转发；这里列出已配置的隧道关系。</p>
+          <h2>端口转发 <span class="muted">{{ adTunnels.filter((t) => t.running).length }} 个临时隧道运行中 · {{ tunnelConns.length }} 个连接配置了 SSH 隧道</span></h2>
+          <p>支持本地转发（本机端口 → 远程目标）、远程转发、动态 SOCKS5 代理；也可以给数据库/Redis 连接配置固定 SSH 跳板机。</p>
         </div>
+      </div>
+      <div class="card" style="flex-shrink: 0">
+        <div class="card-head">新建临时 SSH 隧道</div>
+        <div class="card-body">
+          <div class="map-row">
+            <label>SSH 服务器</label>
+            <div style="width: 220px"><DropSelect size="sm" :model-value="tunnelForm.connId" :options="sshOptions" @update:model-value="(v) => (tunnelForm.connId = v)" /></div>
+            <label>类型</label>
+            <div style="width: 160px"><DropSelect size="sm" :model-value="tunnelForm.type" :options="[{ label: '本地转发 -L', value: 'local' }, { label: '远程转发 -R', value: 'remote' }, { label: '动态 SOCKS5 -D', value: 'dynamic' }]" @update:model-value="(v) => (tunnelForm.type = v)" /></div>
+            <template v-if="tunnelForm.type === 'local'">
+              <label>本机端口（0 自动）</label><input v-model="tunnelForm.localPort" class="input mono" style="width: 110px; height: 28px" placeholder="如 13306" />
+              <label>目标主机</label><input v-model="tunnelForm.remoteHost" class="input mono" style="width: 160px; height: 28px" placeholder="10.0.0.5" />
+              <label>目标端口</label><input v-model="tunnelForm.remotePort" class="input mono" style="width: 90px; height: 28px" placeholder="3306" />
+            </template>
+            <template v-else-if="tunnelForm.type === 'remote'">
+              <label>远程监听端口</label><input v-model="tunnelForm.localPort" class="input mono" style="width: 110px; height: 28px" placeholder="如 18080" />
+              <label>转发到主机</label><input v-model="tunnelForm.remoteHost" class="input mono" style="width: 160px; height: 28px" placeholder="127.0.0.1" />
+              <label>转发到端口</label><input v-model="tunnelForm.remotePort" class="input mono" style="width: 100px; height: 28px" placeholder="如 80" />
+            </template>
+            <template v-else>
+              <label>SOCKS5 本机端口</label><input v-model="tunnelForm.localPort" class="input mono" style="width: 110px; height: 28px" placeholder="1080" />
+            </template>
+            <button class="btn btn-primary btn-sm" :disabled="adLoading" @click="createAdTunnel">{{ adLoading ? '创建中…' : '创建隧道' }}</button>
+          </div>
+        </div>
+      </div>
+      <div v-if="adTunnels.length" class="card" style="flex-shrink: 0">
+        <div class="card-head">临时隧道 <span class="hint">· {{ adTunnels.length }} 个</span></div>
+        <div class="card-body">
+          <div v-for="t in adTunnels" :key="t.id" class="tunnel-card" style="margin-bottom: 6px">
+            <div class="tunnel-main">
+              <div class="tunnel-name"><span class="dot" :class="{ ok: t.running }"></span> {{ t.connName }} <span class="badge badge-purple">{{ t.type === 'local' ? '本地转发' : t.type === 'remote' ? '远程转发' : 'SOCKS5' }}</span></div>
+              <div class="tunnel-flow">
+                <template v-if="t.type === 'local'">127.0.0.1:{{ t.localPort }} → {{ t.remoteHost }}:{{ t.remotePort }}</template>
+                <template v-else-if="t.type === 'remote'">远程 :{{ t.remotePort }} → {{ t.remoteHost }}:{{ t.localPort }}</template>
+                <template v-else>SOCKS5 代理 127.0.0.1:{{ t.localPort }}</template>
+                · {{ t.running ? '运行中' : '已停止' }}
+              </div>
+            </div>
+            <div class="tunnel-actions">
+              <button v-if="t.type === 'local'" class="btn btn-sm" @click="copyText('127.0.0.1:' + t.localPort, '本机地址')">复制本机地址</button>
+              <button class="btn btn-danger btn-sm" @click="stopAdTunnel(t)">停止</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="sec-block" style="flex-shrink: 0">
+        <div><h2 style="font-size: 13px">数据库 / Redis 固定隧道 <span class="muted">{{ tunnelConns.length }} 个</span></h2></div>
       </div>
       <div class="tunnel-list">
         <div v-for="c in tunnelConns" :key="c.id" class="tunnel-card">

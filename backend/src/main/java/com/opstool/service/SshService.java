@@ -1,7 +1,11 @@
 package com.opstool.service;
 
 import com.jcraft.jsch.JSch;
+import com.jcraft.jsch.ProxyHTTP;
+import com.jcraft.jsch.ProxySOCKS5;
 import com.jcraft.jsch.Session;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import com.opstool.model.ConnectionConfig;
 import com.opstool.store.ConnectionStore;
 import com.opstool.util.ApiException;
@@ -82,13 +86,30 @@ public class SshService {
             sshPort = c.port;
         }
         JSch jsch = new JSch();
+        if (c.privateKey != null && !c.privateKey.trim().isEmpty() && Files.exists(Paths.get(c.privateKey.trim()))) {
+            String kp = store.keyPass(c);
+            if (kp != null && !kp.isEmpty()) jsch.addIdentity(c.privateKey.trim(), kp);
+            else jsch.addIdentity(c.privateKey.trim());
+        }
         Session session = jsch.getSession(c.username == null ? "" : c.username, hp[0], sshPort);
         String pwd = store.password(c);
         if (pwd != null && !pwd.isEmpty()) {
             session.setPassword(pwd);
         }
+        String proxy = c.proxyUrl == null ? "" : c.proxyUrl.trim();
+        if (!proxy.isEmpty()) {
+            java.net.URI pu = java.net.URI.create(proxy);
+            String ph = pu.getHost();
+            int pp = pu.getPort() > 0 ? pu.getPort() : ("socks5".equalsIgnoreCase(pu.getScheme()) ? 1080 : 80);
+            if ("socks5".equalsIgnoreCase(pu.getScheme())) session.setProxy(new ProxySOCKS5(ph, pp));
+            else session.setProxy(new ProxyHTTP(ph, pp));
+        }
         session.setConfig("StrictHostKeyChecking", "no");
-        session.setConfig("PreferredAuthentications", "password,keyboard-interactive,publickey");
+        if ("key".equalsIgnoreCase(c.authType) || (c.privateKey != null && !c.privateKey.trim().isEmpty())) {
+            session.setConfig("PreferredAuthentications", "publickey,password,keyboard-interactive");
+        } else {
+            session.setConfig("PreferredAuthentications", "password,keyboard-interactive,publickey");
+        }
         session.connect(8000);
         return session;
     }
