@@ -3855,14 +3855,28 @@ onBeforeUnmount(() => {
 
       <!-- table tab -->
       <template v-else-if="activeTable">
-        <div class="sub-tabs" style="padding: 6px 12px 0">
-          <button class="sub-tab" :class="{ active: activeTable.subTab === 'data' }" @click="activeTable.subTab = 'data'">数据</button>
-          <button class="sub-tab" :class="{ active: activeTable.subTab === 'struct' }" @click="activeTable.subTab = 'struct'">结构</button>
-          <button class="sub-tab" :class="{ active: activeTable.subTab === 'ddl' }" @click="activeTable.subTab = 'ddl'">DDL</button>
-          <button class="sub-tab" :class="{ active: activeTable.subTab === 'index' }" @click="activeTable.subTab = 'index'">索引</button>
-          <span class="flex1"></span>
-          <button class="btn btn-ghost btn-sm icon-only" style="margin: 2px 2px" title="设计表" @click="openDesigner(activeTable.db, activeTable.table)"><Icon name="design" /></button>
-          <span class="hint" style="padding: 6px 4px">{{ activeTable.db }}.{{ activeTable.table }}</span>
+        <div class="tv-head">
+          <div class="tv-head-main">
+            <div class="tv-ico">▦</div>
+            <div class="tv-title-wrap">
+              <div class="tv-title">{{ activeTable.table }} <span class="tv-db-chip">{{ activeTable.db }}</span></div>
+              <div class="tv-sub">数据表 · {{ tableTotalText(activeTable) }} · 点击列头排序/筛选，双击编辑，支持多选复制粘贴</div>
+            </div>
+            <div class="tv-chips">
+              <span class="tv-chip emerald">列 {{ activeTable.data?.columns?.length || 0 }}</span>
+              <span class="tv-chip violet">行 {{ activeTable.data?.rows?.length || 0 }}</span>
+              <span v-if="activeTable.primaryKeys && activeTable.primaryKeys.length" class="tv-chip sky" :title="'主键：' + activeTable.primaryKeys.join(', ')">主键 {{ activeTable.primaryKeys.length }}</span>
+              <span v-if="!activeTable.editable" class="tv-chip amber">只读</span>
+              <span v-if="hasChanges(activeTable)" class="tv-chip rose">待保存 {{ Object.keys(activeTable.edits || {}).length + Object.values(activeTable.deleted || {}).filter(Boolean).length + (activeTable.newRows || []).length }}</span>
+            </div>
+            <button class="btn btn-sm tv-design-btn" title="打开表设计器" @click="openDesigner(activeTable.db, activeTable.table)"><Icon name="design" :size="13" /><span>设计表</span></button>
+          </div>
+          <div class="sub-tabs tv-tabs">
+            <button class="sub-tab" :class="{ active: activeTable.subTab === 'data' }" @click="activeTable.subTab = 'data'">▤ 数据</button>
+            <button class="sub-tab" :class="{ active: activeTable.subTab === 'struct' }" @click="activeTable.subTab = 'struct'">☷ 结构</button>
+            <button class="sub-tab" :class="{ active: activeTable.subTab === 'ddl' }" @click="activeTable.subTab = 'ddl'">⌗ DDL</button>
+            <button class="sub-tab" :class="{ active: activeTable.subTab === 'index' }" @click="activeTable.subTab = 'index'">◆ 索引</button>
+          </div>
         </div>
 
         <template v-if="activeTable.subTab === 'data'">
@@ -3917,19 +3931,19 @@ onBeforeUnmount(() => {
             <div class="td-data-main">
           <div class="table-toolbar">
             <div class="tt-left">
-              <button class="btn btn-sm icon-only" :class="{ 'btn-active': activeTable.showFilter }" title="筛选 & 排序" @click="toggleFilterPanel(activeTable)"><Icon name="filter" /></button>
+              <button class="btn btn-sm tv-tool-btn" :class="{ 'btn-active': activeTable.showFilter }" title="筛选 & 排序" @click="toggleFilterPanel(activeTable)"><Icon name="filter" :size="13" /><span>筛选 / 排序</span></button>
               <span v-if="!activeTable.editable" class="hint" style="color: var(--warn)">{{ activeTable.editableReason || '当前对象不支持行内编辑' }}</span>
               <span v-else-if="hasChanges(activeTable)" class="hint" style="color: var(--accent)">有未保存的修改，点击「保存更改」提交</span>
               <span v-else-if="!activeTable.primaryKeys.length" class="hint" style="color: var(--warn)" title="无主键表按全部字段匹配行，重复行只会影响其中 1 条">无主键表：可编辑，按全部字段匹配行（每行最多影响 1 条）</span>
               <span v-else class="hint">拖动 / Shift 选择多个单元格，点击列头选整列，右键统一修改，Ctrl+C / Ctrl+V 复制粘贴；拖动行号多选行；双击编辑</span>
             </div>
             <div class="tt-right">
-              <button class="btn btn-sm icon-only" title="导出 CSV" @click="exportTableCsv(activeTable)"><Icon name="csv" /></button>
-              <button class="btn btn-sm icon-only" title="导出 SQL" @click="exportTableSql(activeTable.db, activeTable.table)"><Icon name="sql" /></button>
-              <button class="btn btn-sm icon-only" title="刷新表数据" @click="reloadTable(activeTable)"><Icon name="refresh" /></button>
+              <button class="btn btn-sm tv-tool-btn" title="导出 CSV" @click="exportTableCsv(activeTable)"><Icon name="csv" :size="13" /><span>导出 CSV</span></button>
+              <button class="btn btn-sm tv-tool-btn" title="导出 SQL" @click="exportTableSql(activeTable.db, activeTable.table)"><Icon name="sql" :size="13" /><span>导出 SQL</span></button>
+              <button class="btn btn-sm tv-tool-btn" title="刷新表数据" @click="reloadTable(activeTable)"><Icon name="refresh" :size="13" /><span>刷新</span></button>
             </div>
           </div>
-          <div class="table-toolbar" style="padding-top: 0" v-if="(activeTable.appliedFilters || []).length || (activeTable.appliedSorts || []).length">
+          <div class="table-toolbar tv-applied-row" style="padding-top: 0" v-if="(activeTable.appliedFilters || []).length || (activeTable.appliedSorts || []).length">
             <div class="tt-left" style="flex: 1">
               <template v-if="(activeTable.appliedFilters || []).length">
                 <span class="hint">筛选</span>
@@ -3976,7 +3990,7 @@ onBeforeUnmount(() => {
               <button class="btn btn-ghost btn-sm icon-only" title="关闭提示" @click="clearTableError(activeTable)"><Icon name="x" :size="12" /></button>
             </div>
             <div class="grid-scroll tbl-grid" tabindex="0" @keydown="onGridKeydown(activeTable, $event)">
-            <table class="data-table tbl-data" :class="{ 'row-dragging': activeTable.dragging }">
+            <table class="data-table tbl-data tv-data-table" :class="{ 'row-dragging': activeTable.dragging }">
               <thead>
                 <tr>
                   <th class="row-idx">#</th>
@@ -4097,7 +4111,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </div>
-          <div class="grid-foot">
+          <div class="grid-foot tv-grid-foot">
             <div class="grid-foot-left">
               <div class="foot-actions">
                 <span class="foot-act-wrap" v-tip="'新增行 (Ins)'"><button class="btn btn-sm icon-only foot-act" :disabled="!activeTable.editable" aria-label="新增行" @click="addRow(activeTable)"><Icon name="rowsAdd" :size="15" /></button></span>
@@ -4200,16 +4214,30 @@ onBeforeUnmount(() => {
       <!-- database objects tab (Navicat-style): tables by default, saved SQL list under 查询 -->
       <template v-else-if="activeDbObj">
         <div class="dbobj-pane">
-          <div class="dbobj-head">
-            <div class="sub-tabs dbobj-tabs">
-              <button class="sub-tab" :class="{ active: activeDbObj.subTab === 'tables' }" @click="activeDbObj.subTab = 'tables'">表 <span class="dbobj-cnt">{{ catCount(activeDbObj.db, 'tables') }}</span></button>
-              <button class="sub-tab" :class="{ active: activeDbObj.subTab === 'views' }" @click="activeDbObj.subTab = 'views'">视图 <span class="dbobj-cnt">{{ catCount(activeDbObj.db, 'views') }}</span></button>
-              <button class="sub-tab" :class="{ active: activeDbObj.subTab === 'queries' }" @click="activeDbObj.subTab = 'queries'">查询 <span class="dbobj-cnt">{{ catCount(activeDbObj.db, 'queries') }}</span></button>
+          <div class="dbo-hero">
+            <div class="dbo-hero-main">
+              <div class="dbo-hero-icon">🗄️</div>
+              <div>
+                <div class="dbo-hero-title">{{ activeDbObj.db }}</div>
+                <div class="dbo-hero-sub">数据库对象列表 · 选中后可单击打开、双击进入或右键更多操作</div>
+              </div>
+            </div>
+            <div class="dbo-stat-row">
+              <button class="dbo-stat emerald" :class="{ on: activeDbObj.subTab === 'tables' }" @click="activeDbObj.subTab = 'tables'"><span class="dbo-stat-ico">▦</span><span class="dbo-stat-l">数据表</span><b>{{ catCount(activeDbObj.db, 'tables') }}</b></button>
+              <button class="dbo-stat violet" :class="{ on: activeDbObj.subTab === 'views' }" @click="activeDbObj.subTab = 'views'"><span class="dbo-stat-ico">◫</span><span class="dbo-stat-l">视图</span><b>{{ catCount(activeDbObj.db, 'views') }}</b></button>
+              <button class="dbo-stat amber" :class="{ on: activeDbObj.subTab === 'queries' }" @click="activeDbObj.subTab = 'queries'"><span class="dbo-stat-ico">⌕</span><span class="dbo-stat-l">查询</span><b>{{ catCount(activeDbObj.db, 'queries') }}</b></button>
+            </div>
+          </div>
+          <div class="dbobj-head dbo-head">
+            <div class="sub-tabs dbobj-tabs dbo-tabs">
+              <button class="sub-tab" :class="{ active: activeDbObj.subTab === 'tables' }" @click="activeDbObj.subTab = 'tables'">▦ 表 <span class="dbobj-cnt">{{ catCount(activeDbObj.db, 'tables') }}</span></button>
+              <button class="sub-tab" :class="{ active: activeDbObj.subTab === 'views' }" @click="activeDbObj.subTab = 'views'">◫ 视图 <span class="dbobj-cnt">{{ catCount(activeDbObj.db, 'views') }}</span></button>
+              <button class="sub-tab" :class="{ active: activeDbObj.subTab === 'queries' }" @click="activeDbObj.subTab = 'queries'">⌕ 查询 <span class="dbobj-cnt">{{ catCount(activeDbObj.db, 'queries') }}</span></button>
             </div>
             <span class="flex1"></span>
-            <input v-model.trim="activeDbObj.search" class="input dbobj-search" :placeholder="activeDbObj.subTab === 'queries' ? '搜索查询名称 / SQL' : '搜索名称 / 注释'" />
+            <input v-model.trim="activeDbObj.search" class="input dbobj-search dbo-search" :placeholder="activeDbObj.subTab === 'queries' ? '搜索查询名称 / SQL' : '搜索表 / 视图名称、注释'" />
             <button v-if="activeDbObj.subTab === 'queries'" class="btn btn-primary btn-sm" @click="newQuery(activeDbObj.db)">＋ 新建查询</button>
-            <button v-else class="btn btn-sm icon-only" title="刷新数据库对象" @click="refreshDbObjects(activeDbObj.db)"><Icon name="refresh" /></button>
+            <button v-else class="btn btn-sm dbo-refresh-btn" title="刷新数据库对象" @click="refreshDbObjects(activeDbObj.db)"><Icon name="refresh" :size="13" /><span>刷新</span></button>
           </div>
 
           <template v-if="activeDbObj.subTab === 'tables'">
@@ -4227,14 +4255,14 @@ onBeforeUnmount(() => {
             </div>
             <div v-else-if="!objects[activeDbObj.db]" class="loading-box"><span class="spin lg"></span><span>正在加载 {{ activeDbObj.db }} 的{{ activeDbObj.subTab === 'views' ? '视图' : '表' }}列表…</span></div>
             <div v-else class="grid-scroll">
-              <table class="data-table dbobj-table">
+              <table class="data-table dbobj-table dbo-table">
                 <thead>
                   <tr>
                     <th class="row-idx">#</th>
-                    <th>名称</th>
-                    <th style="width: 110px">行数(约)</th>
+                    <th>表名称</th>
+                    <th style="width: 120px">行数(约)</th>
                     <th>注释</th>
-                    <th style="width: 112px">操作</th>
+                    <th style="width: 150px">操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -4247,11 +4275,11 @@ onBeforeUnmount(() => {
                     @contextmenu.prevent.stop="tableCtx($event, activeDbObj.db, t)"
                   >
                     <td class="row-idx">{{ i + 1 }}</td>
-                    <td><span class="dbobj-name">▦ {{ t.name }}</span></td>
-                    <td class="dbobj-num">{{ t.rows ?? '—' }}</td>
-                    <td style="font-family: var(--sans)">{{ t.comment || '' }}</td>
-                    <td class="dbobj-actions" @click.stop>
-                      <button class="btn btn-ghost btn-sm" @click="openTable(activeDbObj.db, t.name)">打开</button>
+                    <td><div class="dbo-obj-cell"><span class="dbo-obj-ico table">▦</span><div class="dbo-obj-main"><span class="dbobj-name">{{ t.name }}</span><span class="dbo-obj-tag table">TABLE</span></div></div></td>
+                    <td class="dbobj-num"><span class="dbo-row-badge">{{ t.rows ?? '—' }}</span></td>
+                    <td class="dbo-comment">{{ t.comment || '—' }}</td>
+                    <td class="dbobj-actions dbo-actions" @click.stop>
+                      <button class="btn btn-primary btn-sm dbo-btn-open" @click="openTable(activeDbObj.db, t.name)">打开</button>
                       <button class="btn btn-ghost btn-sm" @click="openDesigner(activeDbObj.db, t.name)">设计</button>
                     </td>
                   </tr>
@@ -4278,13 +4306,13 @@ onBeforeUnmount(() => {
             </div>
             <div v-else-if="!objects[activeDbObj.db]" class="loading-box"><span class="spin lg"></span><span>正在加载 {{ activeDbObj.db }} 的{{ activeDbObj.subTab === 'views' ? '视图' : '表' }}列表…</span></div>
             <div v-else class="grid-scroll">
-              <table class="data-table dbobj-table">
+              <table class="data-table dbobj-table dbo-table">
                 <thead>
                   <tr>
                     <th class="row-idx">#</th>
-                    <th>名称</th>
+                    <th>视图名称</th>
                     <th>注释</th>
-                    <th style="width: 84px">操作</th>
+                    <th style="width: 120px">操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -4297,10 +4325,10 @@ onBeforeUnmount(() => {
                     @contextmenu.prevent.stop="viewCtx($event, activeDbObj.db, v)"
                   >
                     <td class="row-idx">{{ i + 1 }}</td>
-                    <td><span class="dbobj-name">◫ {{ v.name }}</span></td>
-                    <td style="font-family: var(--sans)">{{ v.comment || '' }}</td>
-                    <td class="dbobj-actions" @click.stop>
-                      <button class="btn btn-ghost btn-sm" @click="openTable(activeDbObj.db, v.name)">打开</button>
+                    <td><div class="dbo-obj-cell"><span class="dbo-obj-ico view">◫</span><div class="dbo-obj-main"><span class="dbobj-name">{{ v.name }}</span><span class="dbo-obj-tag view">VIEW</span></div></div></td>
+                    <td class="dbo-comment">{{ v.comment || '—' }}</td>
+                    <td class="dbobj-actions dbo-actions" @click.stop>
+                      <button class="btn btn-primary btn-sm dbo-btn-open" @click="openTable(activeDbObj.db, v.name)">打开</button>
                     </td>
                   </tr>
                   <tr v-if="!filteredDbViews(activeDbObj).length">
@@ -4317,13 +4345,13 @@ onBeforeUnmount(() => {
               <button class="btn btn-primary btn-sm" @click="newQuery(activeDbObj.db)">＋ 新建查询</button>
             </div>
             <div v-else class="grid-scroll">
-              <table class="data-table dbobj-table">
+              <table class="data-table dbobj-table dbo-table">
                 <thead>
                   <tr>
                     <th class="row-idx">#</th>
-                    <th>名称</th>
+                    <th>查询名称 / SQL</th>
                     <th style="width: 170px">修改日期</th>
-                    <th style="width: 132px">操作</th>
+                    <th style="width: 200px">操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -4337,13 +4365,18 @@ onBeforeUnmount(() => {
                   >
                     <td class="row-idx">{{ i + 1 }}</td>
                     <td>
-                      <span class="dbobj-name">⌕ {{ sq.name }}</span>
-                      <span class="dbobj-sql-hint" :title="sq.sql">{{ (sq.sql || '').replace(/\s+/g, ' ').slice(0, 80) }}</span>
+                      <div class="dbo-obj-cell">
+                        <span class="dbo-obj-ico query">⌕</span>
+                        <div class="dbo-obj-main">
+                          <span class="dbobj-name">{{ sq.name }}</span>
+                          <span class="dbobj-sql-hint" :title="sq.sql">{{ (sq.sql || '').replace(/\s+/g, ' ').slice(0, 100) }}</span>
+                        </div>
+                      </div>
                     </td>
-                    <td class="dbobj-num">{{ fmtTime(sq.updatedAt) }}</td>
-                    <td class="dbobj-actions" @click.stop>
-                      <button class="btn btn-ghost btn-sm" @click="openSavedQuery(sq)">打开</button>
-                      <button class="btn btn-ghost btn-sm" @click="openSavedQuery(sq); nextTick(() => runQuery())">运行</button>
+                    <td class="dbobj-num dbo-comment">{{ fmtTime(sq.updatedAt) }}</td>
+                    <td class="dbobj-actions dbo-actions" @click.stop>
+                      <button class="btn btn-sm dbo-btn-open" @click="openSavedQuery(sq)">打开</button>
+                      <button class="btn btn-primary btn-sm dbo-btn-open" @click="openSavedQuery(sq); nextTick(() => runQuery())">运行</button>
                       <button class="btn btn-ghost btn-sm danger" @click="deleteSavedQuery(sq)">删除</button>
                     </td>
                   </tr>
@@ -4352,7 +4385,7 @@ onBeforeUnmount(() => {
             </div>
           </template>
 
-          <div class="grid-foot">
+          <div class="grid-foot dbo-foot">
             <span>
               数据库：{{ activeDbObj.db }} ·
               <template v-if="activeDbObj.subTab === 'tables'">共 {{ filteredDbTables(activeDbObj).length }} 张表</template>
