@@ -2802,3 +2802,7 @@ html[data-theme="dark"] .toast{background:linear-gradient(135deg,#1e293b,#334155
   .brand-sub,.accent-switcher{display:none}
   .topbar .top-cmdk-btn{display:none}
 }
+
+.qt-smart-btn{padding:0 9px;color:#6d28d9;background:rgba(139,92,246,.08);border-color:rgba(139,92,246,.18);font-weight:700}
+.qt-smart-btn:hover{color:#5b21b6;background:rgba(139,92,246,.14);border-color:rgba(139,92,246,.3)}
+html[data-theme="dark"] .qt-smart-btn{color:#c4b5fd;background:rgba(139,92,246,.16);border-color:rgba(139,92,246,.3)}

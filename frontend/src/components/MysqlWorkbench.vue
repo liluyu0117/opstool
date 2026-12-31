@@ -3222,6 +3222,7 @@ function sqlContextMenu(ev) {
     } },
     { label: hasSel ? '解释选中的 SQL' : '解释 SQL', icon: '?', action: () => explainQuery(hasSel ? sel : null) },
     { label: '保存到 SQL 库…', icon: '★', action: () => saveSqlToLibrary() },
+    { label: '打开 SQL 助手（片段 / 查询构建 / AI）', icon: '✨', action: () => { smartModal = { tab: 'ai' } } },
     { sep: true },
     { label: '剪切', icon: '✁', action: () => editorCmd('cut') },
     { label: '复制', icon: '⧉', action: () => editorCmd('copy') },
@@ -3704,7 +3705,7 @@ onBeforeUnmount(() => {
             <button class="qt-btn icon-only" title="保存查询" @click="saveQuery"><Icon name="save" /></button>
             <button class="qt-btn icon-only" title="另存为" @click="saveQueryAs"><Icon name="saveAs" /></button>
             <button class="qt-btn icon-only" title="保存到 SQL 库" @click="saveSqlToLibrary"><Icon name="star" /></button>
-            <button class="qt-btn icon-only" title="SQL 片段 / 查询构建 / AI 助手" @click="smartModal = { tab: 'snippets' }"><Icon name="star" :size="14" /></button>
+            <button class="qt-btn qt-smart-btn" title="SQL 助手：SQL 片段 / 查询构建 / AI 助手" @click="smartModal = { tab: 'snippets' }"><Icon name="ai" :size="14" /><span>SQL 助手</span></button>
             <button class="qt-btn icon-only" title="查询记录" @click="historyOpen = true"><Icon name="history" /></button>
             <button class="qt-btn icon-only" title="从 SQL 库打开" @click="openSqlLibPicker"><Icon name="sql" /></button>
             <span class="flex1"></span>
