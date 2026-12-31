@@ -2749,7 +2749,8 @@ html[data-theme="dark"] .modal,html[data-theme="dark"] .map-modal{box-shadow:0 2
 .accent-card:hover{border-color:var(--border);transform:translateY(-1px)}
 .accent-card.on{border-color:var(--a1);color:var(--text);box-shadow:0 0 0 3px rgba(16,185,129,.12)}
 .accent-preview{width:24px;height:24px;border-radius:8px;display:inline-block;box-shadow:0 4px 10px rgba(15,23,42,.12)}
-.api-side,.api-main,.docker-panel{border-radius:15px;border:1px solid var(--border-soft);background:var(--panel);box-shadow:var(--shadow)}
+.api-side,.docker-panel{border-radius:15px;border:1px solid var(--border-soft);background:var(--panel);box-shadow:var(--shadow)}
+.api-main{border-radius:15px;border:1px solid var(--border-soft);background:var(--panel);box-shadow:var(--shadow);padding:12px 14px;overflow:hidden}
 .api-side-item.on,.api-tree-item.on{background:linear-gradient(100deg,rgba(139,92,246,.11),rgba(14,165,233,.05));border-color:rgba(139,92,246,.22)}
 .sqlw-root{background:transparent}
 .sqlw-editor,.sqlw-name,.sqlw-desc,.sqlw-tags{border-radius:10px}
