@@ -231,6 +231,55 @@ public class PlanStore {
                     norm.put("status", st.isEmpty() ? "todo" : st);
                     String prio = str(r.get("prio")).trim();
                     norm.put("prio", prio.isEmpty() ? "normal" : prio);
+                    List<Map<String, Object>> branches = new ArrayList<>();
+                    List<String> branchKeys = new ArrayList<>();
+                    if (r.get("branches") instanceof List<?> blist) {
+                        for (Object bo : blist) {
+                            String side = "frontend";
+                            String name = "";
+                            if (bo instanceof Map<?, ?> bm) {
+                                Map<String, Object> b = stringKeyMap(bm);
+                                side = "backend".equals(str(b.get("side")).trim()) ? "backend" : "frontend";
+                                name = str(b.get("name")).trim();
+                            } else if (bo != null) {
+                                name = str(bo).trim();
+                            }
+                            if (name.isEmpty()) {
+                                continue;
+                            }
+                            if (name.length() > 200) {
+                                name = name.substring(0, 200);
+                            }
+                            String bkey = side + "|" + name;
+                            if (branchKeys.contains(bkey)) {
+                                continue;
+                            }
+                            branchKeys.add(bkey);
+                            Map<String, Object> bn = new LinkedHashMap<>();
+                            bn.put("side", side);
+                            bn.put("name", name);
+                            branches.add(bn);
+                        }
+                    }
+                    norm.put("branches", branches);
+                    List<String> services = new ArrayList<>();
+                    Object svcRaw = r.get("services");
+                    if (svcRaw instanceof List<?> slist) {
+                        for (Object so : slist) {
+                            String sv = str(so).trim();
+                            if (!sv.isEmpty() && sv.length() <= 100 && !services.contains(sv) && services.size() < 100) {
+                                services.add(sv);
+                            }
+                        }
+                    } else if (svcRaw instanceof String sstr) {
+                        for (String part : sstr.split("[,，;；\\n]")) {
+                            String sv = part.trim();
+                            if (!sv.isEmpty() && sv.length() <= 100 && !services.contains(sv) && services.size() < 100) {
+                                services.add(sv);
+                            }
+                        }
+                    }
+                    norm.put("services", services);
                     out.add(norm);
                 }
             }

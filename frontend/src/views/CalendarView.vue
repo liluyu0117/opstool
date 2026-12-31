@@ -516,6 +516,46 @@ function initCalendarPage() {
     return out
   }
   function findReqEntry(id) { return allReqEntries().find((e) => e.req.id === id) || null }
+  function reqBranchList(req) {
+    if (!req || !Array.isArray(req.branches)) return []
+    const out = []
+    for (const b of req.branches) {
+      if (b == null) continue
+      if (typeof b === 'string') {
+        const name = b.trim()
+        if (name) out.push({ side: 'frontend', name })
+      } else {
+        const name = String(b.name || '').trim()
+        if (!name) continue
+        const side = (b.side === 'backend') ? 'backend' : 'frontend'
+        out.push({ side, name })
+      }
+    }
+    return out
+  }
+  function reqBranchLabel(b) {
+    const side = b.side === 'backend' ? '后端' : '前端'
+    return side + ' · ' + b.name
+  }
+  function reqServiceList(req) {
+    if (!req || !Array.isArray(req.services)) return []
+    return req.services.map((x) => String(x == null ? '' : x).trim()).filter(Boolean)
+  }
+  function reqExtraHtml(req) {
+    const services = reqServiceList(req)
+    const branches = reqBranchList(req)
+    if (!services.length && !branches.length) return ''
+    let h = '<div class="req-extra">'
+    if (services.length) {
+      h += '<div class="req-extra-row"><span class="req-extra-k">服务</span>' +
+        services.map((x) => '<span class="req-chip svc" title="' + escapeHtml(x) + '">' + escapeHtml(x) + '</span>').join('') + '</div>'
+    }
+    if (branches.length) {
+      h += '<div class="req-extra-row"><span class="req-extra-k">分支</span>' +
+        branches.map((b) => '<span class="req-chip branch" title="' + escapeHtml(reqBranchLabel(b)) + '">' + escapeHtml(reqBranchLabel(b)) + '</span>').join('') + '</div>'
+    }
+    return h + '</div>'
+  }
   function removeReqEntry(id) {
     for (const v of state.versions) {
       if (v.requirements.some((r) => r.id === id)) { v.requirements = v.requirements.filter((r) => r.id !== id); return }
@@ -1149,7 +1189,10 @@ function initCalendarPage() {
       }
       if (state.reqPrioFilter !== 'all' && req.prio !== state.reqPrioFilter) return false
       if (kw) {
-        const hay = [req.title, req.content, req.owner, version ? version.name : '需求池'].join(' ').toLowerCase()
+        const hay = [
+          req.title, req.content, req.owner, version ? version.name : '需求池',
+          reqServiceList(req).join(' '), reqBranchList(req).map(reqBranchLabel).join(' ')
+        ].join(' ').toLowerCase()
         if (!hay.includes(kw)) return false
       }
       return true
@@ -1201,6 +1244,7 @@ function initCalendarPage() {
             (showVerTag ? (version ? '<span class="kb-ver">🏷 ' + escapeHtml(version.name) + ' · ' + version.date + '</span>' : '<span class="kb-ver none">未关联版本</span>') : '') +
             '<span class="req-actions"><button class="btn" data-edit-req="' + req.id + '" style="height:24px;padding:0 8px;font-size:11px">编辑</button><button class="btn-danger" data-del-req="' + req.id + '" style="height:24px;padding:0 8px;font-size:11px">删除</button></span></div>' +
             '<div class="req-content">' + escapeHtml(req.content || '（暂无内容说明）') + '</div>' +
+            reqExtraHtml(req) +
             '<div class="req-meta"><span>负责人：' + escapeHtml(req.owner || '—') + '</span></div></div>'
         }).join('') + '</div>'
       } else {
@@ -1214,6 +1258,7 @@ function initCalendarPage() {
                 '<span class="kb-actions"><button class="kb-mini" data-edit-req="' + req.id + '">编辑</button><button class="kb-mini" data-del-req="' + req.id + '">删除</button></span></div>' +
                 '<div class="kb-card-title">' + escapeHtml(req.title) + '</div>' +
                 '<div class="kb-card-content">' + escapeHtml(req.content || '（暂无内容说明）') + '</div>' +
+                reqExtraHtml(req) +
                 '<div class="kb-card-foot">' + (showVerTag ? (version ? '<span class="kb-ver">🏷 ' + escapeHtml(version.name) + ' · ' + version.date + '</span>' : '<span class="kb-ver none">未关联版本</span>') : '') + '<span>负责人 ' + escapeHtml(req.owner || '—') + '</span></div></div>'
             }).join('') : '<div class="kb-empty">暂无需求</div>') +
             '</div></div>'
@@ -1419,6 +1464,9 @@ function initCalendarPage() {
     const r = entry ? entry.req : null
     let rstatus = r ? r.status : 'todo'
     let rprio = r ? r.prio : 'normal'
+    let rServices = r ? reqServiceList(r) : []
+    let rBranches = r ? reqBranchList(r).map((b) => ({ side: b.side, name: b.name })) : []
+    if (!rBranches.length) rBranches = [{ side: 'frontend', name: '' }]
     const verOpts = [{ id: 'backlog', label: '未关联版本（需求池）' }].concat(state.versions.map((v) => ({ id: v.id, label: v.name + ' · ' + v.date + '（' + ((VER_STATUS[v.status] || {}).label || '') + '）' })))
     const curVerId = r ? (entry.version ? entry.version.id : 'backlog') : (presetVersionId || 'backlog')
     $('#modalRoot').innerHTML =
@@ -1431,7 +1479,96 @@ function initCalendarPage() {
       '<div class="form-row"><label>所属版本</label>' + selectFieldHtml('rVer', verOpts.map((o) => ({ label: o.label, value: o.id })), curVerId, { searchable: true }) + '</div>' +
       '<div class="form-row"><label>状态</label><div class="prio-grp" id="rStatusG">' + Object.keys(REQ_STATUS).map((k) => '<button type="button" data-s="' + k + '" class="' + (rstatus === k ? 'on' : '') + '">' + REQ_STATUS[k].label + '</button>').join('') + '</div></div>' +
       '<div class="form-row"><label>优先级</label><div class="prio-grp" id="rPrioG">' + Object.keys(REQ_PRIO).map((k) => '<button type="button" data-p="' + k + '" class="' + (rprio === k ? 'on' : '') + '">' + REQ_PRIO[k] + '</button>').join('') + '</div></div>' +
+      '<div class="form-row form-row-top"><label>涉及服务</label><div class="req-svc-box" id="rSvcBox"><span class="req-svc-chips" id="rSvcChips"></span><input class="req-tag-input" id="rSvcInput" placeholder="输入服务名后回车添加，可逗号分隔多个" /></div></div>' +
+      '<div class="form-row form-row-top"><label>开发分支</label><div class="req-branch-list" id="rBranchList"><div id="rBranchRows"></div><button type="button" class="btn btn-sm req-add-branch" id="rAddBranch">＋ 添加分支</button></div></div>' +
       '</div><div class="modal-foot"><span class="spacer"></span><button class="btn" id="mCancel">取消</button><button class="btn-primary" id="mSave">' + (r ? '保存修改' : '创建需求') + '</button></div></div></div>'
+
+    function renderSvcChips() {
+      const box = $('#rSvcChips')
+      if (!box) return
+      box.innerHTML = rServices.map((sv, i) => '<span class="req-svc-chip" title="' + escapeHtml(sv) + '"><span>' + escapeHtml(sv) + '</span><button type="button" data-rm-svc="' + i + '" title="移除">×</button></span>').join('')
+    }
+    function addServicesFromInput() {
+      const inp = $('#rSvcInput')
+      if (!inp) return
+      const raw = inp.value || ''
+      if (!raw.trim()) return
+      const parts = raw.split(/[,，;；\n]+/).map((x) => x.trim()).filter(Boolean)
+      let changed = false
+      for (const p of parts) {
+        const val = p.slice(0, 80)
+        if (val && !rServices.includes(val) && rServices.length < 100) {
+          rServices.push(val)
+          changed = true
+        }
+      }
+      inp.value = ''
+      if (changed) renderSvcChips()
+    }
+    function renderBranchRows() {
+      const box = $('#rBranchRows')
+      if (!box) return
+      if (!rBranches.length) {
+        box.innerHTML = '<div class="req-branch-empty">暂无分支记录，点击下方添加</div>'
+        return
+      }
+      box.innerHTML = rBranches.map((b, i) =>
+        '<div class="req-branch-row" data-bi="' + i + '">' +
+        '<span class="req-branch-side">' +
+        '<button type="button" data-bside="frontend" class="' + (b.side !== 'backend' ? 'on' : '') + '">前端</button>' +
+        '<button type="button" data-bside="backend" class="' + (b.side === 'backend' ? 'on' : '') + '">后端</button>' +
+        '</span>' +
+        '<input class="req-branch-name mono" data-bname="' + i + '" placeholder="分支名，如 feature/order-refactor" value="' + escapeHtml(b.name || '') + '" />' +
+        '<button type="button" class="req-del-btn" data-del-branch="' + i + '" title="移除该分支">×</button>' +
+        '</div>'
+      ).join('')
+      $$('#rBranchRows [data-bside]').forEach((btn) => {
+        btn.onclick = () => {
+          const row = btn.closest('.req-branch-row')
+          const i = Number(row.dataset.bi)
+          const side = btn.dataset.bside === 'backend' ? 'backend' : 'frontend'
+          if (rBranches[i]) rBranches[i].side = side
+          renderBranchRows()
+        }
+      })
+      $$('#rBranchRows [data-bname]').forEach((inp) => {
+        inp.oninput = () => {
+          const i = Number(inp.dataset.bname)
+          if (rBranches[i]) rBranches[i].name = inp.value
+        }
+      })
+      $$('#rBranchRows [data-del-branch]').forEach((btn) => {
+        btn.onclick = () => {
+          const i = Number(btn.dataset.delBranch)
+          rBranches.splice(i, 1)
+          renderBranchRows()
+        }
+      })
+    }
+    renderSvcChips()
+    renderBranchRows()
+    $('#rSvcChips').onclick = (e) => {
+      const btn = e.target.closest('[data-rm-svc]')
+      if (!btn) return
+      rServices.splice(Number(btn.dataset.rmSvc), 1)
+      renderSvcChips()
+    }
+    $('#rSvcInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ',' || e.key === '，') {
+        e.preventDefault()
+        addServicesFromInput()
+      } else if (e.key === 'Backspace' && !e.target.value && rServices.length) {
+        rServices.pop()
+        renderSvcChips()
+      }
+    })
+    $('#rSvcInput').addEventListener('blur', addServicesFromInput)
+    $('#rAddBranch').onclick = () => {
+      rBranches.push({ side: 'frontend', name: '' })
+      renderBranchRows()
+      const inputs = $$('#rBranchRows .req-branch-name')
+      if (inputs.length) inputs[inputs.length - 1].focus()
+    }
     $$('#rStatusG button').forEach((b) => {
       b.onclick = () => {
         rstatus = b.dataset.s
@@ -1458,7 +1595,16 @@ function initCalendarPage() {
       const targetVerId = $('#rVer').value
       const targetVersion = state.versions.find((v) => v.id === targetVerId) || null
       const targetContainer = targetVersion ? targetVersion.requirements : state.backlog
-      const data = { title, content: $('#rContent').value.trim(), owner: $('#rOwner').value.trim(), status: rstatus, prio: rprio }
+      addServicesFromInput()
+      const services = rServices.map((x) => String(x || '').trim()).filter(Boolean).filter((x, i, arr) => arr.indexOf(x) === i)
+      const branches = []
+      for (const b of rBranches) {
+        const name = String(b && b.name != null ? b.name : '').trim()
+        if (!name) continue
+        const side = b.side === 'backend' ? 'backend' : 'frontend'
+        if (!branches.some((x) => x.side === side && x.name === name)) branches.push({ side, name })
+      }
+      const data = { title, content: $('#rContent').value.trim(), owner: $('#rOwner').value.trim(), status: rstatus, prio: rprio, services, branches }
       if (r) {
         const oldVersion = entry.version
         const wasBacklog = !oldVersion

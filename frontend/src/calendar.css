@@ -194,11 +194,11 @@
 
   /* modal */
   .cal-page .modal-mask{position:fixed;inset:0;background:rgba(15,23,42,0.38);display:flex;align-items:center;justify-content:center;z-index:50;backdrop-filter:blur(2px)}
-  .cal-page .modal{width:480px;max-width:94vw;background:var(--panel);border-radius:14px;box-shadow:0 30px 80px rgba(15,23,42,0.28);overflow:hidden;animation:calPop .16s ease-out}
+  .cal-page .modal{width:480px;max-width:94vw;max-height:92vh;display:flex;flex-direction:column;background:var(--panel);border-radius:14px;box-shadow:0 30px 80px rgba(15,23,42,0.28);overflow:hidden;animation:calPop .16s ease-out}
   @keyframes calPop{from{transform:scale(.97);opacity:.6}to{transform:scale(1);opacity:1}}
   .cal-page .modal-head{display:flex;align-items:center;justify-content:space-between;padding:14px 16px 10px}
   .cal-page .modal-head h3{margin:0;font-size:14px;font-weight:700}
-  .cal-page .modal-body{padding:4px 16px 12px;display:flex;flex-direction:column;gap:10px}
+  .cal-page .modal-body{padding:4px 16px 12px;display:flex;flex-direction:column;gap:10px;overflow:auto;min-height:0}
   .cal-page .form-row{display:grid;grid-template-columns:64px 1fr;align-items:center;gap:10px}
   .cal-page .form-row label{font-size:12px;color:var(--text-dim);text-align:right}
   .cal-page .form-row input,.cal-page .form-row select,.cal-page .form-row textarea{width:100%;height:32px;padding:0 9px;border:1px solid var(--border);border-radius:7px;background:var(--panel-3);outline:none;font-size:12.5px}
@@ -478,3 +478,38 @@ html[data-theme="dark"] .cal-page .wk-hours{background:rgba(14,165,233,0.16);col
 .cal-page .vd-actions{gap:6px}
 html[data-theme="dark"] .cal-page .form-row .ds-trigger{background:var(--panel-3)}
 html[data-theme="dark"] .cal-page .form-row .ds-trigger:hover:not(:disabled),html[data-theme="dark"] .cal-page .form-row .ds-trigger.open,html[data-theme="dark"] .cal-page .form-row .ds-trigger:focus-visible{background:var(--panel)}
+
+
+/* ---- 需求：涉及服务 / 开发分支记录 ---- */
+.cal-page .form-row-top{align-items:start}
+.cal-page .form-row-top > label{padding-top:7px}
+.cal-page .req-svc-box{display:flex;flex-wrap:wrap;align-items:center;gap:5px;min-height:32px;padding:4px 6px;border:1px solid var(--border);border-radius:7px;background:var(--panel-3);min-width:0}
+.cal-page .req-svc-box:focus-within{border-color:rgba(32,187,54,0.55);box-shadow:0 0 0 3px rgba(32,187,54,0.1);background:var(--panel)}
+.cal-page .req-svc-chips{display:contents}
+.cal-page .req-svc-chip{display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 4px 0 7px;border-radius:5px;background:rgba(14,165,233,0.1);border:1px solid rgba(14,165,233,0.24);color:#0e7490;font-size:11px;font-weight:600;max-width:180px}
+.cal-page .req-svc-chip > span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cal-page .req-svc-chip button{border:none;background:transparent;color:inherit;padding:0 2px;font-size:12px;line-height:1;cursor:pointer;opacity:.7;height:auto}
+.cal-page .req-svc-chip button:hover{opacity:1}
+.cal-page .form-row .req-tag-input{flex:1;min-width:130px;height:22px;padding:0 3px;border:none;background:transparent;box-shadow:none;font-size:12px}
+.cal-page .form-row .req-tag-input:focus{border:none;box-shadow:none;background:transparent}
+.cal-page .req-branch-list{display:flex;flex-direction:column;gap:6px;min-width:0}
+.cal-page #rBranchRows{display:flex;flex-direction:column;gap:6px}
+.cal-page .req-branch-row{display:flex;align-items:center;gap:5px;min-width:0}
+.cal-page .req-branch-side{display:inline-flex;flex-shrink:0;background:var(--panel-3);border:1px solid var(--border);border-radius:7px;padding:2px;gap:1px}
+.cal-page .req-branch-side button{height:24px;padding:0 7px;border:none;border-radius:5px;background:transparent;color:var(--text-dim);font-size:11px;cursor:pointer;white-space:nowrap;flex:none}
+.cal-page .req-branch-side button.on{background:rgba(124,58,237,0.12);color:#6d28d9;font-weight:650}
+.cal-page .form-row .req-branch-row input{flex:1;min-width:0;height:30px;font-family:var(--mono);font-size:11.5px}
+.cal-page .req-del-btn{width:25px;height:25px;border:1px solid var(--border-soft);border-radius:6px;background:var(--panel);color:var(--text-faint);font-size:12px;flex-shrink:0;cursor:pointer;padding:0}
+.cal-page .req-del-btn:hover{color:#b91c1c;border-color:rgba(220,38,38,0.35);background:rgba(220,38,38,0.06)}
+.cal-page .req-add-branch{align-self:flex-start;height:26px;padding:0 9px;font-size:11.5px}
+.cal-page .req-branch-empty{font-size:11px;color:var(--text-faint);padding:1px 0}
+.cal-page .req-extra{display:flex;flex-direction:column;gap:3px}
+.cal-page .req-extra-row{display:flex;align-items:center;gap:4px;flex-wrap:wrap;min-width:0}
+.cal-page .req-extra-k{font-size:10px;color:var(--text-faint);flex-shrink:0}
+.cal-page .req-chip{display:inline-flex;align-items:center;max-width:150px;height:18px;padding:0 6px;border-radius:5px;font-size:10px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cal-page .req-chip.svc{background:rgba(14,165,233,0.1);color:#0e7490;border:1px solid rgba(14,165,233,0.22)}
+.cal-page .req-chip.branch{font-family:var(--mono);background:rgba(124,58,237,0.09);color:#6d28d9;border:1px solid rgba(124,58,237,0.2);max-width:170px}
+html[data-theme="dark"] .cal-page .req-svc-chip{color:#7dd3fc}
+html[data-theme="dark"] .cal-page .req-branch-side button.on{color:#c4b5fd}
+html[data-theme="dark"] .cal-page .req-chip.svc{color:#7dd3fc}
+html[data-theme="dark"] .cal-page .req-chip.branch{color:#c4b5fd}
