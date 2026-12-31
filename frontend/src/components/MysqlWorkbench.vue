@@ -3925,6 +3925,7 @@ onBeforeUnmount(() => {
                 <button class="btn btn-primary btn-sm" @click="applyFilterAndSort(activeTable)">应用筛选 &amp; 排序</button>
                 <span v-if="criteriaDirty(activeTable)" class="flt-dirty">已编辑准则</span>
                 <span v-else-if="(activeTable.appliedFilters || []).length || (activeTable.appliedSorts || []).length" class="flt-applied">已应用</span>
+                <button class="btn btn-ghost btn-sm flt-collapse-btn" title="收起筛选面板" @click="activeTable.showFilter = false">收起 ▴</button>
               </div>
             </div>
 

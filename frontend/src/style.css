@@ -2882,7 +2882,17 @@ html[data-theme="dark"] .qt-smart-btn{color:#c4b5fd;background:rgba(139,92,246,.
 .tv-tool-btn:hover{border-color:var(--a3);color:var(--a3);background:var(--panel);transform:translateY(-1px);box-shadow:0 4px 10px rgba(99,102,241,.1)}
 .tv-applied-row{padding:6px 14px !important;background:linear-gradient(90deg,rgba(16,185,129,.05),rgba(139,92,246,.045)) !important}
 .tv-applied-row .flt-chip{border-radius:999px;border-color:rgba(99,102,241,.22);background:var(--panel);color:var(--a3);font-weight:700}
-.flt-bar{border-bottom:1px solid var(--border-soft);background:linear-gradient(180deg,rgba(99,102,241,.04),transparent);padding:8px 14px}
+.flt-bar{border-bottom:1px solid var(--border-soft);background:linear-gradient(180deg,rgba(99,102,241,.04),transparent);padding:8px 14px;max-height:152px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.flt-bar::-webkit-scrollbar{width:8px;height:8px}
+.flt-bar::-webkit-scrollbar-thumb{background:rgba(99,102,241,.24);border-radius:999px;border:2px solid transparent;background-clip:padding-box}
+.flt-bar::-webkit-scrollbar-thumb:hover{background:rgba(99,102,241,.4);border:2px solid transparent;background-clip:padding-box}
+.flt-bar-row{row-gap:4px}
+.flt-bar-actions{position:sticky;bottom:-8px;background:linear-gradient(180deg,rgba(246,248,255,.85),var(--panel) 55%);padding:4px 0 2px;z-index:2}
+.flt-collapse-btn{margin-left:auto;white-space:nowrap;flex-shrink:0}
+.flt-cond{display:inline-flex;align-items:center;gap:3px;flex-shrink:0}
+.flt-val{height:28px}
+.flt-val-sm{width:82px}
+.grid-wrap{min-height:160px}
 .flt-bar-label{font-weight:700;color:var(--text-dim)}
 .tv-grid-foot{
   background:linear-gradient(90deg,rgba(16,185,129,.07),rgba(14,165,233,.04) 50%,rgba(139,92,246,.06));
@@ -3064,6 +3074,7 @@ html[data-theme="dark"] .dbo-refresh-btn{background:var(--panel);border-color:va
 html[data-theme="dark"] .tv-applied-row{background:rgba(99,102,241,.07) !important}
 html[data-theme="dark"] .tv-applied-row .flt-chip{background:var(--panel-3);color:#c4b5fd;border-color:var(--border)}
 html[data-theme="dark"] .flt-bar{background:rgba(99,102,241,.06)}
+html[data-theme="dark"] .flt-bar-actions{background:linear-gradient(180deg,rgba(20,28,48,.86),var(--panel) 55%)}
 html[data-theme="dark"] .dbo-obj-tag.table{color:#6ee7b7;background:rgba(16,185,129,.14)}
 html[data-theme="dark"] .dbo-obj-tag.view{color:#c4b5fd;background:rgba(139,92,246,.16)}
 html[data-theme="dark"] .tv-db-chip{color:#7dd3fc;background:rgba(14,165,233,.14)}
