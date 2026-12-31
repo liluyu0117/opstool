@@ -61,6 +61,8 @@ public class ConnectionStore {
                     if (c.sslKey == null) c.sslKey = "";
                     if (c.proxyUrl == null) c.proxyUrl = "";
                     if (c.sentinelMaster == null) c.sentinelMaster = "";
+        if (c.jumpChain == null) c.jumpChain = "";
+                    if (c.jumpChain == null) c.jumpChain = "";
                 }
             }
         } catch (Exception e) {
@@ -334,6 +336,7 @@ public class ConnectionStore {
         if (in.sslKey != null) c.sslKey = in.sslKey.trim();
         if (in.proxyUrl != null) c.proxyUrl = in.proxyUrl.trim();
         if (in.sentinelMaster != null) c.sentinelMaster = in.sentinelMaster.trim();
+        if (in.jumpChain != null) c.jumpChain = in.jumpChain.trim();
         if (c.authType == null) c.authType = "password";
         if (c.privateKey == null) c.privateKey = "";
         if (c.keyPassEnc == null) c.keyPassEnc = "";
@@ -522,6 +525,7 @@ public class ConnectionStore {
                 n.sslKey = r.sslKey == null ? "" : r.sslKey;
                 n.proxyUrl = r.proxyUrl == null ? "" : r.proxyUrl;
                 n.sentinelMaster = r.sentinelMaster == null ? "" : r.sentinelMaster;
+                n.jumpChain = r.jumpChain == null ? "" : r.jumpChain;
                 String rgid = r.groupId == null ? "" : r.groupId.trim();
                 n.groupId = (rgid.isEmpty() || findGroup(rgid) != null) ? rgid : "";
                 n.createdAt = r.createdAt > 0 ? r.createdAt : System.currentTimeMillis();
@@ -565,6 +569,7 @@ public class ConnectionStore {
                 l.sslKey = r.sslKey == null ? "" : r.sslKey;
                 l.proxyUrl = r.proxyUrl == null ? "" : r.proxyUrl;
                 l.sentinelMaster = r.sentinelMaster == null ? "" : r.sentinelMaster;
+                l.jumpChain = r.jumpChain == null ? "" : r.jumpChain;
                 if (r.groupId != null && (remoteHasGroups || !r.groupId.trim().isEmpty())) {
                     String rgid = r.groupId.trim();
                     if (rgid.isEmpty() || findGroup(rgid) != null) {
@@ -623,6 +628,7 @@ public class ConnectionStore {
         if (!Objects.equals(l.sslMode == null ? "" : l.sslMode, r.sslMode == null ? "" : r.sslMode.trim())) return true;
         if (!Objects.equals(l.proxyUrl == null ? "" : l.proxyUrl, r.proxyUrl == null ? "" : r.proxyUrl.trim())) return true;
         if (!Objects.equals(l.sentinelMaster == null ? "" : l.sentinelMaster, r.sentinelMaster == null ? "" : r.sentinelMaster.trim())) return true;
+        if (!Objects.equals(l.jumpChain == null ? "" : l.jumpChain, r.jumpChain == null ? "" : r.jumpChain.trim())) return true;
         if (pwdDiffers) return true;
         return false;
     }

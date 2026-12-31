@@ -24,7 +24,8 @@ const form = reactive({
   sslCert: conn.value?.sslCert || '',
   sslKey: conn.value?.sslKey || '',
   proxyUrl: conn.value?.proxyUrl || '',
-  sentinelMaster: conn.value?.sentinelMaster || ''
+  sentinelMaster: conn.value?.sentinelMaster || '',
+  jumpChain: conn.value?.jumpChain || ''
 })
 const saving = ref(false)
 const sshList = computed(() => store.connections.filter((c) => c.type === 'SSH' && c.id !== props.connId))
@@ -56,7 +57,8 @@ async function save() {
       sslCert: form.sslCert.trim(),
       sslKey: form.sslKey.trim(),
       proxyUrl: form.proxyUrl.trim(),
-      sentinelMaster: form.type === 'REDIS' ? form.sentinelMaster.trim() : ''
+      sentinelMaster: form.type === 'REDIS' ? form.sentinelMaster.trim() : '',
+      jumpChain: form.type === 'SSH' ? '' : form.jumpChain.trim()
     })
     await loadConnections()
     closeModal()
@@ -96,6 +98,7 @@ async function save() {
             <DropSelect v-model="form.sshTunnelId" :options="sshOptions" />
           </div>
           <template v-if="form.type !== 'SSH'">
+            <div class="field"><label>二级跳板机（可选）</label><DropSelect v-model="form.jumpChain" :options="sshOptions" /></div>
             <div class="field"><label>SSL / TLS 模式</label><DropSelect v-model="form.sslMode" :options="[{ label: '关闭', value: '' }, { label: '首选', value: '首选' }, { label: '要求', value: '要求' }, { label: '验证 CA', value: '验证 CA' }, { label: '双向验证', value: '双向验证' }]" /></div>
             <div v-if="form.type === 'REDIS'" class="field"><label>Sentinel Master 名称（可选）</label><input v-model="form.sentinelMaster" class="input mono" placeholder="如 mymaster" /></div>
             <div class="field"><label>代理 URL（可选）</label><input v-model="form.proxyUrl" class="input mono" placeholder="http://或 socks5://" /></div>

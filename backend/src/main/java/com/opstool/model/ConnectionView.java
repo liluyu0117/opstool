@@ -24,6 +24,7 @@ public class ConnectionView {
     public String sslKey;
     public String proxyUrl;
     public String sentinelMaster;
+    public String jumpChain;
     public long createdAt;
 
     public static ConnectionView from(ConnectionConfig c, String tunnelName) {
@@ -48,6 +49,7 @@ public class ConnectionView {
         v.sslKey = c.sslKey == null ? "" : c.sslKey;
         v.proxyUrl = c.proxyUrl == null ? "" : c.proxyUrl;
         v.sentinelMaster = c.sentinelMaster == null ? "" : c.sentinelMaster;
+        v.jumpChain = c.jumpChain == null ? "" : c.jumpChain;
         v.createdAt = c.createdAt;
         return v;
     }

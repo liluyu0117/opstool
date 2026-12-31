@@ -71,7 +71,7 @@ function next() {
   m.step = 2
   m.tab = 'basic'
   const x = DEFAULTS[t]
-  m.form = { name: x.name, host: x.host, port: String(x.port), username: x.user, password: '', database: x.db, sslMode: '关闭', sslCa: '', sslCert: '', sslKey: '', sshTunnelId: '', authMode: '密码认证', privateKey: '', keyPass: '', httpUrl: '', sentinelMaster: '' }
+  m.form = { name: x.name, host: x.host, port: String(x.port), username: x.user, password: '', database: x.db, sslMode: '关闭', sslCa: '', sslCert: '', sslKey: '', sshTunnelId: '', jumpChain: '', authMode: '密码认证', privateKey: '', keyPass: '', httpUrl: '', sentinelMaster: '' }
 }
 
 function back() {
@@ -109,7 +109,8 @@ async function save() {
     sslCert: (f.sslCert || '').trim(),
     sslKey: (f.sslKey || '').trim(),
     proxyUrl: (f.httpUrl || '').trim(),
-    sentinelMaster: type === 'REDIS' ? (f.sentinelMaster || '').trim() : ''
+    sentinelMaster: type === 'REDIS' ? (f.sentinelMaster || '').trim() : '',
+    jumpChain: type === 'SSH' ? '' : (f.jumpChain || '')
   }
   try {
     const created = await api.post('/api/connections', payload)
@@ -230,7 +231,8 @@ async function save() {
             <div class="field">
               <label>SSH 隧道 / 跳板机</label>
               <DropSelect v-model="m.form.sshTunnelId" :options="sshOptions" />
-              <span class="hint">目标数据库在内网时，选择一台 SSH 服务器建立本地端口转发；连接配置保存后会自动复用该隧道。</span>
+              <div style="margin-top: 8px"><label>二级跳板机（可选）</label><DropSelect v-model="m.form.jumpChain" :options="sshOptions" /></div>
+              <span class="hint">支持「客户端 → 一级跳板 → 二级跳板 → 目标」多级 SSH 隧道；连接配置保存后会自动复用该链路。</span>
             </div>
             <div v-if="!sshList.length" class="err-box">还没有 SSH 连接，请先创建一个 SSH 连接作为跳板机。</div>
           </template>

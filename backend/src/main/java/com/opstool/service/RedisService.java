@@ -10,6 +10,15 @@ import redis.clients.jedis.HostAndPort;
 import redis.clients.jedis.Jedis;
 import redis.clients.jedis.JedisCluster;
 import redis.clients.jedis.JedisMonitor;
+import redis.clients.jedis.JedisSocketFactory;
+import redis.clients.jedis.exceptions.JedisConnectionException;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.URI;
 import redis.clients.jedis.JedisPubSub;
 import redis.clients.jedis.Pipeline;
 import redis.clients.jedis.PipelineBase;
@@ -225,6 +234,130 @@ public class RedisService {
         return open(c, null);
     }
 
+    /** Socket factory that tunnels the Redis TCP connection through an HTTP CONNECT or SOCKS5 proxy (with optional TLS). */
+    private static final class RedisProxySocketFactory implements JedisSocketFactory {
+        final String targetHost;
+        final int targetPort;
+        final String proxyUrl;
+        final boolean ssl;
+        final int connectTimeout = 6000;
+        final int readTimeout = 12000;
+
+        RedisProxySocketFactory(String targetHost, int targetPort, String proxyUrl, boolean ssl) {
+            this.targetHost = targetHost;
+            this.targetPort = targetPort;
+            this.proxyUrl = proxyUrl;
+            this.ssl = ssl;
+        }
+
+        @Override
+        public Socket createSocket() throws JedisConnectionException {
+            Socket raw = null;
+            try {
+                URI u = URI.create(proxyUrl);
+                String scheme = u.getScheme() == null ? "http" : u.getScheme().toLowerCase();
+                String ph = u.getHost();
+                if (ph == null || ph.isBlank()) throw new IllegalArgumentException("代理地址缺少主机名");
+                int pp = u.getPort() > 0 ? u.getPort() : (scheme.startsWith("socks") ? 1080 : 80);
+                raw = new Socket();
+                raw.connect(new InetSocketAddress(ph, pp), connectTimeout);
+                raw.setSoTimeout(readTimeout);
+                if (scheme.startsWith("socks")) {
+                    socks5Connect(raw, u, targetHost, targetPort);
+                } else {
+                    httpConnect(raw, targetHost, targetPort);
+                }
+                Socket out = raw;
+                if (ssl) {
+                    SSLSocket sslSock = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket(raw, targetHost, targetPort, true);
+                    sslSock.startHandshake();
+                    out = sslSock;
+                }
+                return out;
+            } catch (Exception e) {
+                if (raw != null) try { raw.close(); } catch (Exception ignore) { /* ignore */ }
+                throw new JedisConnectionException("通过代理连接 Redis 失败: " + e.getMessage(), e);
+            }
+        }
+
+        private void httpConnect(Socket raw, String host, int port) throws Exception {
+            OutputStream out = raw.getOutputStream();
+            String req = "CONNECT " + host + ":" + port + " HTTP/1.1\r\nHost: " + host + ":" + port + "\r\n\r\n";
+            out.write(req.getBytes(StandardCharsets.ISO_8859_1));
+            out.flush();
+            InputStream in = raw.getInputStream();
+            StringBuilder head = new StringBuilder();
+            int state = 0;
+            while (state < 4) {
+                int b = in.read();
+                if (b < 0) throw new IllegalStateException("HTTP 代理提前断开连接");
+                head.append((char) b);
+                if (b == '\r' && (state == 0 || state == 2)) state++;
+                else if (b == '\n' && (state == 1 || state == 3)) state++;
+                else state = (b == '\r') ? 1 : 0;
+                if (head.length() > 8192) throw new IllegalStateException("HTTP 代理响应头过长");
+            }
+            String first = head.toString().split("\\r?\\n", 2)[0];
+            String[] parts = first.split("\\s+");
+            if (parts.length < 2 || !parts[1].startsWith("2")) throw new IllegalStateException("HTTP 代理 CONNECT 失败: " + first);
+        }
+
+        private void socks5Connect(Socket raw, URI proxyUri, String host, int port) throws Exception {
+            InputStream in = raw.getInputStream();
+            OutputStream out = raw.getOutputStream();
+            String userInfo = proxyUri.getUserInfo();
+            byte[] greeting = userInfo != null && !userInfo.isEmpty() ? new byte[]{5, 2, 0, 2} : new byte[]{5, 1, 0};
+            out.write(greeting);
+            out.flush();
+            int ver = in.read();
+            int method = in.read();
+            if (ver != 5) throw new IllegalStateException("SOCKS5 代理版本不匹配");
+            if (method == 2) {
+                if (userInfo == null) throw new IllegalStateException("SOCKS5 代理需要用户名密码");
+                String[] up = userInfo.split(":", 2);
+                byte[] u = up[0].getBytes(StandardCharsets.UTF_8);
+                byte[] p = (up.length > 1 ? up[1] : "").getBytes(StandardCharsets.UTF_8);
+                byte[] auth = new byte[3 + u.length + p.length];
+                auth[0] = 1; auth[1] = (byte) u.length;
+                System.arraycopy(u, 0, auth, 2, u.length);
+                auth[2 + u.length] = (byte) p.length;
+                System.arraycopy(p, 0, auth, 3 + u.length, p.length);
+                out.write(auth); out.flush();
+                int av = in.read(); int ast = in.read();
+                if (av != 1 || ast != 0) throw new IllegalStateException("SOCKS5 代理认证失败");
+            } else if (method != 0) {
+                throw new IllegalStateException("SOCKS5 代理不支持认证方式: " + method);
+            }
+            byte[] hb = host.getBytes(StandardCharsets.UTF_8);
+            byte[] req = new byte[5 + hb.length + 2];
+            req[0] = 5; req[1] = 1; req[2] = 0; req[3] = 3; req[4] = (byte) hb.length;
+            System.arraycopy(hb, 0, req, 5, hb.length);
+            req[5 + hb.length] = (byte) ((port >> 8) & 0xff);
+            req[6 + hb.length] = (byte) (port & 0xff);
+            out.write(req); out.flush();
+            int rv = in.read(); int rep = in.read(); in.read(); int atyp = in.read();
+            if (rv != 5 || rep != 0) throw new IllegalStateException("SOCKS5 代理连接目标失败，错误码 " + rep);
+            int addrLen;
+            if (atyp == 1) addrLen = 4;
+            else if (atyp == 4) addrLen = 16;
+            else if (atyp == 3) addrLen = in.read();
+            else throw new IllegalStateException("SOCKS5 代理返回地址类型无效");
+            byte[] skip = new byte[addrLen + 2];
+            int off = 0;
+            while (off < skip.length) {
+                int n = in.read(skip, off, skip.length - off);
+                if (n < 0) throw new IllegalStateException("SOCKS5 代理提前断开");
+                off += n;
+            }
+        }
+    }
+
+    private Socket proxySocket(ConnectionConfig c, HostAndPort target) {
+        String proxy = c == null || c.proxyUrl == null ? "" : c.proxyUrl.trim();
+        if (proxy.isEmpty()) return null;
+        return new RedisProxySocketFactory(target.getHost(), target.getPort(), proxy, sslOn(c)).createSocket();
+    }
+
     private HostAndPort sentinelMasterEndpoint(ConnectionConfig c) {
         String master = c.sentinelMaster == null ? "" : c.sentinelMaster.trim();
         if (master.isEmpty()) return null;
@@ -258,6 +391,17 @@ public class RedisService {
             return new UnifiedJedis(hp, baseConfig(c).database(db).build());
         }
         List<HostAndPort> seeds = seedsOf(c);
+        if (c.proxyUrl != null && !c.proxyUrl.trim().isEmpty() && !isCluster(c)) {
+            int db = 0;
+            if (dbOverride != null && dbOverride >= 0) db = dbOverride;
+            else if (c.database != null && !c.database.isBlank()) {
+                try { db = Integer.parseInt(c.database.trim()); } catch (Exception e) { db = 0; }
+            }
+            Object[] endpoint = sshService.endpoint(c);
+            HostAndPort hp = new HostAndPort(String.valueOf(endpoint[0]), (Integer) endpoint[1]);
+            return new UnifiedJedis(new RedisProxySocketFactory(hp.getHost(), hp.getPort(), c.proxyUrl.trim(), sslOn(c)),
+                    baseConfig(c).ssl(false).database(db).build());
+        }
         if (isCluster(c)) {
             // Redis Cluster: multiple seeds, or a single cloud cluster endpoint / hostname that resolves to cluster nodes
             return new JedisCluster(new HashSet<>(seeds), baseConfig(c).database(0).build(), 3);
@@ -1744,7 +1888,13 @@ public class RedisService {
     private Jedis directJedis(ConnectionConfig c) throws Exception {
         Object[] endpoint = sshService.endpoint(c);
         HostAndPort hp = new HostAndPort(String.valueOf(endpoint[0]), (Integer) endpoint[1]);
-        Jedis j = new Jedis(hp, baseConfig(c).database(0).build());
+        Jedis j;
+        if (c.proxyUrl != null && !c.proxyUrl.trim().isEmpty()) {
+            j = new Jedis(new RedisProxySocketFactory(hp.getHost(), hp.getPort(), c.proxyUrl.trim(), sslOn(c)),
+                    baseConfig(c).ssl(false).database(0).build());
+        } else {
+            j = new Jedis(hp, baseConfig(c).database(0).build());
+        }
         j.connect();
         return j;
     }

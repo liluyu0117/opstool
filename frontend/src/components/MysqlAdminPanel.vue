@@ -4,6 +4,7 @@ import { api } from '../api.js'
 import { store } from '../store.js'
 import { toast, copyText, askConfirm, fmtSize } from '../ui.js'
 import DropSelect from './DropSelect.vue'
+import * as XLSX from 'xlsx'
 import { downloadText, downloadBlob, buildCsv, buildJson, buildXlsx, buildInsertSql, safeFileName, fileStamp } from '../exporters.js'
 
 const props = defineProps({
@@ -108,7 +109,21 @@ async function onImportFile(ev) {
   imp.fileName = f.name
   imp.result = null
   const text = await f.text()
-  if (/\.json$/i.test(f.name)) {
+  if (/\.xlsx?$/i.test(f.name)) {
+    try {
+      const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' })
+      const ws = wb.Sheets[wb.SheetNames[0]]
+      const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' })
+      if (!aoa.length) { toast('Excel 文件内容为空', 'error'); return }
+      imp.headers = (aoa[0] || []).map((x, i) => String(x == null ? '' : x).trim() || ('列' + (i + 1)))
+      imp.rows = aoa.slice(1).map((r) => imp.headers.map((_, i) => (r[i] === undefined || r[i] === null ? '' : String(r[i]))))
+      imp.mapping = {}
+      for (const h of imp.headers) imp.mapping[h] = h
+      imp.preview = imp.rows.slice(0, 8)
+      if (imp.table) await loadCols(imp.table)
+      return
+    } catch (e) { toast('Excel 解析失败：' + e.message, 'error', 5000); return }
+  } else if (/\.json$/i.test(f.name)) {
     try {
       const data = JSON.parse(text)
       const arr = Array.isArray(data) ? data : [data]
@@ -505,7 +520,7 @@ watch(() => sync.targetDb, () => { sync.targetTables = []; loadSyncTables('targe
             <div style="width: 240px"><DropSelect size="sm" mono :model-value="imp.table" :options="tableOptions" searchable placeholder="选择表" @update:model-value="(v) => { imp.table = v; loadCols(v) }" /></div>
             <label>冲突策略</label>
             <div style="width: 150px"><DropSelect size="sm" :model-value="imp.mode" :options="[{ label: '普通插入', value: 'insert' }, { label: '跳过重复', value: 'skip' }, { label: '覆盖重复', value: 'replace' }, { label: 'Upsert 更新', value: 'upsert' }]" @update:model-value="(v) => (imp.mode = v)" /></div>
-            <label class="btn btn-primary btn-sm" style="cursor: pointer">选择 CSV / JSON 文件<input type="file" accept=".csv,.json,.sql,.txt" style="display: none" @change="onImportFile" /></label>
+            <label class="btn btn-primary btn-sm" style="cursor: pointer">选择 CSV / Excel / JSON 文件<input type="file" accept=".csv,.xlsx,.xls,.json,.sql,.txt" style="display: none" @change="onImportFile" /></label>
             <span v-if="imp.fileName" class="hint">{{ imp.fileName }} · {{ imp.rows.length }} 行</span>
           </div>
           <template v-if="imp.headers.length">
@@ -533,7 +548,7 @@ watch(() => sync.targetDb, () => { sync.targetTables = []; loadSyncTables('targe
               <div v-for="(e, i) in imp.result.errors.slice(0, 20)" :key="i">{{ e }}</div>
             </div>
           </template>
-          <div v-else class="map-empty">支持 CSV（首行为表头）和 JSON 数组文件；Excel 请先另存为 CSV，SQL 文件会自动跳到「SQL 恢复」。</div>
+          <div v-else class="map-empty">支持 CSV（首行为表头）、Excel（.xlsx / .xls 第一个工作表）和 JSON 数组文件；SQL 文件会自动跳到「SQL 恢复」。</div>
         </template>
 
         <!-- 数据字典 -->

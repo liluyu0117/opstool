@@ -22,4 +22,5 @@ public class ConnectionInput {
     public String sslKey;
     public String proxyUrl;
     public String sentinelMaster;
+    public String jumpChain;
 }

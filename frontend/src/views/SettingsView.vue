@@ -236,7 +236,7 @@ const AUTO_INTERVAL_OPTIONS = [
 let syncStatusTimer = null
 const syncBusy = ref('')
 const syncResult = ref(null)
-const REPORT_LABELS = { notes: '云笔记', sqlLibrary: 'SQL 库', connections: '连接信息', apiInterfaces: 'API 接口', plan: '日历待办 / 版本 / 工作记录' }
+const REPORT_LABELS = { notes: '云笔记', sqlLibrary: 'SQL 库', connections: '连接信息', apiInterfaces: 'API 接口', plan: '日历待办 / 版本 / 工作记录', prefs: '偏好设置' }
 
 async function loadSyncConfig() {
   try {
@@ -419,6 +419,7 @@ async function restoreSync() {
     loadSqlLib(true)
     store.notesVersion = (store.notesVersion || 0) + 1
     window.dispatchEvent(new Event('ops-api-saved-changed'))
+    window.dispatchEvent(new Event('ops-prefs-changed'))
     toast('已从云盘合并恢复', 'success')
     await loadSyncConfig()
     if (res.warnings && res.warnings.length) toast('部分数据有警告：' + res.warnings[0], 'info', 5000)
@@ -433,7 +434,7 @@ async function restoreSync() {
 function reportRows(report) {
   if (!report) return []
   const rows = []
-  for (const key of ['notes', 'sqlLibrary', 'connections', 'apiInterfaces', 'plan']) {
+  for (const key of ['notes', 'sqlLibrary', 'connections', 'apiInterfaces', 'plan', 'prefs']) {
     const r = report[key]
     if (!r) continue
     rows.push({
@@ -537,7 +538,7 @@ function reportRows(report) {
         </div>
         <div class="set-card">
           <h4>云盘同步（坚果云 WebDAV）</h4>
-          <div class="set-desc">通过坚果云 WebDAV 将 <b>云笔记 / SQL 库 / 连接信息 / API 接口 / 日历待办 / 版本记录 / 工作记录</b> 备份到云端（坚果云 → 账户信息 → 安全选项 → 第三方应用管理 → 添加应用，获取「应用密码」，不是登录密码）。恢复采用「合并」策略：按记录更新时间取较新的一份，本地独有数据不会删除，冲突保留本地并列出；日历待办 / 版本记录 / 工作记录按整份数据更新时间取较新的一份。恢复前自动把当前本地数据备份到数据目录下的 <code>backups</code>。<br/><b>自动同步</b>开启后：本地数据修改约 8 秒后自动上传；应用启动时以及每个同步间隔会自动检查云端，如云端有新改动会先按合并规则合并，再上传本地与云端不一致的文件（自动合并前也会备份到 <code>backups/auto-merge-日期</code>，只保留最近 7 份）。</div>
+          <div class="set-desc">通过坚果云 WebDAV 将 <b>云笔记 / SQL 库 / 连接信息 / API 接口 / 日历待办 / 版本记录 / 工作记录 / SSH 快捷命令与终端偏好</b> 备份到云端（坚果云 → 账户信息 → 安全选项 → 第三方应用管理 → 添加应用，获取「应用密码」，不是登录密码）。恢复采用「合并」策略：按记录更新时间取较新的一份，本地独有数据不会删除，冲突保留本地并列出；日历待办 / 版本记录 / 工作记录按整份数据更新时间取较新的一份。恢复前自动把当前本地数据备份到数据目录下的 <code>backups</code>。<br/><b>自动同步</b>开启后：本地数据修改约 8 秒后自动上传；应用启动时以及每个同步间隔会自动检查云端，如云端有新改动会先按合并规则合并，再上传本地与云端不一致的文件（自动合并前也会备份到 <code>backups/auto-merge-日期</code>，只保留最近 7 份）。</div>
           <div class="sync-form">
             <div class="sync-row"><label>WebDAV 地址</label><input class="input" v-model.trim="sync.url" placeholder="https://dav.jianguoyun.com/dav/" /></div>
             <div class="sync-row"><label>账号</label><input class="input" v-model.trim="sync.username" placeholder="坚果云登录邮箱" /></div>

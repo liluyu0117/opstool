@@ -9,6 +9,7 @@ import com.opstool.store.ApiRequestStore;
 import com.opstool.store.ConnectionStore;
 import com.opstool.store.NotesStore;
 import com.opstool.store.PlanStore;
+import com.opstool.store.PrefsStore;
 import com.opstool.store.SqlLibraryStore;
 import com.opstool.util.AppPaths;
 import com.opstool.util.ApiException;
@@ -58,6 +59,7 @@ public class SyncService {
     private final SqlLibraryStore sqlStore;
     private final ConnectionStore connStore;
     private final PlanStore planStore;
+    private final PrefsStore prefsStore;
     private final ApiRequestStore apiStore;
     private final MysqlService mysqlService;
 
@@ -70,7 +72,7 @@ public class SyncService {
             .followRedirects(HttpClient.Redirect.NORMAL)
             .build();
 
-    private static final String[] SYNC_FILE_NAMES = {"notes.json", "sql_library.json", "connections.json", "api_requests.json", "plan.json"};
+    private static final String[] SYNC_FILE_NAMES = {"notes.json", "sql_library.json", "connections.json", "api_requests.json", "plan.json", "prefs.json"};
     private static final long AUTO_DEBOUNCE_MS = 8000L;
 
     private Map<String, Object> cfg = defaultCfg();
@@ -82,11 +84,12 @@ public class SyncService {
     private volatile long dirtySince = 0L;
 
     public SyncService(NotesStore notesStore, SqlLibraryStore sqlStore, ConnectionStore connStore, PlanStore planStore,
-                       ApiRequestStore apiStore, MysqlService mysqlService) {
+                       PrefsStore prefsStore, ApiRequestStore apiStore, MysqlService mysqlService) {
         this.notesStore = notesStore;
         this.sqlStore = sqlStore;
         this.connStore = connStore;
         this.planStore = planStore;
+        this.prefsStore = prefsStore;
         this.apiStore = apiStore;
         this.mysqlService = mysqlService;
     }
@@ -447,14 +450,17 @@ public class SyncService {
         String connJson;
         String apiJson;
         String planJson;
+        String prefsJson;
         Map<String, Object> apiData = apiStore.listSaved();
         Map<String, Object> planData = planStore.get();
+        Map<String, Object> prefsData = prefsStore.get();
         try {
             notesJson = mapper.writeValueAsString(notesStore.tree());
             sqlJson = mapper.writeValueAsString(sqlStore.listAll());
             connJson = mapper.writeValueAsString(connStore.snapshotForSync());
             apiJson = mapper.writeValueAsString(apiData);
             planJson = mapper.writeValueAsString(planData);
+            prefsJson = mapper.writeValueAsString(prefsData);
         } catch (Exception e) {
             throw new ApiException("生成备份数据失败: " + e.getMessage());
         }
@@ -469,6 +475,7 @@ public class SyncService {
         files.add("connections.json");
         files.add("api_requests.json");
         files.add("plan.json");
+        files.add("prefs.json");
         manifest.put("files", files);
         String manifestJson;
         try {
@@ -482,6 +489,7 @@ public class SyncService {
         putFile(c, "connections.json", connJson);
         putFile(c, "api_requests.json", apiJson);
         putFile(c, "plan.json", planJson);
+        putFile(c, "prefs.json", prefsJson);
         putFile(c, "manifest.json", manifestJson);
         synchronized (this) {
             cfg.put("lastSyncAt", now);
@@ -523,6 +531,7 @@ public class SyncService {
         String connTxt = null;
         String apiTxt = null;
         String planTxt = null;
+        String prefsTxt = null;
         List<String> warnings = new ArrayList<>();
         try {
             manifestTxt = getFile(c, "manifest.json");
@@ -560,7 +569,15 @@ public class SyncService {
                 warnings.add("下载 API 接口失败：" + m);
             }
         }
-        if (notesTxt == null && sqlTxt == null && connTxt == null && apiTxt == null && planTxt == null) {
+        try {
+            prefsTxt = getFile(c, "prefs.json");
+        } catch (ApiException e) {
+            String m = e.getMessage() == null ? "" : e.getMessage();
+            if (!m.contains("不存在") && !m.contains("404") && !m.contains("未找到")) {
+                warnings.add("下载偏好设置失败：" + m);
+            }
+        }
+        if (notesTxt == null && sqlTxt == null && connTxt == null && apiTxt == null && planTxt == null && prefsTxt == null) {
             String tip = warnings.isEmpty() ? "" : "（" + String.join("；", warnings) + "）";
             throw new ApiException("云盘目录「" + c.remoteDir + "」中没有找到备份数据，请先点击「同步到云盘」" + tip);
         }
@@ -636,6 +653,14 @@ public class SyncService {
                 report.put("apiInterfaces", diffSummary(apiItemNames(remoteApi), apiItemNames(apiStore.listSaved())));
             } catch (Exception e) {
                 warnings.add("API 接口数据解析失败：" + e.getMessage());
+            }
+        }
+        if (prefsTxt != null) {
+            try {
+                Map<String, Object> remotePrefs = mapper.readValue(prefsTxt, new TypeReference<Map<String, Object>>() {});
+                report.put("prefs", diffSummary(List.of("SSH 快捷命令 / 终端偏好", "updated " + num(remotePrefs.get("updatedAt"))), List.of("本地偏好", "updated " + num(prefsStore.get().get("updatedAt")))));
+            } catch (Exception e) {
+                warnings.add("偏好设置数据解析失败：" + e.getMessage());
             }
         }
         Map<String, Object> out = new LinkedHashMap<>();
@@ -765,6 +790,7 @@ public class SyncService {
         String connTxt = null;
         String apiTxt = null;
         String planTxt = null;
+        String prefsTxt = null;
         List<String> warnings = new ArrayList<>();
         try {
             manifestTxt = getFile(c, "manifest.json");
@@ -802,7 +828,15 @@ public class SyncService {
                 warnings.add("下载 API 接口失败：" + m);
             }
         }
-        if (notesTxt == null && sqlTxt == null && connTxt == null && apiTxt == null && planTxt == null) {
+        try {
+            prefsTxt = getFile(c, "prefs.json");
+        } catch (ApiException e) {
+            String m = e.getMessage() == null ? "" : e.getMessage();
+            if (!m.contains("不存在") && !m.contains("404") && !m.contains("未找到")) {
+                warnings.add("下载偏好设置失败：" + m);
+            }
+        }
+        if (notesTxt == null && sqlTxt == null && connTxt == null && apiTxt == null && planTxt == null && prefsTxt == null) {
             String tip = warnings.isEmpty() ? "" : "（" + String.join("；", warnings) + "）";
             throw new ApiException("云盘目录「" + c.remoteDir + "」中没有找到备份数据，请先点击「同步到云盘」" + tip);
         }
@@ -864,6 +898,14 @@ public class SyncService {
                 warnings.add("API 接口数据解析失败：" + e.getMessage());
             }
         }
+        if (prefsTxt != null) {
+            try {
+                Map<String, Object> remotePrefs = mapper.readValue(prefsTxt, new TypeReference<Map<String, Object>>() {});
+                report.put("prefs", prefsStore.mergeFromRemote(remotePrefs));
+            } catch (Exception e) {
+                warnings.add("偏好设置数据解析失败：" + e.getMessage());
+            }
+        }
         long now = System.currentTimeMillis();
         synchronized (this) {
             cfg.put("lastRestoreAt", now);
@@ -888,7 +930,7 @@ public class SyncService {
             String ts = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
             Path bdir = dir.resolve("backups").resolve(prefix + "-" + ts);
             Files.createDirectories(bdir);
-            for (String name : new String[]{"notes.json", "sql_library.json", "connections.json", "connection_groups.json", "sql_audit.json", "api_requests.json", "plan.json", "secret.key", "sync.json"}) {
+            for (String name : new String[]{"notes.json", "sql_library.json", "connections.json", "connection_groups.json", "sql_audit.json", "api_requests.json", "plan.json", "prefs.json", "secret.key", "sync.json"}) {
                 Path src = dir.resolve(name);
                 if (Files.exists(src)) {
                     Files.copy(src, bdir.resolve(name), StandardCopyOption.REPLACE_EXISTING);
@@ -902,7 +944,7 @@ public class SyncService {
 
     private Map<String, byte[]> captureLocalFiles() {
         Map<String, byte[]> out = new LinkedHashMap<>();
-        for (String name : new String[]{"notes.json", "sql_library.json", "connections.json", "connection_groups.json", "sql_audit.json", "api_requests.json", "plan.json", "secret.key", "sync.json"}) {
+        for (String name : new String[]{"notes.json", "sql_library.json", "connections.json", "connection_groups.json", "sql_audit.json", "api_requests.json", "plan.json", "prefs.json", "secret.key", "sync.json"}) {
             Path src = dir.resolve(name);
             try {
                 if (Files.exists(src)) {
@@ -993,7 +1035,7 @@ public class SyncService {
 
     private String localStamp() {
         StringBuilder sb = new StringBuilder();
-        for (String name : new String[]{"notes.json", "sql_library.json", "connections.json", "connection_groups.json", "api_requests.json", "plan.json"}) {
+        for (String name : new String[]{"notes.json", "sql_library.json", "connections.json", "connection_groups.json", "api_requests.json", "plan.json", "prefs.json"}) {
             Path f = dir.resolve(name);
             try {
                 if (Files.exists(f)) {
@@ -1090,6 +1132,7 @@ public class SyncService {
         m.put("connections.json", mapper.writeValueAsString(connStore.snapshotForSync()));
         m.put("api_requests.json", mapper.writeValueAsString(apiStore.listSaved()));
         m.put("plan.json", mapper.writeValueAsString(planStore.get()));
+        m.put("prefs.json", mapper.writeValueAsString(prefsStore.get()));
         return m;
     }
 
@@ -1128,9 +1171,10 @@ public class SyncService {
         remote.put("connections.json", getFile(c, "connections.json"));
         remote.put("api_requests.json", getFile(c, "api_requests.json"));
         remote.put("plan.json", getFile(c, "plan.json"));
+        remote.put("prefs.json", getFile(c, "prefs.json"));
         boolean remoteAny = remote.get("notes.json") != null || remote.get("sql_library.json") != null
                 || remote.get("connections.json") != null || remote.get("api_requests.json") != null
-                || remote.get("plan.json") != null;
+                || remote.get("plan.json") != null || remote.get("prefs.json") != null;
 
         Map<String, String> preLocal = localSnapshots();
         boolean remoteDiffers = false;
@@ -1219,6 +1263,19 @@ public class SyncService {
                 }
             } catch (Exception e) {
                 throw new ApiException("自动同步：API 接口数据解析失败: " + e.getMessage());
+            }
+        }
+        if (remote.get("prefs.json") != null) {
+            try {
+                Map<String, Object> remotePrefs = mapper.readValue(remote.get("prefs.json"), new TypeReference<Map<String, Object>>() {});
+                Map<String, Object> rep = prefsStore.mergeFromRemote(remotePrefs);
+                int n = intOf(rep.get("updated"));
+                if (n > 0) {
+                    mergedChanged = true;
+                    mergedCount += n;
+                }
+            } catch (Exception e) {
+                throw new ApiException("自动同步：偏好设置解析失败: " + e.getMessage());
             }
         }
 

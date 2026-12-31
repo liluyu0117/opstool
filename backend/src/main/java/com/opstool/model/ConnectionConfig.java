@@ -22,6 +22,7 @@ public class ConnectionConfig {
     public String sslKey = "";
     public String proxyUrl = ""; // http://host:port or socks5://host:port
     public String sentinelMaster = ""; // Redis Sentinel master name
+    public String jumpChain = ""; // optional second-level SSH jump host id (multi-hop)
     public String groupId = ""; // connection group (folder) id, empty = ungrouped
     public long createdAt;
     public long updatedAt;

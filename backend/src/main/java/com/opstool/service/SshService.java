@@ -85,13 +85,17 @@ public class SshService {
         } catch (Exception e) {
             sshPort = c.port;
         }
+        return openSessionAt(c, hp[0], sshPort);
+    }
+
+    private Session openSessionAt(ConnectionConfig c, String host, int sshPort) throws Exception {
         JSch jsch = new JSch();
         if (c.privateKey != null && !c.privateKey.trim().isEmpty() && Files.exists(Paths.get(c.privateKey.trim()))) {
             String kp = store.keyPass(c);
             if (kp != null && !kp.isEmpty()) jsch.addIdentity(c.privateKey.trim(), kp);
             else jsch.addIdentity(c.privateKey.trim());
         }
-        Session session = jsch.getSession(c.username == null ? "" : c.username, hp[0], sshPort);
+        Session session = jsch.getSession(c.username == null ? "" : c.username, host, sshPort);
         String pwd = store.password(c);
         if (pwd != null && !pwd.isEmpty()) {
             session.setPassword(pwd);
@@ -128,40 +132,81 @@ public class SshService {
         } catch (Exception e) {
             targetPort = target.port;
         }
-        String tunnelId = target.sshTunnelId;
-        if (tunnelId == null || tunnelId.isEmpty()) {
+        java.util.List<ConnectionConfig> jumps = new java.util.ArrayList<>();
+        if (target.sshTunnelId != null && !target.sshTunnelId.trim().isEmpty()) {
+            for (String id : target.sshTunnelId.split("[,;\\s]+")) {
+                if (id.trim().isEmpty()) continue;
+                ConnectionConfig j = store.get(id.trim());
+                if (j == null) throw new ApiException("关联的跳板机连接已不存在: " + id);
+                jumps.add(j);
+            }
+        }
+        if (target.jumpChain != null && !target.jumpChain.trim().isEmpty()) {
+            for (String id : target.jumpChain.split("[,;\\s]+")) {
+                if (id.trim().isEmpty()) continue;
+                ConnectionConfig j = store.get(id.trim());
+                if (j == null) throw new ApiException("关联的二级跳板机连接已不存在: " + id);
+                jumps.add(j);
+            }
+        }
+        if (jumps.isEmpty()) {
             return new Object[]{targetHost, targetPort};
         }
-        ConnectionConfig jump = store.get(tunnelId);
-        if (jump == null) {
-            throw new ApiException("关联的跳板机连接已不存在");
-        }
         Tunnel existing = tunnels.get(target.id);
-        if (existing != null && existing.session.isConnected()) {
+        if (existing != null && existing.isConnected()) {
             return new Object[]{"127.0.0.1", existing.localPort};
         }
         synchronized (this) {
             existing = tunnels.get(target.id);
-            if (existing != null && existing.session.isConnected()) {
+            if (existing != null && existing.isConnected()) {
                 return new Object[]{"127.0.0.1", existing.localPort};
             }
             closeQuietly(existing);
-            Session session = null;
+            java.util.List<Session> opened = new java.util.ArrayList<>();
             try {
-                session = openSession(jump);
-                int freePort;
-                try (ServerSocket ss = new ServerSocket(0)) {
-                    freePort = ss.getLocalPort();
+                int prevPort = 0;
+                int finalPort = 0;
+                for (int i = 0; i < jumps.size(); i++) {
+                    ConnectionConfig jump = jumps.get(i);
+                    Session session;
+                    if (i == 0) {
+                        session = openSession(jump);
+                    } else {
+                        session = openSessionAt(jump, "127.0.0.1", prevPort);
+                    }
+                    opened.add(session);
+                    String nextHost;
+                    int nextPort;
+                    if (i < jumps.size() - 1) {
+                        String[] nhp = splitHostPort(jumps.get(i + 1).host, jumps.get(i + 1).port);
+                        nextHost = nhp[0];
+                        try { nextPort = Integer.parseInt(nhp[1]); } catch (Exception e) { nextPort = jumps.get(i + 1).port; }
+                    } else {
+                        nextHost = targetHost;
+                        nextPort = targetPort;
+                    }
+                    int freePort;
+                    try (ServerSocket ss = new ServerSocket(0)) {
+                        freePort = ss.getLocalPort();
+                    }
+                    int bound = session.setPortForwardingL("127.0.0.1", freePort, nextHost, nextPort);
+                    prevPort = bound;
+                    finalPort = bound;
+                    if (i < jumps.size() - 1) {
+                        // give the forward a moment before opening the next hop through it
+                        Thread.sleep(120);
+                    }
                 }
-                int bound = session.setPortForwardingL(freePort, targetHost, targetPort);
-                Tunnel t = new Tunnel(target.id, jump.id, session, bound);
+                java.util.List<String> jids = new java.util.ArrayList<>();
+                for (ConnectionConfig j : jumps) jids.add(j.id);
+                Tunnel t = new Tunnel(target.id, jids, opened, finalPort);
                 tunnels.put(target.id, t);
-                return new Object[]{"127.0.0.1", bound};
+                return new Object[]{"127.0.0.1", finalPort};
             } catch (Exception e) {
-                if (session != null) {
-                    session.disconnect();
+                for (Session ss : opened) {
+                    try { ss.disconnect(); } catch (Exception ignore) { /* ignore */ }
                 }
-                throw new ApiException("SSH 隧道建立失败 (" + jump.name + " -> " + targetHost + ":" + targetPort + "): " + Errs.message(e));
+                throw new ApiException("SSH 隧道建立失败 (" + jumps.get(0).name + " -> " + targetHost + ":" + targetPort + "): " + Errs.message(e));
             }
         }
     }
@@ -169,7 +214,7 @@ public class SshService {
     public void closeTunnelsFor(String connId) {
         tunnels.entrySet().removeIf(entry -> {
             Tunnel t = entry.getValue();
-            if (t.ownerId.equals(connId) || t.jumpId.equals(connId)) {
+            if (t.ownerId.equals(connId) || t.jumpIds.contains(connId)) {
                 closeQuietly(t);
                 return true;
             }
@@ -179,9 +224,11 @@ public class SshService {
 
     private void closeQuietly(Tunnel t) {
         if (t != null) {
-            try {
-                t.session.disconnect();
-            } catch (Exception ignored) {
+            for (Session s : t.sessions) {
+                try {
+                    s.disconnect();
+                } catch (Exception ignored) {
+                }
             }
         }
     }
@@ -194,15 +241,23 @@ public class SshService {
 
     private static final class Tunnel {
         final String ownerId;
-        final String jumpId;
-        final Session session;
+        final java.util.List<String> jumpIds;
+        final java.util.List<Session> sessions;
         final int localPort;
 
-        Tunnel(String ownerId, String jumpId, Session session, int localPort) {
+        Tunnel(String ownerId, java.util.List<String> jumpIds, java.util.List<Session> sessions, int localPort) {
             this.ownerId = ownerId;
-            this.jumpId = jumpId;
-            this.session = session;
+            this.jumpIds = jumpIds;
+            this.sessions = sessions;
             this.localPort = localPort;
+        }
+
+        boolean isConnected() {
+            if (sessions.isEmpty()) return false;
+            for (Session s : sessions) {
+                if (s == null || !s.isConnected()) return false;
+            }
+            return true;
         }
     }
 }
