@@ -162,6 +162,17 @@ const themeOptions = [
   { label: '深色', value: 'dark' },
   { label: '跟随系统', value: 'system' }
 ]
+const ACCENTS = [
+  { key: 'mint', label: '薄荷绿', colors: 'linear-gradient(135deg,#10b981,#06b6d4)' },
+  { key: 'ocean', label: '海洋蓝', colors: 'linear-gradient(135deg,#0ea5e9,#2563eb)' },
+  { key: 'violet', label: '紫罗兰', colors: 'linear-gradient(135deg,#8b5cf6,#d946ef)' },
+  { key: 'sunset', label: '落日橙', colors: 'linear-gradient(135deg,#f97316,#ec4899)' },
+  { key: 'forest', label: '森林绿', colors: 'linear-gradient(135deg,#22c55e,#14b8a6)' }
+]
+function setAccent(key) {
+  updateSettings({ accent: key })
+  toast('已切换主题色：' + (ACCENTS.find((a) => a.key === key)?.label || key), 'success')
+}
 
 function setTheme(v) {
   updateSettings({ theme: v })
@@ -472,6 +483,15 @@ function reportRows(report) {
             </div>
           </div>
           <div class="set-desc">主题选择会立即生效并记住；「跟随系统」会随操作系统的浅色 / 深色设置切换。</div>
+          <div style="margin-top: 12px">
+            <div class="hint" style="margin-bottom: 8px; font-weight: 700">强调色主题</div>
+            <div class="accent-cards">
+              <button v-for="a in ACCENTS" :key="a.key" class="accent-card" :class="{ on: settings.accent === a.key }" @click="setAccent(a.key)">
+                <span class="accent-preview" :style="{ background: a.colors }"></span>
+                <span>{{ a.label }}</span>
+              </button>
+            </div>
+          </div>
         </div>
         <div class="set-card">
           <h4>API 请求默认项</h4>

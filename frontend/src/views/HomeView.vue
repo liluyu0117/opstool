@@ -334,21 +334,71 @@ watch(() => store.page, (p) => {
       </aside>
       <PanelResizer v-model="listW" :min="220" :max="600" :default-width="300" />
 
-      <section class="main-panel" style="overflow: auto">
-        <div class="home-dash">
-          <div class="home-dash-head">
-            <b>运维概览</b>
-            <span class="hint">连接 {{ store.connections.length }} 个 · 在线 {{ activeCount }} 个</span>
-            <span class="flex1"></span>
-            <button class="btn btn-sm" :disabled="dash.loading" @click="loadDashboard">{{ dash.loading ? '刷新中…' : '刷新' }}</button>
+      <section class="main-panel home-main" style="overflow: auto">
+        <div class="home-wrap">
+          <div class="hero">
+            <div class="hero-main">
+              <div class="hero-eyebrow">OpsTool Workspace · 开发运维一体化</div>
+              <h1>欢迎回来，今天也高效运维 ✨</h1>
+              <p>连接、SQL、Redis、SSH、接口测试、日历与云笔记全部在一个工作台完成。{{ activeCount }} 个连接在线，{{ dash.audit }} 条 SQL 审计记录，{{ dash.requirements }} 个需求正在推进。</p>
+            </div>
+            <div class="hero-actions">
+              <button class="btn btn-white" @click="go('dev')">进入数据库工作台</button>
+              <button class="btn" @click="go('ops')">打开 SSH 终端</button>
+            </div>
           </div>
-          <div class="home-dash-grid">
-            <button class="home-dash-card" @click="go('ops')"><span class="k">在线 / 全部连接</span><b>{{ activeCount }} / {{ store.connections.length }}</b><span class="hint">SSH · MySQL · Redis</span></button>
-            <button class="home-dash-card" @click="go('calendar')"><span class="k">待办事项</span><b>{{ dash.todoDone }} / {{ dash.todos }}</b><span class="hint">已完成 / 全部</span></button>
-            <button class="home-dash-card" @click="go('calendar')"><span class="k">版本 / 需求</span><b>{{ dash.versions }} / {{ dash.requirements }}</b><span class="hint">版本数 / 需求数</span></button>
-            <button class="home-dash-card" @click="go('dev')"><span class="k">SQL 库脚本</span><b>{{ dash.sql }}</b><span class="hint">可复用 SQL 脚本</span></button>
-            <button class="home-dash-card" @click="go('test')"><span class="k">API 接口</span><b>{{ dash.api }}</b><span class="hint">已保存接口数</span></button>
-            <button class="home-dash-card" @click="go('dev')"><span class="k">SQL 审计记录</span><b>{{ dash.audit }}</b><span class="hint">已记录 SQL 执行</span></button>
+
+          <div class="stat-grid">
+            <div class="stat-card" style="--sc:#10b981;--sc-soft:rgba(16,185,129,.10);--sc-border:rgba(16,185,129,.22)">
+              <div class="stat-head"><div class="stat-ico">🔌</div><div class="stat-label">在线连接</div></div>
+              <div class="stat-val">{{ activeCount }} <span style="font-size:13px;color:var(--text-faint)">/ {{ store.connections.length }}</span></div>
+              <div class="stat-sub"><span class="stat-trend up">● 本地模式</span> SSH · MySQL · Redis</div>
+            </div>
+            <div class="stat-card" style="--sc:#0ea5e9;--sc-soft:rgba(14,165,233,.10);--sc-border:rgba(14,165,233,.22)">
+              <div class="stat-head"><div class="stat-ico">🧾</div><div class="stat-label">SQL 审计记录</div></div>
+              <div class="stat-val">{{ dash.audit }}</div>
+              <div class="stat-sub"><span class="stat-trend up">AES-GCM</span> 凭据加密存储在本机</div>
+            </div>
+            <div class="stat-card" style="--sc:#8b5cf6;--sc-soft:rgba(139,92,246,.10);--sc-border:rgba(139,92,246,.22)">
+              <div class="stat-head"><div class="stat-ico">🏷️</div><div class="stat-label">版本 / 需求</div></div>
+              <div class="stat-val">{{ dash.versions }} <span style="font-size:13px;color:var(--text-faint)">/ {{ dash.requirements }}</span></div>
+              <div class="stat-sub"><span class="stat-trend warn-c">待办 {{ dash.todoDone }}/{{ dash.todos }}</span> 日历与版本联动</div>
+            </div>
+            <div class="stat-card" style="--sc:#ec4899;--sc-soft:rgba(236,72,153,.10);--sc-border:rgba(236,72,153,.22)">
+              <div class="stat-head"><div class="stat-ico">🧩</div><div class="stat-label">SQL 库 / API 接口</div></div>
+              <div class="stat-val">{{ dash.sql }} <span style="font-size:13px;color:var(--text-faint)">/ {{ dash.api }}</span></div>
+              <div class="stat-sub">可复用脚本与已保存接口</div>
+            </div>
+          </div>
+
+          <div class="home-grid-2">
+            <div class="card home-quick-card">
+              <div class="card-head"><span class="card-dot"></span><span class="card-title">快捷入口</span><span class="flex1"></span><span class="hint">所有模块一键直达</span><button class="btn btn-ghost btn-sm" :disabled="dash.loading" @click="loadDashboard">{{ dash.loading ? '刷新中…' : '刷新' }}</button></div>
+              <div class="card-body">
+                <div class="quick-tiles">
+                  <button class="quick-tile qt-emerald" @click="go('dev')"><span class="q-ico">🗄️</span><b>MySQL 工作台</b><span>SQL 查询、表设计、导出导入、结构同步</span></button>
+                  <button class="quick-tile qt-rose" @click="go('dev')"><span class="q-ico">⚡</span><b>Redis 工作台</b><span>7 种键类型、TTL、监控、Pub/Sub</span></button>
+                  <button class="quick-tile qt-sky" @click="go('ops')"><span class="q-ico">🖥️</span><b>SSH 终端</b><span>多会话、SFTP、快捷命令、服务器监控</span></button>
+                  <button class="quick-tile qt-violet" @click="go('test')"><span class="q-ico">🧪</span><b>接口测试</b><span>抓包调试、API 请求、断言与批量运行</span></button>
+                  <button class="quick-tile qt-amber" @click="go('tools')"><span class="q-ico">🧰</span><b>工具箱</b><span>JSON、正则、加解密与日常办公小工具</span></button>
+                  <button class="quick-tile qt-pink" @click="go('calendar')"><span class="q-ico">📅</span><b>日历待办</b><span>待办、版本、需求看板与工作记录</span></button>
+                  <button class="quick-tile qt-cyan" @click="openModal({ type: 'conn-wizard' })"><span class="q-ico">＋</span><b>新建连接</b><span>SSH / MySQL / Redis 与跳板机隧道</span></button>
+                  <button class="quick-tile qt-indigo" @click="go('settings')"><span class="q-ico">⚙️</span><b>设置与同步</b><span>主题、AI 助手、坚果云同步、定时任务</span></button>
+                </div>
+              </div>
+            </div>
+
+            <div class="card home-health-card">
+              <div class="card-head"><span class="card-dot" style="background:#f59e0b;box-shadow:0 0 0 4px rgba(245,158,11,.12)"></span><span class="card-title">服务健康</span><span class="flex1"></span><span class="badge badge-emerald">● 本地运行</span></div>
+              <div class="card-body">
+                <div v-for="c in store.connections.slice(0, 5)" :key="c.id" class="health-row" :style="'--hc:' + (isOnline(c) ? '#10b981' : '#94a3b8') + ';--hc2:' + (c.type === 'REDIS' ? '#ec4899' : c.type === 'MYSQL' ? '#06b6d4' : '#6366f1')">
+                  <span class="health-name">{{ c.name }}</span>
+                  <div class="health-bar"><i :style="{ width: (isOnline(c) ? 88 : 28) + '%' }"></i></div>
+                  <span class="health-val">{{ isOnline(c) ? '在线' : '离线' }}</span>
+                </div>
+                <div v-if="!store.connections.length" class="hint" style="padding:8px 0">还没有连接，点击「新建连接」开始</div>
+              </div>
+            </div>
           </div>
         </div>
         <template v-if="selected">

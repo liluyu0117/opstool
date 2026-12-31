@@ -32,14 +32,26 @@ watch(() => store.page, (p) => {
   if (pageFind.open) closePageFind()
 })
 const navs = [
-  { key: 'home', label: '首页' },
-  { key: 'dev', label: '开发' },
-  { key: 'ops', label: '运维' },
-  { key: 'test', label: '测试' },
-  { key: 'tools', label: '工具箱' },
-  { key: 'calendar', label: '日历' },
-  { key: 'settings', label: '设置' }
+  { key: 'home', label: '首页', icon: '🏠' },
+  { key: 'dev', label: '开发', icon: '🗄️' },
+  { key: 'ops', label: '运维', icon: '🖥️' },
+  { key: 'test', label: '测试', icon: '🧪' },
+  { key: 'tools', label: '工具箱', icon: '🧰' },
+  { key: 'calendar', label: '日历', icon: '📅' },
+  { key: 'settings', label: '设置', icon: '⚙️' }
 ]
+const ACCENTS = [
+  { key: 'mint', label: '薄荷绿' },
+  { key: 'ocean', label: '海洋蓝' },
+  { key: 'violet', label: '紫罗兰' },
+  { key: 'sunset', label: '落日橙' },
+  { key: 'forest', label: '森林绿' }
+]
+function setAccent(key) {
+  updateSettings({ accent: key })
+  const m = ACCENTS.find((a) => a.key === key)
+  toast('已切换主题色：' + (m ? m.label : key), 'success', 1600)
+}
 
 const ctxStyle = computed(() => {
   if (!store.ctx) return {}
@@ -259,9 +271,12 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <nav class="topnav">
-        <button v-for="n in navs" :key="n.key" :class="{ active: store.page === n.key }" @click="go(n.key)">{{ n.label }}</button>
+        <button v-for="n in navs" :key="n.key" :class="{ active: store.page === n.key }" @click="go(n.key)"><span class="ni">{{ n.icon }}</span>{{ n.label }}</button>
       </nav>
       <div class="top-actions">
+        <div class="accent-switcher" title="切换界面强调色">
+          <button v-for="a in ACCENTS" :key="a.key" class="accent-sw" :class="'as-' + a.key + (settings.accent === a.key ? ' on' : '')" :title="a.label" @click="setAccent(a.key)"></button>
+        </div>
         <span class="env-pill"><span class="dot ok"></span> 本地模式</span>
         <button class="btn btn-ghost btn-sm top-cmdk-btn" title="全局命令面板（Ctrl+K）" @click="paletteOpen = true"><span class="cmdk-btn-ico">⌕</span> 搜索 <kbd>Ctrl K</kbd></button>
         <button class="btn btn-ghost btn-sm top-theme-btn" title="切换界面主题（浅色 / 深色 / 跟随系统）" @click="openThemeMenu($event)">{{ themeMeta.icon }} {{ themeMeta.label }}</button>

@@ -4,6 +4,7 @@ import { reactive } from 'vue'
 const KEY = 'ops_settings_v1'
 const DEFAULTS = {
   theme: 'light', // light | dark | system
+  accent: 'mint', // mint | ocean | violet | sunset | forest
   defaultTimeoutSec: 30,
   followRedirect: true,
   ignoreSsl: false,
@@ -27,6 +28,7 @@ function clamp() {
   settings.followRedirect = settings.followRedirect !== false
   settings.ignoreSsl = settings.ignoreSsl === true
   settings.theme = ['light', 'dark', 'system'].includes(settings.theme) ? settings.theme : 'light'
+  settings.accent = ['mint', 'ocean', 'violet', 'sunset', 'forest'].includes(settings.accent) ? settings.accent : 'mint'
   settings.proxyUrl = String(settings.proxyUrl || '').trim()
 }
 
@@ -45,6 +47,7 @@ export function applyTheme() {
   if (typeof document === 'undefined') return
   const t = resolveTheme()
   document.documentElement.dataset.theme = t
+  document.documentElement.dataset.accent = settings.accent || 'mint'
   document.documentElement.style.colorScheme = t
 }
 
@@ -52,6 +55,7 @@ export function saveSettings() {
   try {
     localStorage.setItem(KEY, JSON.stringify({
       theme: settings.theme,
+      accent: settings.accent,
       defaultTimeoutSec: settings.defaultTimeoutSec,
       followRedirect: settings.followRedirect,
       ignoreSsl: settings.ignoreSsl,
