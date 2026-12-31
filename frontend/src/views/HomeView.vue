@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { api } from '../api.js'
 import {
   store, loadConnections, findConn, openModal, openCtx, markStatus, openConn, go,
@@ -181,6 +181,10 @@ function onGroupDrop(e, g) {
 
 function select(c) {
   store.selectedHome = c.id
+  nextTick(() => {
+    const el = document.querySelector('.home-main .detail-head')
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  })
 }
 
 function test(c) {

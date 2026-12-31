@@ -2595,8 +2595,11 @@ textarea.input{padding:8px 10px}
 .cr-sub{font-family:var(--mono);font-size:11px}
 
 /* ---------- home page (hero + stats + tiles) ---------- */
-.home-main{background:transparent !important;border:none !important;box-shadow:none !important;backdrop-filter:none !important;overflow:auto}
-.home-wrap{display:flex;flex-direction:column;gap:14px;padding:0 0 2px}
+.home-main{display:block !important;background:transparent !important;border:none !important;box-shadow:none !important;backdrop-filter:none !important;overflow-y:auto !important;overflow-x:hidden !important;padding-bottom:24px !important}
+.home-wrap{display:flex;flex-direction:column;gap:14px;padding:0 0 2px;flex-shrink:0}
+.home-main .detail-head{flex-shrink:0}
+.home-main .detail-body{flex:none !important;min-height:auto;overflow:visible !important}
+.home-main .detail-head{scroll-margin-top:14px}
 .hero{
   position:relative;overflow:hidden;border-radius:18px;padding:20px 22px;color:#fff;
   background:linear-gradient(120deg,#059669 0%,#0ea5e9 46%,#6366f1 100%);
