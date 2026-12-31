@@ -1278,7 +1278,7 @@ function initCalendarPage() {
       const testing = v.requirements.filter((r) => r.status === 'testing').length
       right = '<section class="card ver-detail"><div class="vd-scroll">' +
         '<div class="vd-head"><div><div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap"><span class="vd-name">' + escapeHtml(v.name) + '</span><span class="ver-badge ' + st.cls + '">' + st.label + '</span></div><div class="vd-sub">发布日期 ' + v.date + ' · 负责人 ' + escapeHtml(v.owner || '—') + ' · 共 ' + total + ' 个需求</div></div>' +
-        '<div class="vd-actions">' + selectFieldHtml('vdStatus', Object.keys(VER_STATUS).map((k) => ({ label: '状态：' + VER_STATUS[k].label, value: k })), v.status, { className: 'vd-status-select' }) + '<button class="btn" id="editVerBtn">编辑版本</button><button class="btn-danger" id="delVerBtn" style="height:29px;padding:0 11px;font-size:12px">删除版本</button></div></div>' +
+        '<div class="vd-actions">' + selectFieldHtml('vdStatus', Object.keys(VER_STATUS).map((k) => ({ label: '状态：' + VER_STATUS[k].label, value: k })), v.status, { className: 'vd-status-select' }) + '<button class="btn" id="verSvcBranchBtn" title="查看当前版本所有需求的涉及服务与开发分支" style="height:29px;padding:0 10px;font-size:12px">服务 / 分支</button><button class="btn" id="editVerBtn">编辑版本</button><button class="btn-danger" id="delVerBtn" style="height:29px;padding:0 11px;font-size:12px">删除版本</button></div></div>' +
         '<p class="vd-desc">' + escapeHtml(v.desc || '（暂无版本说明）') + '</p>' +
         '<div class="vd-stats"><div class="vd-stat"><span class="n">' + total + '</span><span class="l">需求总数</span></div><div class="vd-stat"><span class="n" style="color:#1d4ed8">' + doing + '</span><span class="l">开发中</span></div><div class="vd-stat"><span class="n" style="color:#7c3aed">' + testing + '</span><span class="l">测试中</span></div><div class="vd-stat"><span class="n" style="color:#15803d">' + done + '</span><span class="l">已完成</span></div><div class="vd-stat"><span class="n">' + (v.notes || '').split('\n').filter((x) => x.trim()).length + '</span><span class="l">上线注意事项行数</span></div></div>' +
         secHtml(filtered, { showVerTag: false }) +
@@ -1311,6 +1311,8 @@ function initCalendarPage() {
     })
     const newBtn = $('#newVerBtn')
     if (newBtn) newBtn.onclick = () => openVersionModal()
+    const svcBranchBtn = $('#verSvcBranchBtn')
+    if (svcBranchBtn) svcBranchBtn.onclick = () => openVersionServicesModal(state.versionId)
     const editBtn = $('#editVerBtn')
     if (editBtn) editBtn.onclick = () => { const v = state.versions.find((x) => x.id === state.versionId); if (v) openVersionModal(v.id) }
     const delBtn = $('#delVerBtn')
@@ -1411,6 +1413,64 @@ function initCalendarPage() {
     }
   }
 
+  function openVersionServicesModal(versionId) {
+    const v = state.versions.find((x) => x.id === versionId) || state.versions.find((x) => x.id === state.versionId)
+    if (!v) return
+    const reqs = v.requirements || []
+    const svcMap = new Map()
+    const brMap = new Map()
+    reqs.forEach((req) => {
+      const branches = reqBranchList(req)
+      reqServiceList(req).forEach((sv) => {
+        if (!svcMap.has(sv)) svcMap.set(sv, [])
+        svcMap.get(sv).push({ req, branches })
+      })
+      branches.forEach((b) => {
+        const key = b.side + '|' + b.name
+        if (!brMap.has(key)) brMap.set(key, { side: b.side, name: b.name, reqs: [] })
+        brMap.get(key).reqs.push(req)
+      })
+    })
+    const svcRows = Array.from(svcMap.entries()).sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0], 'zh-CN'))
+    const sideOrder = { backend: 0, frontend: 1 }
+    const brRows = Array.from(brMap.values()).sort((a, b) => (sideOrder[a.side] - sideOrder[b.side]) || a.name.localeCompare(b.name, 'zh-CN'))
+    const svcCopy = svcRows.map(([name, entries]) => name + (entries.length ? '：' + entries.map((e) => e.req.title).join('、') : ''))
+    const brCopy = brRows.map((b) => (b.side === 'backend' ? '后端' : '前端') + ' ' + b.name + (b.reqs.length ? '：' + b.reqs.map((r) => r.title).join('、') : ''))
+    const md = '# ' + v.name + ' 服务与分支汇总\n\n## 涉及服务（' + svcRows.length + '）\n' +
+      (svcCopy.length ? svcCopy.map((x) => '- ' + x).join('\n') : '- 暂无') +
+      '\n\n## 开发分支（' + brRows.length + '）\n' +
+      (brCopy.length ? brCopy.map((x) => '- ' + x).join('\n') : '- 暂无') + '\n'
+    const svcHtml = svcRows.length ? svcRows.map(([name, entries], i) =>
+      '<div class="vsb-row"><div class="vsb-row-main"><span class="req-chip svc" title="' + escapeHtml(name) + '">' + escapeHtml(name) + '</span>' +
+      '<span class="vsb-reqs">' + entries.map((e) => '<span class="vsb-req" title="' + escapeHtml(e.req.title) + '">' + escapeHtml(e.req.title) + '</span>').join('') + '</span></div>' +
+      '<button type="button" class="btn vsb-copy" data-copy-svc="' + i + '">复制</button></div>'
+    ).join('') : '<div class="vsb-empty">当前版本的需求还没有填写涉及服务</div>'
+    const brHtml = brRows.length ? brRows.map((b, i) =>
+      '<div class="vsb-row"><div class="vsb-row-main"><span class="req-chip branch" title="' + escapeHtml((b.side === 'backend' ? '后端 · ' : '前端 · ') + b.name) + '">' + (b.side === 'backend' ? '后端 · ' : '前端 · ') + escapeHtml(b.name) + '</span>' +
+      '<span class="vsb-reqs">' + b.reqs.map((r) => '<span class="vsb-req" title="' + escapeHtml(r.title) + '">' + escapeHtml(r.title) + '</span>').join('') + '</span></div>' +
+      '<button type="button" class="btn vsb-copy" data-copy-br="' + i + '">复制</button></div>'
+    ).join('') : '<div class="vsb-empty">当前版本的需求还没有填写开发分支</div>'
+    $('#modalRoot').innerHTML =
+      '<div class="modal-mask" id="modalMask"><div class="modal" style="width:680px">' +
+      '<div class="modal-head"><h3>服务与分支汇总 · ' + escapeHtml(v.name) + '</h3><button id="modalX" style="border:none;background:transparent;font-size:14px;color:var(--text-faint);padding:4px 6px">✕</button></div>' +
+      '<div class="modal-body">' +
+      '<div class="vsb-summary"><span class="vsb-pill">需求 <b>' + reqs.length + '</b></span><span class="vsb-pill blue">涉及服务 <b>' + svcRows.length + '</b></span><span class="vsb-pill purple">开发分支 <b>' + brRows.length + '</b></span></div>' +
+      '<div class="vsb-section"><div class="vsb-sec-head"><span>涉及服务</span><span class="vsb-sec-count">' + svcRows.length + '</span><span class="spacer"></span></div><div class="vsb-rows">' + svcHtml + '</div></div>' +
+      '<div class="vsb-section"><div class="vsb-sec-head"><span>开发分支</span><span class="vsb-sec-count">' + brRows.length + '</span><span class="spacer"></span></div><div class="vsb-rows">' + brHtml + '</div></div>' +
+      '</div><div class="modal-foot"><span class="hint">按需求汇总当前版本，点击单行可复制</span><span class="spacer"></span><button class="btn" id="vsbCopyAll">复制全部</button><button class="btn-primary" id="vsbClose">关闭</button></div></div></div>'
+    const mask = $('#modalMask')
+    mask.addEventListener('click', (e) => { if (e.target === mask) closeModal() })
+    $('#modalX').onclick = closeModal
+    $('#vsbClose').onclick = closeModal
+    $('#vsbCopyAll').onclick = () => { copyText(md); toast('已复制服务与分支汇总') }
+    $$('.vsb-copy[data-copy-svc]').forEach((b) => {
+      b.onclick = () => { copyText(svcCopy[Number(b.dataset.copySvc)] || ''); toast('已复制服务：' + (svcRows[Number(b.dataset.copySvc)] || [''])[0]) }
+    })
+    $$('.vsb-copy[data-copy-br]').forEach((b) => {
+      b.onclick = () => { copyText(brCopy[Number(b.dataset.copyBr)] || ''); toast('已复制分支') }
+    })
+  }
+
   function openVersionModal(id, presetDate) {
     const v = id ? state.versions.find((x) => x.id === id) : null
     let vstatus = v ? v.status : 'plan'
@@ -1466,7 +1526,7 @@ function initCalendarPage() {
     let rprio = r ? r.prio : 'normal'
     let rServices = r ? reqServiceList(r) : []
     let rBranches = r ? reqBranchList(r).map((b) => ({ side: b.side, name: b.name })) : []
-    if (!rBranches.length) rBranches = [{ side: 'frontend', name: '' }]
+    if (!rBranches.length) rBranches = [{ side: 'backend', name: '' }]
     const verOpts = [{ id: 'backlog', label: '未关联版本（需求池）' }].concat(state.versions.map((v) => ({ id: v.id, label: v.name + ' · ' + v.date + '（' + ((VER_STATUS[v.status] || {}).label || '') + '）' })))
     const curVerId = r ? (entry.version ? entry.version.id : 'backlog') : (presetVersionId || 'backlog')
     $('#modalRoot').innerHTML =
@@ -1564,7 +1624,7 @@ function initCalendarPage() {
     })
     $('#rSvcInput').addEventListener('blur', addServicesFromInput)
     $('#rAddBranch').onclick = () => {
-      rBranches.push({ side: 'frontend', name: '' })
+      rBranches.push({ side: 'backend', name: '' })
       renderBranchRows()
       const inputs = $$('#rBranchRows .req-branch-name')
       if (inputs.length) inputs[inputs.length - 1].focus()
