@@ -1,4 +1,4 @@
-import { reactive } from 'vue'
+import { reactive, watch } from 'vue'
 import { api } from './api.js'
 import { toast } from './ui.js'
 
@@ -6,12 +6,16 @@ export const DEFAULT_SQL_CATEGORIES = ['上线前执行', '取数 SQL', '数据�
 
 // Global SQL library state shared by the left sidebar (DevView), the workspace (SqlLibrary.vue)
 // and the MySQL workbench (query toolbar / editor context menu).
+const ACTIVE_ID_KEY = 'ops_sqllib_active_id_v1'
+function readActiveId() {
+  try { return localStorage.getItem(ACTIVE_ID_KEY) || '' } catch (e) { return '' }
+}
 export const sqlLib = reactive({
   loaded: false,
   loading: false,
   scripts: [],
   categories: DEFAULT_SQL_CATEGORIES.slice(),
-  activeId: '',
+  activeId: readActiveId(),
   q: '',
   category: 'all',
   tag: '',
@@ -19,6 +23,13 @@ export const sqlLib = reactive({
   pendingQuery: null, // { connId, db, sql, title, scriptId, nonce }
   // ask DevView to activate (or open) the workbench of connId and switch back to 数据库连接
   focusConn: null // { connId, nonce }
+})
+
+watch(() => sqlLib.activeId, (id) => {
+  try {
+    if (id) localStorage.setItem(ACTIVE_ID_KEY, id)
+    else localStorage.removeItem(ACTIVE_ID_KEY)
+  } catch (e) { /* ignore */ }
 })
 
 export async function loadSqlLib(force = false) {

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, watch } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { api } from '../api.js'
 import { store, findConn } from '../store.js'
 import { toast, askText, askConfirm, copyText, fmtTime } from '../ui.js'
@@ -29,13 +29,106 @@ function syncDraft(s) {
   draft.sql = s ? (s.sql || '') : ''
 }
 
-watch(() => sqlLib.activeId, (id) => {
+// ---------- 未保存草稿自动保存（切换脚本 / 重开页面后恢复） ----------
+const DRAFT_PREFIX = 'ops_sqllib_draft_'
+let draftTimer = null
+function draftStorageKey(id) { return DRAFT_PREFIX + id }
+function readLocalDraft(id) {
+  if (!id) return null
+  try {
+    const d = JSON.parse(localStorage.getItem(draftStorageKey(id)) || 'null')
+    return d && typeof d === 'object' ? d : null
+  } catch (e) { return null }
+}
+function clearLocalDraft(id) {
+  if (!id) return
+  try { localStorage.removeItem(draftStorageKey(id)) } catch (e) { /* ignore */ }
+}
+function draftMatchesScript(d) {
+  const s = findScript(d.id)
+  if (!s) return true
+  return d.name === (s.name || '') &&
+    d.description === (s.description || '') &&
+    d.category === (s.category || '') &&
+    d.tagsText === (s.tags || []).join(', ') &&
+    d.sql === (s.sql || '')
+}
+function persistLocalDraft() {
+  if (!draft.id) return
+  if (draftMatchesScript(draft)) {
+    clearLocalDraft(draft.id)
+    return
+  }
+  try {
+    localStorage.setItem(draftStorageKey(draft.id), JSON.stringify({
+      name: draft.name, description: draft.description, category: draft.category,
+      tagsText: draft.tagsText, sql: draft.sql, at: Date.now()
+    }))
+  } catch (e) { /* quota */ }
+}
+function applyRemoteDraft(id) {
+  const local = readLocalDraft(id)
+  if (!local) return false
+  const saved = findScript(id)
+  if (!saved) return false
+  const diff = local.name !== (saved.name || '') || local.description !== (saved.description || '') ||
+    local.category !== (saved.category || '') || local.tagsText !== (saved.tags || []).join(', ') ||
+    local.sql !== (saved.sql || '')
+  if (!diff) {
+    clearLocalDraft(id)
+    return false
+  }
+  draft.name = String(local.name || '')
+  draft.description = String(local.description || '')
+  draft.category = String(local.category || '')
+  draft.tagsText = String(local.tagsText || '')
+  draft.sql = String(local.sql || '')
+  return true
+}
+
+watch(draft, () => {
+  if (!draft.id) return
+  if (draftTimer) clearTimeout(draftTimer)
+  draftTimer = setTimeout(() => {
+    draftTimer = null
+    persistLocalDraft()
+  }, 300)
+}, { deep: true })
+
+watch(() => [sqlLib.activeId, sqlLib.loaded], ([id, loaded], [oldId, oldLoaded]) => {
+  const idChanged = id !== oldId
+  if (idChanged) {
+    if (oldId && draft.id === oldId) {
+      if (draftTimer) { clearTimeout(draftTimer); draftTimer = null }
+      persistLocalDraft()
+    }
+    showVersions.value = false
+    varModal.value = null
+    runResult.value = null
+  }
+  // restored activeId on startup: wait until the script list is loaded before syncing the editor
+  if (id && !loaded) return
+  if (!idChanged && oldLoaded === loaded) return
   syncDraft(findScript(id))
-  showVersions.value = false
-  varModal.value = null
-  runResult.value = null
+  const restored = applyRemoteDraft(id)
+  if (restored) toast('已恢复该脚本上次未保存的草稿', 'info', 2600)
   loadTargetForScript(id)
 }, { immediate: true })
+
+function onSqlLibKeydown(e) {
+  if (store.page !== 'dev' || store.devLeftTab !== 'sql') return
+  const mod = e.ctrlKey || e.metaKey
+  if (mod && !e.altKey && !e.shiftKey && (e.key === 's' || e.key === 'S')) {
+    e.preventDefault()
+    if (draft.id && dirty.value) saveDraft()
+  }
+}
+onMounted(() => window.addEventListener('keydown', onSqlLibKeydown))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onSqlLibKeydown)
+  if (draftTimer) { clearTimeout(draftTimer); draftTimer = null }
+  persistLocalDraft()
+})
 
 const dirty = computed(() => {
   const s = current.value
@@ -103,6 +196,7 @@ async function saveDraft() {
   const tags = draft.tagsText.split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean)
   try {
     const s = await saveScript(draft.id, { name: draft.name.trim(), description: draft.description, category: draft.category || '未分类', tags, sql: draft.sql })
+    clearLocalDraft(draft.id)
     syncDraft(s)
     toast('已保存到 SQL 库', 'success')
   } catch (e) {
@@ -114,7 +208,9 @@ async function removeDraft() {
   if (!draft.id) return
   if (!(await askConfirm(`确定删除 SQL 脚本「${draft.name || '未命名 SQL'}」吗？`, '删除脚本'))) return
   try {
-    await deleteScript(draft.id)
+    const removedId = draft.id
+    await deleteScript(removedId)
+    clearLocalDraft(removedId)
     toast('已删除脚本', 'success')
   } catch (e) {
     toast(e.message, 'error', 5000)
@@ -317,7 +413,7 @@ function openInQueryNow() {
           <span class="hint">变量：</span>
           <span v-for="v in vars" :key="v" class="sql-var-chip" title="运行时填写">&#123;&#123; {{ v }} &#125;&#125;</span>
         </template>
-        <span v-if="dirty" class="sqlw-dirty">● 有未保存的修改</span>
+        <span v-if="dirty" class="sqlw-dirty">● 有未保存的修改（草稿已自动保存）</span>
       </div>
 
       <div class="sqlw-editor-wrap">

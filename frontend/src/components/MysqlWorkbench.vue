@@ -2203,7 +2203,10 @@ function onCellInputKeydown(tab, ri, ci, ev) {
 }
 
 function onWinKeydown(e) {
-  if (store.page !== 'dev' || store.devConn !== connId) return
+  if (store.page !== 'dev' || store.devConn !== connId || store.devLeftTab === 'sql') return
+  // workbench may be hidden behind the SQL audit detail pane; never intercept shortcuts then
+  const connWrap = document.querySelector('.dev-conn-wrap')
+  if (connWrap && connWrap.style.display === 'none') return
   const mod = e.ctrlKey || e.metaKey
   if (mod && !e.altKey && !e.shiftKey) {
     const lk = String(e.key || '').toLowerCase()

@@ -1,6 +1,6 @@
 // OpsTool desktop shell: starts the bundled Spring Boot backend on a local port
 // and shows the UI in a native application window (no browser, no address bar).
-const { app, BrowserWindow, Menu, session, shell, dialog, ipcMain } = require('electron')
+const { app, BrowserWindow, Menu, session, shell, dialog, ipcMain, screen } = require('electron')
 const { spawn, spawnSync } = require('node:child_process')
 const path = require('node:path')
 const fs = require('node:fs')
@@ -216,10 +216,68 @@ async function boot() {
   createWindow()
 }
 
+// ---------- 窗口状态记忆（大小 / 位置 / 最大化） ----------
+function windowStateFile() {
+  return path.join(dataDirPath(), 'window-state.json')
+}
+function loadWindowState() {
+  const def = { width: 1440, height: 900, maximized: false }
+  try {
+    const file = windowStateFile()
+    if (!fs.existsSync(file)) return def
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) || {}
+    const st = {
+      width: Math.max(1024, Number(raw.width) || def.width),
+      height: Math.max(680, Number(raw.height) || def.height),
+      maximized: !!raw.maximized
+    }
+    const rx = Number(raw.x)
+    const ry = Number(raw.y)
+    if (Number.isFinite(rx) && Number.isFinite(ry)) {
+      // only restore position when the saved rectangle is still visible on a connected display
+      const visible = screen.getAllDisplays().some((d) => {
+        const wa = d.workArea
+        return rx < wa.x + wa.width - 80 && rx + st.width > wa.x + 80 && ry < wa.y + wa.height - 40 && ry + st.height > wa.y + 40
+      })
+      if (visible) {
+        st.x = rx
+        st.y = ry
+      }
+    }
+    return st
+  } catch (e) {
+    return def
+  }
+}
+let windowSaveTimer = null
+function saveWindowState() {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  try {
+    const maximized = mainWindow.isMaximized()
+    const b = maximized ? mainWindow.getNormalBounds() : mainWindow.getBounds()
+    const dir = dataDirPath()
+    fs.mkdirSync(dir, { recursive: true })
+    const file = windowStateFile()
+    const tmp = file + '.tmp'
+    fs.writeFileSync(tmp, JSON.stringify({ width: b.width, height: b.height, x: b.x, y: b.y, maximized }))
+    fs.renameSync(tmp, file)
+  } catch (e) {
+    /* window state persistence is best-effort */
+  }
+}
+function scheduleSaveWindowState() {
+  if (windowSaveTimer) clearTimeout(windowSaveTimer)
+  windowSaveTimer = setTimeout(() => {
+    windowSaveTimer = null
+    saveWindowState()
+  }, 350)
+}
+
 function createWindow() {
-  mainWindow = new BrowserWindow({
-    width: 1440,
-    height: 900,
+  const ws = loadWindowState()
+  const winOpts = {
+    width: ws.width,
+    height: ws.height,
     minWidth: 1024,
     minHeight: 680,
     title: APP_NAME,
@@ -233,9 +291,29 @@ function createWindow() {
       spellcheck: false,
       preload: path.join(__dirname, 'preload.js')
     }
-  })
+  }
+  if (ws.x !== undefined && ws.y !== undefined) {
+    winOpts.x = ws.x
+    winOpts.y = ws.y
+  }
+  mainWindow = new BrowserWindow(winOpts)
   mainWindow.once('ready-to-show', () => {
-    if (mainWindow) mainWindow.show()
+    if (!mainWindow) return
+    if (ws.maximized) {
+      try { mainWindow.maximize() } catch (e) { /* ignore */ }
+    }
+    mainWindow.show()
+  })
+  mainWindow.on('resize', scheduleSaveWindowState)
+  mainWindow.on('move', scheduleSaveWindowState)
+  mainWindow.on('maximize', scheduleSaveWindowState)
+  mainWindow.on('unmaximize', scheduleSaveWindowState)
+  mainWindow.on('close', () => {
+    if (windowSaveTimer) {
+      clearTimeout(windowSaveTimer)
+      windowSaveTimer = null
+    }
+    saveWindowState()
   })
   // 带上版本号查询参数，确保每次升级后一定重新加载最新的前端入口页
   mainWindow.loadURL(backendUrl + '?v=' + encodeURIComponent(app.getVersion()))

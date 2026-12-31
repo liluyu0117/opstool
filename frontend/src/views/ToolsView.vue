@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, onMounted, watch } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { store } from '../store.js'
 import { toast } from '../ui.js'
 import DevTools from '../components/DevTools.vue'
@@ -93,6 +93,126 @@ const ALL_SEARCH = computed(() => [
 ])
 const currentId = computed(() => store.toolCat === 'notes' ? 'notes:notes' : (store.toolCat + ':' + store.toolKey))
 const isCurrentFav = computed(() => favIds.value.includes(currentId.value))
+
+// ---------- 每个工具的输入草稿自动保存（切换工具 / 重启应用后恢复；密码类字段不保存） ----------
+const TOOL_DRAFT_KEY = 'ops_tool_drafts_v1'
+function readDraftMap() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(TOOL_DRAFT_KEY) || '{}')
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+  } catch (e) { return {} }
+}
+const toolDrafts = ref(readDraftMap())
+const toolResetKey = ref(0)
+const hasCurrentDraft = computed(() => {
+  const d = toolDrafts.value[currentId.value]
+  return !!(d && Object.keys(d).length)
+})
+let draftSaveTimer = null
+function persistDraftMap() {
+  try { localStorage.setItem(TOOL_DRAFT_KEY, JSON.stringify(toolDrafts.value)) } catch (e) { /* localStorage quota */ }
+}
+function toolFieldElements() {
+  const body = document.querySelector('.tool-body')
+  if (!body) return []
+  return Array.from(body.querySelectorAll('input, textarea, select')).filter((el) => !['file', 'hidden', 'submit', 'button', 'reset'].includes(el.type || ''))
+}
+function isSensitiveToolField(el) {
+  if (el.type === 'password') return true
+  const hint = ((el.getAttribute('placeholder') || '') + ' ' + (el.getAttribute('name') || '') + ' ' + (el.id || '')).toLowerCase()
+  return /password|passwd|secret|token|私钥|密钥|口令|密码/.test(hint)
+}
+function toolFieldKey(el, idx) {
+  if (el.dataset && el.dataset.draftKey) return el.dataset.draftKey
+  const tag = el.tagName.toLowerCase()
+  const type = el.type ? ':' + el.type : ''
+  const hint = (el.id || el.getAttribute('name') || el.getAttribute('placeholder') || '').slice(0, 90)
+  const cls = typeof el.className === 'string' ? el.className.split(/\s+/).slice(0, 2).join('.') : ''
+  return tag + type + '|' + hint + '|' + cls + '|' + idx
+}
+function readToolFields() {
+  const out = {}
+  let idx = 0
+  for (const el of toolFieldElements()) {
+    const i = idx++
+    if (isSensitiveToolField(el)) continue
+    const key = toolFieldKey(el, i)
+    if (el.type === 'checkbox' || el.type === 'radio') out[key] = !!el.checked
+    else if (typeof el.value === 'string' && el.value.length <= 250000) out[key] = el.value
+  }
+  return out
+}
+function captureToolDraft(toolId = currentId.value) {
+  if (!toolId || toolId === 'notes:notes') return
+  const fields = readToolFields()
+  if (!Object.keys(fields).length) return
+  if (JSON.stringify(toolDrafts.value[toolId] || {}) === JSON.stringify(fields)) return
+  toolDrafts.value = { ...toolDrafts.value, [toolId]: fields }
+  persistDraftMap()
+}
+function scheduleCaptureDraft() {
+  if (draftSaveTimer) clearTimeout(draftSaveTimer)
+  draftSaveTimer = setTimeout(() => {
+    draftSaveTimer = null
+    captureToolDraft()
+  }, 220)
+}
+function flushDraftCapture() {
+  if (draftSaveTimer) {
+    clearTimeout(draftSaveTimer)
+    draftSaveTimer = null
+  }
+  captureToolDraft()
+}
+function restoreToolDraft(toolId = currentId.value) {
+  if (!toolId || toolId === 'notes:notes') return
+  const saved = toolDrafts.value[toolId]
+  if (!saved || typeof saved !== 'object') return
+  nextTick(() => {
+    let idx = 0
+    for (const el of toolFieldElements()) {
+      const i = idx++
+      if (isSensitiveToolField(el)) continue
+      const key = toolFieldKey(el, i)
+      if (!Object.prototype.hasOwnProperty.call(saved, key)) continue
+      const val = saved[key]
+      if (el.type === 'checkbox' || el.type === 'radio') {
+        if (el.checked !== !!val) {
+          el.checked = !!val
+          el.dispatchEvent(new Event('change', { bubbles: true }))
+        }
+      } else {
+        const str = String(val == null ? '' : val)
+        if (el.value !== str) {
+          const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : el.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype
+          const desc = Object.getOwnPropertyDescriptor(proto, 'value')
+          if (desc && desc.set) desc.set.call(el, str)
+          else el.value = str
+          el.dispatchEvent(new Event('input', { bubbles: true }))
+          el.dispatchEvent(new Event('change', { bubbles: true }))
+        }
+      }
+    }
+  })
+}
+function clearCurrentDraft() {
+  const id = currentId.value
+  if (!id || id === 'notes:notes') return
+  const next = { ...toolDrafts.value }
+  delete next[id]
+  toolDrafts.value = next
+  persistDraftMap()
+  if (draftSaveTimer) {
+    clearTimeout(draftSaveTimer)
+    draftSaveTimer = null
+  }
+  toolResetKey.value++
+  toast('已清除该工具草稿并恢复默认值', 'success', 1800)
+}
+watch(currentId, (newId, oldId) => {
+  if (oldId && oldId !== newId) captureToolDraft(oldId)
+  if (newId && newId !== 'notes:notes') restoreToolDraft(newId)
+}, { flush: 'pre' })
 function persistFav() { try { localStorage.setItem(FAV_KEY, JSON.stringify(favIds.value)) } catch (e) { /* ignore */ } }
 function persistRecent() { try { localStorage.setItem(RECENT_KEY, JSON.stringify(recentIds.value)) } catch (e) { /* ignore */ } }
 function toggleFav(id) {
@@ -143,6 +263,14 @@ watch(() => [store.toolCat, store.toolKey], () => {
 onMounted(() => {
   if (store.toolCat && store.toolCat !== 'notes') ensureToolForCat(store.toolCat)
   rememberTool(currentId.value)
+  window.addEventListener('beforeunload', flushDraftCapture)
+  document.addEventListener('visibilitychange', flushDraftCapture)
+  nextTick(() => restoreToolDraft(currentId.value))
+})
+onBeforeUnmount(() => {
+  flushDraftCapture()
+  window.removeEventListener('beforeunload', flushDraftCapture)
+  document.removeEventListener('visibilitychange', flushDraftCapture)
 })
 </script>
 
@@ -224,14 +352,15 @@ onMounted(() => {
         <div class="tool-head">
           <div class="tool-ic">{{ currentTool.icon }}</div>
           <div style="min-width:0"><h2>{{ currentTool.name }}</h2><p>{{ currentTool.desc }}</p></div>
+          <button v-if="hasCurrentDraft" class="tool-head-draft" title="清除该工具已保存的输入草稿并恢复默认值" @click="clearCurrentDraft">↺ 清除草稿</button>
           <button class="tool-head-fav" :class="{ on: isCurrentFav }" :title="isCurrentFav ? '取消收藏' : '收藏当前工具'" @click="toggleFav(currentId)">{{ isCurrentFav ? '★ 已收藏' : '☆ 收藏' }}</button>
         </div>
-        <div class="tool-body" :class="{ 'tool-body-fill': store.toolCat === 'dev' && currentTool.key === 'json' }">
-          <DevTools v-if="store.toolCat === 'dev'" :tool="currentTool.key" />
-          <ConvertTools v-else-if="store.toolCat === 'convert'" :tool="currentTool.key" />
-          <EncryptTools v-else-if="store.toolCat === 'encrypt'" :tool="currentTool.key" />
-          <WebTools v-else-if="store.toolCat === 'web'" :tool="currentTool.key" />
-          <OfficeTools v-else-if="store.toolCat === 'office'" :tool="currentTool.key" />
+        <div class="tool-body" :class="{ 'tool-body-fill': store.toolCat === 'dev' && currentTool.key === 'json' }" @input="scheduleCaptureDraft" @change="scheduleCaptureDraft">
+          <DevTools v-if="store.toolCat === 'dev'" :key="'dev:' + currentTool.key + ':' + toolResetKey" :tool="currentTool.key" />
+          <ConvertTools v-else-if="store.toolCat === 'convert'" :key="'convert:' + currentTool.key + ':' + toolResetKey" :tool="currentTool.key" />
+          <EncryptTools v-else-if="store.toolCat === 'encrypt'" :key="'encrypt:' + currentTool.key + ':' + toolResetKey" :tool="currentTool.key" />
+          <WebTools v-else-if="store.toolCat === 'web'" :key="'web:' + currentTool.key + ':' + toolResetKey" :tool="currentTool.key" />
+          <OfficeTools v-else-if="store.toolCat === 'office'" :key="'office:' + currentTool.key + ':' + toolResetKey" :tool="currentTool.key" />
         </div>
       </section>
     </div>
